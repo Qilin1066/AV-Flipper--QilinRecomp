@@ -22,11 +22,17 @@ py -3 tools/media.py ../ROMs --json
 
 A matching disc header identifies the disc family. For compressed images, the inventory checks metadata. Triforce arcade revision letters require independent evidence.
 
+Add `--validate-filesystem` to check raw disc filesystem bounds, name offsets and directory nesting. To check RVZ or WIA in the same run, supply an RVZ/WIA-capable `qilin-disc` executable. The command exits with a failure status if any requested validation cannot complete.
+
+```sh
+python tools/media.py ../ROMs --validate-filesystem --disc-tool /path/to/qilin-disc
+```
+
 The supplied GameCube ZIPs contain RVZ images with the three requested USA IDs. Both supplied AX image filenames say Rev E and their DOLs have the same SHA-256. The ISO's internal title is `F-Zero AX` and the ZIP member's internal title is `VirtuaStriker2002`. The catalog code and revision letter remain unverified. The supplied directory has no AX files labeled Rev C or D.
 
 ## Check Vulkan 1.3
 
-Configure with CMake 3.25 or later and a C++23 compiler. On Windows, use Visual Studio Build Tools with the C++ workload. Running the device test requires an installed Vulkan loader and a suitable driver. The test clears a 4 × 4 offscreen image through Vulkan 1.3 dynamic rendering and verifies every pixel by reading it back.
+Configure with CMake 3.25 or later and a C++23 compiler. On Windows, use Visual Studio Build Tools with the C++ workload. Running the test requires a Vulkan loader and driver. It uses Vulkan 1.3 dynamic rendering to draw a triangle into a 4 × 4 offscreen image, then verifies six green triangle pixels and ten magenta background pixels.
 
 ```powershell
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -34,9 +40,11 @@ cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
+The build uses the checked-in SPIR-V generated from the original GLSL in `src/shaders`. To regenerate the header after editing the shaders, run `python src/shaders/generate.py --compiler /path/to/glslangValidator`.
+
 ## Check ahead-of-time code generation
 
-The smoke test uses an external Qilin recompiler and its matching `runtime/include` directory from an existing local checkout. It generates a small original PowerPC DOL, lifts it to C++, compiles it with a GCC- or Clang-compatible C++23 driver, and checks its numeric results. All generated files live in a temporary directory.
+The smoke test uses an external Qilin recompiler and its matching `runtime/include` directory from an existing local checkout. It generates two original PowerPC DOLs, lifts them to C++, compiles them with a GCC- or Clang-compatible C++23 driver, and checks their numeric results. The fixtures cover arithmetic and wraparound, signed branches, a loop, and a direct function call that preserves the link register. All generated files live in a temporary directory.
 
 ```sh
 python tools/aot.py --qilin /path/to/qilin smoke \

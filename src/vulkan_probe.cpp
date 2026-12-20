@@ -1,10 +1,13 @@
 #include <volk.h>
 
+#include "shaders/triangle_spirv.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <exception>
 #include <iostream>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -82,6 +85,10 @@ struct ProbeResources {
     VkBuffer readback = VK_NULL_HANDLE;
     VkDeviceMemory readback_memory = VK_NULL_HANDLE;
     VkCommandPool commands = VK_NULL_HANDLE;
+    VkShaderModule vertex_shader = VK_NULL_HANDLE;
+    VkShaderModule fragment_shader = VK_NULL_HANDLE;
+    VkPipelineLayout pipeline_layout = VK_NULL_HANDLE;
+    VkPipeline pipeline = VK_NULL_HANDLE;
     void* mapped = nullptr;
 
     ~ProbeResources()
@@ -93,6 +100,10 @@ struct ProbeResources {
             vkUnmapMemory(device, readback_memory);
         }
         vkDestroyCommandPool(device, commands, nullptr);
+        vkDestroyPipeline(device, pipeline, nullptr);
+        vkDestroyPipelineLayout(device, pipeline_layout, nullptr);
+        vkDestroyShaderModule(device, fragment_shader, nullptr);
+        vkDestroyShaderModule(device, vertex_shader, nullptr);
         vkDestroyBuffer(device, readback, nullptr);
         vkFreeMemory(device, readback_memory, nullptr);
         vkDestroyImageView(device, view, nullptr);
@@ -151,11 +162,101 @@ void image_barrier(VkCommandBuffer commands, VkImage image, bool to_attachment)
     vkCmdPipelineBarrier2(commands, &dependency);
 }
 
-void clear_and_read(ProbeResources& resources, VkPhysicalDevice physical, std::uint32_t family)
+VkShaderModule create_shader(VkDevice device, std::span<const std::uint32_t> code)
+{
+    VkShaderModuleCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    info.codeSize = code.size_bytes();
+    info.pCode = code.data();
+    VkShaderModule shader = VK_NULL_HANDLE;
+    check(vkCreateShaderModule(device, &info, nullptr, &shader), "vkCreateShaderModule");
+    return shader;
+}
+
+void create_triangle_pipeline(ProbeResources& resources, VkExtent2D extent, VkFormat format)
+{
+    const auto device = resources.device;
+    resources.vertex_shader = create_shader(device, triangle_spirv::vertex);
+    resources.fragment_shader = create_shader(device, triangle_spirv::fragment);
+
+    std::array<VkPipelineShaderStageCreateInfo, 2> shaders{};
+    shaders[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    shaders[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    shaders[0].module = resources.vertex_shader;
+    shaders[0].pName = "main";
+    shaders[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    shaders[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    shaders[1].module = resources.fragment_shader;
+    shaders[1].pName = "main";
+
+    VkPipelineVertexInputStateCreateInfo vertices{};
+    vertices.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+
+    VkPipelineInputAssemblyStateCreateInfo assembly{};
+    assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+
+    const VkViewport viewport{
+        0, 0, static_cast<float>(extent.width), static_cast<float>(extent.height), 0, 1
+    };
+    const VkRect2D scissor{{0, 0}, extent};
+    VkPipelineViewportStateCreateInfo viewport_state{};
+    viewport_state.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    viewport_state.viewportCount = 1;
+    viewport_state.pViewports = &viewport;
+    viewport_state.scissorCount = 1;
+    viewport_state.pScissors = &scissor;
+
+    VkPipelineRasterizationStateCreateInfo raster{};
+    raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    raster.polygonMode = VK_POLYGON_MODE_FILL;
+    raster.lineWidth = 1.0F;
+
+    VkPipelineMultisampleStateCreateInfo samples{};
+    samples.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+
+    VkPipelineColorBlendAttachmentState blend_attachment{};
+    blend_attachment.colorWriteMask =
+        VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+        VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    VkPipelineColorBlendStateCreateInfo color{};
+    color.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    color.attachmentCount = 1;
+    color.pAttachments = &blend_attachment;
+
+    VkPipelineLayoutCreateInfo layout{};
+    layout.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    check(vkCreatePipelineLayout(device, &layout, nullptr, &resources.pipeline_layout),
+          "vkCreatePipelineLayout");
+
+    VkPipelineRenderingCreateInfo rendering{};
+    rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+    rendering.colorAttachmentCount = 1;
+    rendering.pColorAttachmentFormats = &format;
+
+    VkGraphicsPipelineCreateInfo pipeline{};
+    pipeline.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    pipeline.pNext = &rendering;
+    pipeline.stageCount = static_cast<std::uint32_t>(shaders.size());
+    pipeline.pStages = shaders.data();
+    pipeline.pVertexInputState = &vertices;
+    pipeline.pInputAssemblyState = &assembly;
+    pipeline.pViewportState = &viewport_state;
+    pipeline.pRasterizationState = &raster;
+    pipeline.pMultisampleState = &samples;
+    pipeline.pColorBlendState = &color;
+    pipeline.layout = resources.pipeline_layout;
+    check(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipeline, nullptr,
+                                    &resources.pipeline), "vkCreateGraphicsPipelines");
+}
+
+void draw_and_read(ProbeResources& resources, VkPhysicalDevice physical, std::uint32_t family)
 {
     constexpr VkExtent2D size{4, 4};
-    constexpr std::array<unsigned char, 4> expected{255, 0, 255, 255};
-    constexpr auto byte_count = size.width * size.height * expected.size();
+    constexpr std::array<unsigned char, 4> background{255, 0, 255, 255};
+    constexpr std::array<unsigned char, 4> triangle{0, 255, 0, 255};
+    constexpr auto byte_count = size.width * size.height * background.size();
     const auto device = resources.device;
 
     VkImageCreateInfo image_info{};
@@ -182,6 +283,7 @@ void clear_and_read(ProbeResources& resources, VkPhysicalDevice physical, std::u
     view_info.format = image_info.format;
     view_info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     check(vkCreateImageView(device, &view_info, nullptr, &resources.view), "vkCreateImageView");
+    create_triangle_pipeline(resources, size, image_info.format);
 
     VkBufferCreateInfo buffer_info{};
     buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -225,6 +327,8 @@ void clear_and_read(ProbeResources& resources, VkPhysicalDevice physical, std::u
     rendering.colorAttachmentCount = 1;
     rendering.pColorAttachments = &attachment;
     vkCmdBeginRendering(commands, &rendering);
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, resources.pipeline);
+    vkCmdDraw(commands, 3, 1, 0, 0);
     vkCmdEndRendering(commands);
     image_barrier(commands, resources.image, false);
 
@@ -267,9 +371,15 @@ void clear_and_read(ProbeResources& resources, VkPhysicalDevice physical, std::u
     range.size = VK_WHOLE_SIZE;
     check(vkInvalidateMappedMemoryRanges(device, 1, &range), "vkInvalidateMappedMemoryRanges");
     const auto* bytes = static_cast<const unsigned char*>(resources.mapped);
-    for (std::size_t offset = 0; offset < byte_count; offset += expected.size()) {
-        if (!std::equal(expected.begin(), expected.end(), bytes + offset)) {
-            throw std::runtime_error("Offscreen clear did not produce the expected RGBA values");
+    for (std::uint32_t y = 0; y < size.height; ++y) {
+        for (std::uint32_t x = 0; x < size.width; ++x) {
+            // The diagonal is at window-coordinate x+y=3.5. Pixel centers add 1.
+            const auto& expected = x + y <= 2 ? triangle : background;
+            const auto offset = (y * size.width + x) * expected.size();
+            if (!std::equal(expected.begin(), expected.end(), bytes + offset)) {
+                throw std::runtime_error("Unexpected offscreen RGBA pixel at x=" +
+                                         std::to_string(x) + ", y=" + std::to_string(y));
+            }
         }
     }
 }
@@ -334,7 +444,7 @@ void probe_device(VkPhysicalDevice physical_device, bool self_test)
     check(vkCreateDevice(physical_device, &device_info, nullptr, &resources.device), "vkCreateDevice");
     volkLoadDevice(resources.device);
     if (self_test) {
-        clear_and_read(resources, physical_device, queue_info.queueFamilyIndex);
+        draw_and_read(resources, physical_device, queue_info.queueFamilyIndex);
     }
 }
 
@@ -395,7 +505,7 @@ int run(bool self_test)
             probe_device(device, self_test);
             std::cout << label << " opened a Vulkan 1.3 graphics device\n";
             if (self_test) {
-                std::cout << "Verified 16 RGBA pixels from an offscreen Vulkan 1.3 clear\n";
+                std::cout << "Verified 6 triangle pixels and 10 background pixels from an offscreen Vulkan 1.3 draw\n";
             }
             found = true;
         } catch (const Unavailable& error) {

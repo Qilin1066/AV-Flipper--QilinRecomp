@@ -2,4 +2,7 @@
 *.py text eol=lf
 *.yml text eol=lf
 *.cpp text eol=lf
+*.hpp text eol=lf
+*.vert text eol=lf
+*.frag text eol=lf
 *.md text eol=lf

@@ -25,5 +25,18 @@ jobs:
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build --config Release --parallel
-      - name: Test native code
+      - name: Install Mesa Vulkan driver
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers
+      - name: Require Vulkan rendering on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          driver=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$driver"
+          VK_DRIVER_FILES="$driver" ./build/av-flipper-vulkan --self-test
+      - name: Test native code on Windows and macOS
+        if: runner.os != 'Linux'
         run: ctest --test-dir build -C Release --output-on-failure

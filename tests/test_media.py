@@ -1,5 +1,6 @@
 import hashlib
 import struct
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -34,6 +35,23 @@ def rvz_header(raw):
     struct.pack_into(">QQ", header, 0x24, len(raw), len(header) + len(disc))
     header[0x34:] = hashlib.sha1(header[:0x34]).digest()
     return header + disc
+
+
+def image_with_filesystem():
+    raw = raw_image()
+    offset = len(raw)
+    table = bytearray()
+    entries = (
+        (0x01000000, 0, 4),
+        (0x01000000, 0, 3),
+        (0x00000007, 0x440, 4),
+        (0x0100000F, 0, 4),
+    )
+    for entry in entries:
+        table += struct.pack(">III", *entry)
+    table += b"nested\0payload\0empty\0"
+    struct.pack_into(">III", raw, 0x424, offset, len(table), len(table))
+    return raw + table, offset
 
 
 class MediaTests(unittest.TestCase):
@@ -73,6 +91,63 @@ class MediaTests(unittest.TestCase):
         path = self.directory / "bad.rvz"
         path.write_bytes(compressed)
         self.assertIn("checksum mismatch", media.inventory(path)["error"])
+
+    def test_validate_nested_and_empty_directories(self):
+        raw, offset = image_with_filesystem()
+        iso = self.directory / "filesystem.iso"
+        iso.write_bytes(raw)
+        result = media.inventory(iso, validate_filesystem=True)
+        self.assertEqual(result["filesystem_status"], "validated")
+        self.assertEqual(result["filesystem"]["offset"], offset)
+        self.assertEqual(result["filesystem"]["file_count"], 1)
+        self.assertEqual(result["filesystem"]["directory_count"], 2)
+        self.assertNotIn("filesystem", media.inventory(iso))
+
+    def test_filesystem_rejects_truncated_table(self):
+        raw, _ = image_with_filesystem()
+        iso = self.directory / "filesystem.iso"
+        iso.write_bytes(raw[:-1])
+        result = media.inventory(iso, validate_filesystem=True)
+        self.assertEqual(result["filesystem_status"], "invalid")
+        self.assertIn("range is outside", result["filesystem_error"])
+
+    def test_filesystem_rejects_bad_entries(self):
+        for relative_offset, value, error in (
+            (4, 1, "root entry"),
+            (16, 1, "parent or end index"),
+            (20, 5, "parent or end index"),
+            (24, 0xFFFFFF, "name offset or terminator"),
+            (24, 0x02000007, "invalid type"),
+            (28, 0xFFFFFFFF, "outside the image"),
+        ):
+            with self.subTest(relative_offset=relative_offset, value=value):
+                raw, offset = image_with_filesystem()
+                struct.pack_into(">I", raw, offset + relative_offset, value)
+                iso = self.directory / "filesystem.iso"
+                iso.write_bytes(raw)
+                result = media.inventory(iso, validate_filesystem=True)
+                self.assertEqual(result["filesystem_status"], "invalid")
+                self.assertIn(error, result["filesystem_error"])
+
+    def test_compressed_filesystem_uses_tool_and_cleans_staging(self):
+        compressed = rvz_header(raw_image())
+        path = self.directory / "game.zip"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("../player-input.rvz", compressed)
+        self.assertEqual(media.inventory(path, validate_filesystem=True)["filesystem_status"], "unavailable")
+
+        def verify(command, **unused):
+            self.assertEqual(command[:2], ["qilin-disc", "verify"])
+            image = Path(command[2])
+            self.assertEqual(image.name, "staged-disc.rvz")
+            self.assertEqual(image.read_bytes(), compressed)
+            return subprocess.CompletedProcess(command, 0, stdout="valid metadata", stderr="")
+
+        with patch.object(media.subprocess, "run", side_effect=verify) as run:
+            result = media.inventory(path, validate_filesystem=True, disc_tool="qilin-disc")
+        self.assertEqual(result["filesystem_status"], "validated")
+        self.assertEqual(result["filesystem_external_summary"], "valid metadata")
+        self.assertFalse(Path(run.call_args.args[0][2]).exists())
 
     def test_arcade_filename_is_only_a_hint(self):
         path = self.directory / "arcade (Rev E).iso"
