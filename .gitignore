@@ -1,0 +1,21 @@
+/build/
+/build-*/
+/ROMs/
+/local/
+/out/
+/CMakeUserPresets.json
+__pycache__/
+/.pytest_cache/
+/Testing/
+
+# Local disc images, archives, and extracted executables.
+*.[iI][sS][oO]
+*.[gG][cC][mM]
+*.[rR][vV][zZ]
+*.[wW][iI][aA]
+*.[cC][iI][sS][oO]
+*.[gG][cC][zZ]
+*.[dD][oO][lL]
+*.[cC][hH][dD]
+*.[zZ][iI][pP]
+*.7[zZ]
