@@ -1,0 +1,240 @@
+diff --git a/recomp/src/lift.cpp b/recomp/src/lift.cpp
+index 4681903..e607245 100644
+--- a/recomp/src/lift.cpp
++++ b/recomp/src/lift.cpp
+@@ -636,4 +636,6 @@ public:
+             if (f_.l2_timing)
+-                body += std::format("    if (!instruction_step(c, {})) {{ {} return; }}\n",
+-                                    hex(a), trap(a, "timed instruction fetch rejected"));
++                body += std::format("    if (const auto result = instruction_step(c, {0}, {1}); "
++                                    "result != InstructionStepResult::matched) {{ {2} "
++                                    "c.hooks->trap(c, {0}, instruction_step_error(result)); return; }}\n",
++                                    hex(a), hex(in.word), sync_out());
+             if (ppc::spec(in.op).flags & ppc::kPaired) {
+@@ -1667,3 +1669,3 @@ private:
+                                  "if ({} & ~(kHid0InstructionModes | (c.data_cache ? kHid0DataModes : 0u){})) {{ {} return; }} "
+-                                 "if (!c.immutable_code) {{ {} return; }} "
++                                 "if (!c.immutable_code && !checked_instruction_mode(c)) {{ {} return; }} "
+                                  "if (!write_hid0(c, {})) {{ {} return; }}",
+diff --git a/recomp/src/main.cpp b/recomp/src/main.cpp
+index 196824e..55b66ad 100644
+--- a/recomp/src/main.cpp
++++ b/recomp/src/main.cpp
+@@ -494,3 +494,4 @@ int cmd_lift(const Args& a) {
+     if (a.l2_timing) header += "#define QILIN_GENERATED_L2_CACHE 1\n#define QILIN_GENERATED_TIME_BASE 1\n"
+-                              "#define QILIN_GENERATED_SERIAL_CONTROL 1\n";
++                              "#define QILIN_GENERATED_SERIAL_CONTROL 1\n"
++                              "#define QILIN_GENERATED_CHECKED_CODE 1\n";
+     header += "#include \"qilin/rt/system.hpp\"\n\nnamespace qilin::gen {\n";
+diff --git a/runtime/include/qilin/rt/cpu.hpp b/runtime/include/qilin/rt/cpu.hpp
+index 15f746c..11781fb 100644
+--- a/runtime/include/qilin/rt/cpu.hpp
++++ b/runtime/include/qilin/rt/cpu.hpp
+@@ -12,2 +12,4 @@
+ 
++#define QILIN_RUNTIME_CHECKED_CODE 1
++
+ #include <array>
+@@ -113,2 +115,4 @@ struct L2CacheHooks {
+     bool (*write_control)(void*, uint32_t value);
++    // 32 bytes for an L1-I fill, four for a single-beat read. Addresses are physical MEM1.
++    bool (*fetch_bytes)(void*, uint32_t physical, bool cacheable, std::span<uint8_t> bytes) = nullptr;
+ };
+@@ -245,2 +249,5 @@ struct Cpu {
+     bool immutable_code = false;
++    // Optional timed execution compares each fetched word with the original
++    // translated instruction. Its registered text ranges may be written.
++    bool checked_code = false;
+     // Borrowed, nonempty cached-MEM1 ranges for the byte-precise software
+@@ -286,2 +293,7 @@ struct Cpu {
+ // and the crash report names the address.
++inline bool checked_instruction_mode(const Cpu& c) {
++    return c.checked_code && !c.immutable_code && c.data_cache && c.instruction_cache &&
++           c.l2_cache && c.l2_cache->tick && c.l2_cache->fetch_bytes;
++}
++
+ inline bool write_hid0(Cpu& c, uint32_t value) {
+@@ -289,3 +301,5 @@ inline bool write_hid0(Cpu& c, uint32_t value) {
+     // SPD is therefore representable without a speculative request engine.
+-    if ((value & kHid0NoSpeculation) && (!c.immutable_code || !c.l2_cache || !c.instruction_cache || !c.data_cache))
++    if ((value & kHid0NoSpeculation) &&
++        (!(c.immutable_code || checked_instruction_mode(c)) || !c.l2_cache ||
++         !c.instruction_cache || !c.data_cache))
+         return false;
+@@ -305,11 +319,25 @@ inline bool write_hid0(Cpu& c, uint32_t value) {
+ 
+-inline bool instruction_step(Cpu& c, uint32_t pc) {
++enum class InstructionStepResult { matched, rejected, changed };
++
++inline const char* instruction_step_error(InstructionStepResult result) {
++    if (result == InstructionStepResult::changed) return "fetched instruction differs from translated word";
++    return "timed instruction fetch rejected";
++}
++
++inline InstructionStepResult instruction_step(Cpu& c, uint32_t pc, uint32_t expected_word) {
++    using Result = InstructionStepResult;
+     const auto* cache = c.l2_cache;
+-    if (!c.immutable_code || !c.data_cache || !c.instruction_cache || !cache ||
+-        !cache->tick || !cache->fetch || (pc & 3u) || pc - 0x80000000u >= 0x01800000u)
+-        return false;
+-    bool protected_instruction = false;
++    const bool checked = checked_instruction_mode(c);
++    const bool strict = c.immutable_code && !c.checked_code;
++    const bool cached = pc - 0x80000000u < 0x01800000u;
++    const bool uncached = pc - 0xC0000000u < 0x01800000u;
++    if ((!checked && !strict) || !c.data_cache || !c.instruction_cache || !cache ||
++        !cache->tick || (strict && !cache->fetch) || (pc & 3u) ||
++        (!cached && (!checked || !uncached)))
++        return Result::rejected;
++
++    bool registered = false;
+     for (const GuestCodeRange& range : c.immutable_text) {
+         if (pc >= range.address && uint64_t{pc} + 4 <= uint64_t{range.address} + range.size) {
+-            protected_instruction = true;
++            registered = true;
+             break;
+@@ -317,13 +345,31 @@ inline bool instruction_step(Cpu& c, uint32_t pc) {
+     }
+-    if (!protected_instruction) return false;
+-    // One modeled tick per guest instruction attempt, without cycle, refill,
+-    // pipeline, or stall timing. The shared L2 clock advances even on L1-I hits.
+-    if (!cache->tick(cache->context, 1)) return false;
++    if (!registered) return Result::rejected;
++    // One modeled tick per instruction attempt, including an actual bad fetch.
++    if (!cache->tick(cache->context, 1)) return Result::rejected;
+     ++c.modeled_instructions;
+     c.time_base.advance(1);
+-    const uint32_t physical = pc - 0x80000000u;
+-    if (!(c.hid0 & kHid0InstructionEnable)) return cache->fetch(cache->context, physical, false);
+-    return c.instruction_cache->fetch(physical, [&](uint32_t line) {
+-        return cache->fetch(cache->context, line, true);
+-    });
++
++    const auto physical = pc - (cached ? 0x80000000u : 0xC0000000u);
++    const bool use_icache = cached && (c.hid0 & kHid0InstructionEnable);
++    if (!checked) {
++        if (!use_icache)
++            return cache->fetch(cache->context, physical, false) ? Result::matched : Result::rejected;
++        const bool fetched = c.instruction_cache->fetch(physical, [&](uint32_t line) {
++            return cache->fetch(cache->context, line, true);
++        });
++        return fetched ? Result::matched : Result::rejected;
++    }
++
++    uint32_t word = 0;
++    if (use_icache) {
++        const bool fetched = c.instruction_cache->fetch_word(physical, [&](uint32_t line, InstructionCache::Sector& bytes) {
++            return cache->fetch_bytes(cache->context, line, true, bytes);
++        }, word);
++        if (!fetched) return Result::rejected;
++    } else {
++        std::array<uint8_t, 4> bytes{};
++        if (!cache->fetch_bytes(cache->context, physical, cached, bytes)) return Result::rejected;
++        for (const uint8_t byte : bytes) word = (word << 8) | byte;
++    }
++    return word == expected_word ? Result::matched : Result::changed;
+ }
+@@ -377,3 +423,4 @@ QILIN_OUTLINE void check_code_write(Cpu& c, uint32_t address, uint32_t size) {
+ QILIN_INLINE void guard_code_write(Cpu& c, uint32_t address, uint32_t size) {
+-    if (!c.immutable_text.empty()) [[unlikely]] check_code_write(c, address, size);
++    if (!c.immutable_text.empty() && !checked_instruction_mode(c)) [[unlikely]]
++        check_code_write(c, address, size);
+ }
+diff --git a/runtime/include/qilin/rt/instruction_cache.hpp b/runtime/include/qilin/rt/instruction_cache.hpp
+index 7c105d6..5bb4f32 100644
+--- a/runtime/include/qilin/rt/instruction_cache.hpp
++++ b/runtime/include/qilin/rt/instruction_cache.hpp
+@@ -7,25 +7,23 @@ namespace qilin::rt {
+ 
+-// The timing mode executes immutable translated text. Track the Gekko L1-I
+-// tags and replacement state rather than storing a duplicate copy of the bytes.
+-// Physical MEM1 has the same low index bits as the supported virtual mapping.
++// The immutable mode maintains instruction-cache tags. Checked mode also
++// keeps each sector's actual bytes so a hit cannot observe later stores.
+ class InstructionCache {
+ public:
++    using Sector = std::array<std::uint8_t, 32>;
++
+     template<class Fill>
+     bool fetch(std::uint32_t physical, Fill&& fill) {
+-        const auto line = physical / line_size;
+-        Set& set = sets_[line % sets_.size()];
+-        unsigned vacant = ways;
+-        for (unsigned way = 0; way < ways; ++way) {
+-            if (!(set.valid & (1u << way))) {
+-                if (vacant == ways) vacant = way;
+-            } else if (set.tags[way] == line) {
+-                set.touch(way);
+-                return true;
+-            }
+-        }
+-        if (!fill(line * line_size)) return false;
+-        const unsigned next = vacant == ways ? set.victim() : vacant;
+-        set.tags[next] = line;
+-        set.valid |= static_cast<std::uint8_t>(1u << next);
+-        set.touch(next);
++        return fetch_sector(physical, false, [&](std::uint32_t address, Sector&) {
++            return fill(address);
++        }) != nullptr;
++    }
++
++    template<class Fill>
++    bool fetch_word(std::uint32_t physical, Fill&& fill, std::uint32_t& word) {
++        if (physical & 3u) return false;
++        const Sector* sector = fetch_sector(physical, true, fill);
++        if (!sector) return false;
++        const auto offset = physical % line_size;
++        word = 0;
++        for (unsigned i = 0; i < 4; ++i) word = (word << 8) | (*sector)[offset + i];
+         return true;
+@@ -35,3 +33,5 @@ public:
+     void invalidate_set(std::uint32_t address) {
+-        sets_[(address / line_size) % sets_.size()].valid = 0;
++        Set& set = sets_[(address / line_size) % sets_.size()];
++        set.valid = 0;
++        set.have_bytes = 0;
+     }
+@@ -48,3 +48,5 @@ private:
+         std::array<std::uint32_t, ways> tags{};
++        std::array<Sector, ways> sectors{};
+         std::uint8_t valid = 0;
++        std::uint8_t have_bytes = 0;
+         std::uint8_t plru = 0;
+@@ -72,2 +74,37 @@ private:
+ 
++    template<class Fill>
++    const Sector* fetch_sector(std::uint32_t physical, bool with_bytes, Fill&& fill) {
++        const auto line = physical / line_size;
++        Set& set = sets_[line % sets_.size()];
++        unsigned vacant = ways;
++        unsigned hit = ways;
++        for (unsigned way = 0; way < ways; ++way) {
++            const unsigned bit = 1u << way;
++            if (!(set.valid & bit)) {
++                if (vacant == ways) vacant = way;
++            } else if (set.tags[way] == line) {
++                if (!with_bytes || (set.have_bytes & bit)) {
++                    set.touch(way);
++                    return &set.sectors[way];
++                }
++                hit = way;
++                break;
++            }
++        }
++        Sector bytes{};
++        if (!fill(line * line_size, bytes)) return nullptr;
++        const unsigned next = hit != ways ? hit : vacant != ways ? vacant : set.victim();
++        const auto bit = static_cast<std::uint8_t>(1u << next);
++        set.tags[next] = line;
++        set.valid |= bit;
++        if (with_bytes) {
++            set.sectors[next] = bytes;
++            set.have_bytes |= bit;
++        } else {
++            set.have_bytes &= static_cast<std::uint8_t>(~bit);
++        }
++        set.touch(next);
++        return &set.sectors[next];
++    }
++
+     std::array<Set, 128> sets_{};

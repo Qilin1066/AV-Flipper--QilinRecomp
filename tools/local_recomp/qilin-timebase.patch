@@ -1,0 +1,92 @@
+diff --git a/recomp/src/lift.cpp b/recomp/src/lift.cpp
+index 1b96b63..cfbd84f 100644
+--- a/recomp/src/lift.cpp
++++ b/recomp/src/lift.cpp
+@@ -19,2 +19,3 @@ namespace {
+ constexpr unsigned kXer = 1, kLr = 8, kCtr = 9, kGqr0 = 912, kHid2 = 920, kHid0 = 1008, kL2cr = 1017;
++constexpr unsigned kTblRead = 268, kTbuRead = 269, kTblWrite = 284, kTbuWrite = 285;
+ 
+@@ -78,3 +79,4 @@ bool in_slice(const Insn& in, std::string* why) {
+     case Op::sc: return no("system call");
+-    case Op::mftb: return no("time base");
++    case Op::mftb:
++        return (in.spr() == kTblRead || in.spr() == kTbuRead) || no("unsupported time base register");
+     case Op::eciwx: case Op::ecowx: return no("external control");
+@@ -82,2 +84,4 @@ bool in_slice(const Insn& in, std::string* why) {
+         const unsigned n = in.spr();
++        if (in.op == Op::mfspr && (n == kTblRead || n == kTbuRead)) return true;
++        if (in.op == Op::mtspr && (n == kTblWrite || n == kTbuWrite)) return true;
+         if (n == kXer || n == kLr || n == kCtr || n == kHid2 || n == kHid0 || n == kL2cr || (n >= kGqr0 && n < kGqr0 + 8))
+@@ -1595,5 +1599,8 @@ private:
+         // ---------------------------------------------------------------- special-purpose registers
+-        case Op::mfspr: {
++        case Op::mftb: case Op::mfspr: {
+             const unsigned n = in.spr();
+-            if (n == kL2cr) {
++            if (n == kTblRead || n == kTbuRead) {
++                if (!f_.l2_timing) { error_ = "time base requires --l2-timing"; return false; }
++                line(std::format("{} = c.time_base.{}();", R(d), n == kTblRead ? "lower" : "upper"));
++            } else if (n == kL2cr) {
+                 if (!f_.l2_timing) { error_ = "L2CR requires --l2-timing"; return false; }
+@@ -1618,3 +1625,8 @@ private:
+             const unsigned n = in.spr();
+-            if (n == kL2cr) {
++            if (n == kTblWrite || n == kTbuWrite) {
++                if (!f_.l2_timing) { error_ = "time base requires --l2-timing"; return false; }
++                line(std::format("if (c.msr & kMsrProblemState) {{ {} return; }} c.time_base.{}({});",
++                                 trap(pc, "time base write requires supervisor mode"),
++                                 n == kTblWrite ? "write_lower" : "write_upper", R(d)));
++            } else if (n == kL2cr) {
+                 if (!f_.l2_timing) { error_ = "L2CR requires --l2-timing"; return false; }
+diff --git a/recomp/src/main.cpp b/recomp/src/main.cpp
+index 7f9fccc..9dd2ec3 100644
+--- a/recomp/src/main.cpp
++++ b/recomp/src/main.cpp
+@@ -493,3 +493,3 @@ int cmd_lift(const Args& a) {
+         "#pragma once\n#define QILIN_GENERATED_IMMUTABLE_TEXT 1\n#define QILIN_GENERATED_DATA_CACHE 1\n";
+-    if (a.l2_timing) header += "#define QILIN_GENERATED_L2_CACHE 1\n";
++    if (a.l2_timing) header += "#define QILIN_GENERATED_L2_CACHE 1\n#define QILIN_GENERATED_TIME_BASE 1\n";
+     header += "#include \"qilin/rt/system.hpp\"\n\nnamespace qilin::gen {\n";
+diff --git a/runtime/include/qilin/rt/cpu.hpp b/runtime/include/qilin/rt/cpu.hpp
+index a37b11e..02af71d 100644
+--- a/runtime/include/qilin/rt/cpu.hpp
++++ b/runtime/include/qilin/rt/cpu.hpp
+@@ -180,2 +180,30 @@ inline uint32_t aot_instruction_cache_state(uint32_t value) {
+ 
++class GekkoTimeBase {
++public:
++    // The configured console runs the core at 3x the bus, and increments
++    // TB every four bus ticks. The timed AOT path supplies modeled core ticks.
++    static constexpr uint64_t core_ticks_per_increment = 12;
++
++    void advance(uint64_t core_ticks) {
++        const uint64_t partial = phase_ + core_ticks % core_ticks_per_increment;
++        count_ += core_ticks / core_ticks_per_increment + partial / core_ticks_per_increment;
++        phase_ = partial % core_ticks_per_increment;
++    }
++
++    uint32_t lower() const { return static_cast<uint32_t>(count_); }
++    uint32_t upper() const { return static_cast<uint32_t>(count_ >> 32); }
++
++    void write_lower(uint32_t lower) {
++        count_ = (count_ & 0xFFFFFFFF00000000ull) | lower;
++    }
++
++    void write_upper(uint32_t upper) {
++        count_ = (uint64_t{upper} << 32) | lower();
++    }
++
++private:
++    uint64_t count_ = 0;
++    uint64_t phase_ = 0;
++};
++
+ struct GuestCodeRange {
+@@ -204,2 +232,3 @@ struct Cpu {
+     uint64_t modeled_instructions = 0;
++    GekkoTimeBase time_base;
+     uint32_t r[32] = {};
+@@ -265,2 +294,3 @@ inline bool instruction_step(Cpu& c, uint32_t pc) {
+     ++c.modeled_instructions;
++    c.time_base.advance(1);
+     const uint32_t physical = pc - 0x80000000u;

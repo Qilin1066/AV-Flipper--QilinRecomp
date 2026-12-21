@@ -1,0 +1,348 @@
+diff --git a/recomp/src/lift.cpp b/recomp/src/lift.cpp
+index d906d4a..e08f23e 100644
+--- a/recomp/src/lift.cpp
++++ b/recomp/src/lift.cpp
+@@ -71,3 +71,3 @@ bool in_slice(const Insn& in, std::string* why) {
+     }
+-    if ((s.flags & ppc::kPrivileged) && in.op != Op::mfmsr && in.op != Op::mtmsr)
++    if ((s.flags & ppc::kPrivileged) && in.op != Op::mfmsr && in.op != Op::mtmsr && in.op != Op::dcbi)
+         return no(std::format("privileged ({})", s.name));
+@@ -1121,3 +1121,5 @@ private:
+                 if (const std::string words = forwarded(); !words.empty())
+-                    line(std::format("{{ c.ps0[{}] = fp::from_bits({});{}{} }}", d, words, wrote(bit, false), again));
++                    line(std::format("{{ if (c.data_cache) c.ps0[{0}] = fp::from_bits(read64(m, {1})); "
++                                     "else c.ps0[{0}] = fp::from_bits({2});{3}{4} }}",
++                                     d, ea, words, wrote(bit, false), again));
+                 else
+@@ -1496,3 +1498,4 @@ private:
+             const std::string check = load ? std::string{} : std::format(" guard_code_write(c, ea, {}u);", bytes);
+-            line(std::format("{{ const uint32_t ea = {};{} if (is_slow_n(ea, {}u)) [[unlikely]] {{{} }} else {{{} }} }}",
++            line(std::format("{{ const uint32_t ea = {0}; guard_data_cache_words(c, ea, {2}u);{1} "
++                             "if (is_slow_n(ea, {2}u)) [[unlikely]] {{{3} }} else {{{4} }} }}",
+                              ea_d(), check, bytes, slow, fast));
+@@ -1501,6 +1504,8 @@ private:
+         case Op::lwarx:
+-            line(std::format("{{ const uint32_t ea = {}; {} = read32(m, ea); c.reserve = 1; c.reserved = ea; }}", ea_x(), R(d)));
++            line(std::format("{{ const uint32_t ea = {}; guard_data_cache_words(c, ea, 4u); "
++                             "{} = read32(m, ea); c.reserve = 1; c.reserved = ea; }}", ea_x(), R(d)));
+             return true;
+         case Op::stwcx_rc:
+-            line(std::format("{{ const uint32_t ea = {0}; if (c.reserve && c.reserved == ea) {{ write32(m, ea, {1}); {2} = 2u | {3}; }} "
++            line(std::format("{{ const uint32_t ea = {0}; guard_data_cache_words(c, ea, 4u); "
++                             "if (c.reserve && c.reserved == ea) {{ write32(m, ea, {1}); {2} = 2u | {3}; }} "
+                              "else {{ {2} = {3}; }} c.reserve = 0; }}",
+@@ -1509,3 +1514,13 @@ private:
+         case Op::dcbz: line(std::format("zero_block(m, {});", ea_x())); return true;
+-        case Op::dcbf: case Op::dcbst: case Op::dcbt: case Op::dcbtst: case Op::icbi:
++        case Op::dcbi:
++            line(std::format("if (c.msr & kMsrProblemState) {{ {} return; }} "
++                             "data_cache_block(c, {}, DataCacheBlockOp::invalidate);",
++                             trap(pc, "dcbi requires supervisor mode"), ea_x()));
++            return true;
++        case Op::dcbf: case Op::dcbst: case Op::dcbt: case Op::dcbtst: {
++            const char* op = in.op == Op::dcbf ? "flush" : in.op == Op::dcbst ? "store" : "touch";
++            line(std::format("data_cache_block(c, {}, DataCacheBlockOp::{});", ea_x(), op));
++            return true;
++        }
++        case Op::icbi:
+         case Op::sync: case Op::isync: case Op::eieio:
+@@ -1587,7 +1602,9 @@ private:
+                 line(std::format("if (c.msr & kMsrProblemState) {{ {} return; }} "
+-                                 "if ({} & ~kHid0InstructionModes) {{ {} return; }} "
+-                                 "if (!c.immutable_code) {{ {} return; }} c.hid0 = aot_instruction_cache_state({});",
++                                 "if ({} & ~(kHid0InstructionModes | (c.data_cache ? kHid0DataModes : 0u))) {{ {} return; }} "
++                                 "if (!c.immutable_code) {{ {} return; }} "
++                                 "if (!write_hid0(c, {})) {{ {} return; }}",
+                                  trap(pc, "mtspr HID0 requires supervisor mode"), value,
+                                  trap(pc, "unsupported HID0 write"),
+-                                 trap(pc, "HID0 instruction-cache mode requires immutable guest code"), value));
++                                 trap(pc, "HID0 instruction-cache mode requires immutable guest code"), value,
++                                 trap(pc, "data-cache HID0 transition rejected")));
+             } else if (n == kHid2) {
+@@ -1758,3 +1775,5 @@ private:
+         case Op::lfd:
+-            if (const std::string words = forwarded(); !words.empty()) line(std::format("{} = fp::from_bits({});", F(d), words));
++            if (const std::string words = forwarded(); !words.empty())
++                line(std::format("if (c.data_cache) {0} = fp::from_bits(read64(m, {1})); else {0} = fp::from_bits({2});",
++                                 F(d), ea_d(), words));
+             else line(std::format("{} = fp::from_bits(read64(m, {}));", F(d), ea_d()));
+diff --git a/recomp/src/main.cpp b/recomp/src/main.cpp
+index 0b8353a..d90ad6e 100644
+--- a/recomp/src/main.cpp
++++ b/recomp/src/main.cpp
+@@ -490,3 +490,3 @@ int cmd_lift(const Args& a) {
+         "// Generated by qilin lift from the game's main.dol: do not edit, do not commit.\n"
+-        "#pragma once\n#define QILIN_GENERATED_IMMUTABLE_TEXT 1\n"
++        "#pragma once\n#define QILIN_GENERATED_IMMUTABLE_TEXT 1\n#define QILIN_GENERATED_DATA_CACHE 1\n"
+         "#include \"qilin/rt/system.hpp\"\n\nnamespace qilin::gen {\n";
+diff --git a/recomp/tests/difftest/ref.cpp b/recomp/tests/difftest/ref.cpp
+index caf01a7..d8f9e5f 100644
+--- a/recomp/tests/difftest/ref.cpp
++++ b/recomp/tests/difftest/ref.cpp
+@@ -407,2 +407,6 @@ bool step(State& s, const ppc::Insn& in, uint32_t pc) {
+     case Op::dcbz: { const uint32_t ea = ea_x & ~31u; for (unsigned k = 0; k < 32; k += 4) store(s, ea + k, 0, 4); return true; }
++    case Op::dcbi:
++        // The legacy differential harness does not install a data-cache backend.
++        s.trapped = true;
++        return true;
+     case Op::dcbf: case Op::dcbst: case Op::dcbt: case Op::dcbtst: case Op::icbi:
+diff --git a/recomp/tests/tests.cpp b/recomp/tests/tests.cpp
+index 1968a6b..6a6cf38 100644
+--- a/recomp/tests/tests.cpp
++++ b/recomp/tests/tests.cpp
+@@ -1803,6 +1803,8 @@ void test_int_to_float() {
+     // lis r0,0x4330; xoris r3,r3,0x8000; stw r3,12(r1); stw r0,8(r1); lfd f1,8(r1); fsub f1,f1,f2; blr:
+-    // the stores stay, each value kept, the load goes.
++    // The stores stay and each value is kept for the noncache backend. An installed cache
++    // still sees the load, including its replacement-state effect.
+     const Lifted plain = fn({kLis, kXoris, kStwLo, kStwHi, kLfd, kFsub, kBlr});
+     CHECK(plain.ok && plain.code.contains("write32_stack(m, r1 + 12u, r3); stk1 = r3;") && plain.code.contains("write32_stack(m, r1 + 8u, r0); stk0 = r0;"));
+-    CHECK(plain.code.contains(kForwarded) && !plain.code.contains("read64") && plain.code.contains("uint32_t stk1 = 0;"));
++    CHECK(plain.code.contains(kForwarded) && plain.code.contains("uint32_t stk1 = 0;") &&
++          plain.code.contains("if (c.data_cache) f1 = fp::from_bits(read64_stack(m, r1 + 8u)); else "));
+     // The register stored changes after its stw (lis r0; stw r0,8(r1); xoris r0,r3,0x8000; stw r0,12(r1)):
+@@ -1826,3 +1828,4 @@ void test_int_to_float() {
+     const Lifted single = fn({0xC0440000u, kLis, kXoris, kStwLo, kStwHi, kLfd, kFsubs, kBlr});
+-    CHECK(single.ok && single.code.contains("c.ps0[1] = fp::from_bits((uint64_t{stk0} << 32) | stk1);") && !single.code.contains("read64") &&
++    CHECK(single.ok && single.code.contains("c.ps0[1] = fp::from_bits((uint64_t{stk0} << 32) | stk1);") &&
++          single.code.contains("if (c.data_cache) c.ps0[1] = fp::from_bits(read64_stack(m, r1 + 8u)); else ") &&
+           single.code.contains("float f1"));
+diff --git a/runtime/include/qilin/rt/cpu.hpp b/runtime/include/qilin/rt/cpu.hpp
+index 6bf7c06..6126f4e 100644
+--- a/runtime/include/qilin/rt/cpu.hpp
++++ b/runtime/include/qilin/rt/cpu.hpp
+@@ -103,2 +103,12 @@ using GuestFn = void (*)(Cpu&);
+ 
++enum class DataCacheBlockOp { zero, store, flush, invalidate, touch, invalidate_all };
++
++struct DataCacheHooks {
++    void* context;
++    bool (*set_enabled)(void*, bool);
++    bool (*read)(void*, uint32_t address, unsigned width, uint64_t& value);
++    bool (*write)(void*, uint32_t address, unsigned width, uint64_t value);
++    bool (*block)(void*, DataCacheBlockOp, uint32_t address);
++};
++
+ // Called for an access outside cached MEM1 (hardware registers, the
+@@ -149,2 +159,5 @@ inline constexpr uint32_t kHid0InstructionInvalidate = 0x00000800u;
+ inline constexpr uint32_t kHid0InstructionModes = kHid0InstructionEnable | kHid0InstructionInvalidate;
++inline constexpr uint32_t kHid0DataEnable = 0x00004000u;
++inline constexpr uint32_t kHid0DataInvalidate = 0x00000400u;
++inline constexpr uint32_t kHid0DataModes = kHid0DataEnable | kHid0DataInvalidate;
+ 
+@@ -173,2 +186,5 @@ struct Cpu {
+     std::span<const GuestCodeRange> immutable_text;
++    // Optional serial MEM1 backend. The caller owns the backend and hooks,
++    // supplies no raw or DMA writers, and installs it initially disabled.
++    const DataCacheHooks* data_cache = nullptr;
+     uint32_t r[32] = {};
+@@ -202,2 +218,15 @@ struct Cpu {
+ // and the crash report names the address.
++inline bool write_hid0(Cpu& c, uint32_t value) {
++    const auto* cache = c.data_cache;
++    const bool enable = (value & kHid0DataEnable) != 0;
++    if (cache && enable != ((c.hid0 & kHid0DataEnable) != 0) &&
++        !cache->set_enabled(cache->context, enable)) return false;
++    if (enable && (value & kHid0DataInvalidate)) {
++        if (!cache || !cache->block(cache->context, DataCacheBlockOp::invalidate_all, 0)) return false;
++        value &= ~kHid0DataInvalidate;
++    }
++    c.hid0 = aot_instruction_cache_state(value);
++    return true;
++}
++
+ constexpr uint32_t kSlowFrom = 0xC0000000u, kSlowSize = 0x20000000u;
+@@ -241,2 +270,41 @@ QILIN_INLINE bool is_slow(uint32_t a) { return a - kSlowFrom < kSlowSize; }
+ 
++QILIN_INLINE void guard_data_cache_range(Cpu& c, uint32_t a, unsigned n) {
++    if (!c.data_cache) return;
++    const uint64_t end = uint64_t{a} + n;
++    if ((a >= 0x80000000u && end <= 0x81800000u) ||
++        (a >= 0xC0000000u && end <= 0xC1800000u)) return;
++    trap_store(c, a, "access outside the serialized data-cache MEM1 backend");
++}
++
++QILIN_INLINE void guard_data_cache_words(Cpu& c, uint32_t a, unsigned n) {
++    if (!c.data_cache) return;
++    if (a & 3u) trap_store(c, a, "unaligned data-cache multiple-word access");
++    guard_data_cache_range(c, a, n);
++}
++
++QILIN_OUTLINE uint64_t data_cache_read(Cpu& c, uint32_t a, unsigned n) {
++    guard_data_cache_range(c, a, n);
++    const auto& cache = *c.data_cache;
++    uint64_t value = 0;
++    if (!cache.read(cache.context, a, n, value)) trap_store(c, a, "data-cache read rejected");
++    return value;
++}
++
++QILIN_OUTLINE void data_cache_write(Cpu& c, uint32_t a, unsigned n, uint64_t value) {
++    guard_code_write(c, a, n);
++    guard_data_cache_range(c, a, n);
++    const auto& cache = *c.data_cache;
++    if (!cache.write(cache.context, a, n, value)) trap_store(c, a, "data-cache write rejected");
++}
++
++QILIN_OUTLINE void data_cache_block(Cpu& c, uint32_t a, DataCacheBlockOp op) {
++    if (!c.data_cache) {
++        if (op == DataCacheBlockOp::invalidate) trap_store(c, a, "dcbi requires a modeled data cache");
++        return;
++    }
++    guard_data_cache_range(c, a & ~31u, 32);
++    const auto& cache = *c.data_cache;
++    if (!cache.block(cache.context, op, a)) trap_store(c, a, "data-cache block operation rejected");
++}
++
+ // The write-gather pipe (0xCC008000-0xCC00801F), if the game's runtime set
+@@ -263,2 +331,3 @@ template <unsigned N>
+ QILIN_OUTLINE uint32_t read_slow(Cpu& c, uint32_t a) {
++    if (c.data_cache) return static_cast<uint32_t>(data_cache_read(c, a, N));
+     const uint32_t m = plain_memory(a, N);
+@@ -279,2 +348,3 @@ template <unsigned N>
+ QILIN_OUTLINE void write_slow(Cpu& c, uint32_t a, uint32_t v) {
++    if (c.data_cache) return data_cache_write(c, a, N, v);
+     guard_code_write(c, a, N);
+@@ -305,2 +375,3 @@ struct Mem {
+ QILIN_INLINE uint32_t read8(Mem m, uint32_t a) {
++    if (m.c.data_cache) [[unlikely]] return static_cast<uint32_t>(data_cache_read(m.c, a, 1));
+     if (is_slow(a)) [[unlikely]] return read_slow<1>(m.c, a);
+@@ -309,2 +380,3 @@ QILIN_INLINE uint32_t read8(Mem m, uint32_t a) {
+ QILIN_INLINE uint32_t read16(Mem m, uint32_t a) {
++    if (m.c.data_cache) [[unlikely]] return static_cast<uint32_t>(data_cache_read(m.c, a, 2));
+     if (is_slow(a)) [[unlikely]] return read_slow<2>(m.c, a);
+@@ -315,2 +387,3 @@ QILIN_INLINE uint32_t read16(Mem m, uint32_t a) {
+ QILIN_INLINE uint32_t read32(Mem m, uint32_t a) {
++    if (m.c.data_cache) [[unlikely]] return static_cast<uint32_t>(data_cache_read(m.c, a, 4));
+     if (is_slow(a)) [[unlikely]] return read_slow<4>(m.c, a);
+@@ -336,2 +409,3 @@ QILIN_INLINE bool is_slow8(uint32_t a) { return is_slow_n(a, 8); }
+ QILIN_OUTLINE uint64_t read64_slow(Cpu& c, uint32_t a) {
++    if (c.data_cache) return data_cache_read(c, a, 8);
+     const Mem m{c.mem, c};
+@@ -340,2 +414,3 @@ QILIN_OUTLINE uint64_t read64_slow(Cpu& c, uint32_t a) {
+ QILIN_INLINE uint64_t read64(Mem m, uint32_t a) {
++    if (m.c.data_cache) [[unlikely]] return data_cache_read(m.c, a, 8);
+     if (is_slow8(a)) [[unlikely]] return read64_slow(m.c, a);
+@@ -346,2 +421,3 @@ QILIN_INLINE uint64_t read64(Mem m, uint32_t a) {
+ QILIN_INLINE void write8(Mem m, uint32_t a, uint32_t v) {
++    if (m.c.data_cache) [[unlikely]] return data_cache_write(m.c, a, 1, v);
+     guard_code_write(m.c, a, 1);
+@@ -351,2 +427,3 @@ QILIN_INLINE void write8(Mem m, uint32_t a, uint32_t v) {
+ QILIN_INLINE void write16(Mem m, uint32_t a, uint32_t v) {
++    if (m.c.data_cache) [[unlikely]] return data_cache_write(m.c, a, 2, v);
+     guard_code_write(m.c, a, 2);
+@@ -357,2 +434,3 @@ QILIN_INLINE void write16(Mem m, uint32_t a, uint32_t v) {
+ QILIN_INLINE void write32(Mem m, uint32_t a, uint32_t v) {
++    if (m.c.data_cache) [[unlikely]] return data_cache_write(m.c, a, 4, v);
+     guard_code_write(m.c, a, 4);
+@@ -363,2 +441,3 @@ QILIN_INLINE void write32(Mem m, uint32_t a, uint32_t v) {
+ QILIN_OUTLINE void write64_slow(Cpu& c, uint32_t a, uint64_t v) {
++    if (c.data_cache) return data_cache_write(c, a, 8, v);
+     guard_code_write(c, a, 8);
+@@ -369,2 +448,3 @@ QILIN_OUTLINE void write64_slow(Cpu& c, uint32_t a, uint64_t v) {
+ QILIN_INLINE void write64(Mem m, uint32_t a, uint64_t v) {
++    if (m.c.data_cache) [[unlikely]] return data_cache_write(m.c, a, 8, v);
+     guard_code_write(m.c, a, 8);
+@@ -377,2 +457,3 @@ QILIN_INLINE void zero_block(Mem m, uint32_t a) {  // dcbz: the 32-byte block ho
+     guard_code_write(m.c, a, 32);
++    if (m.c.data_cache) [[unlikely]] return data_cache_block(m.c, a, DataCacheBlockOp::zero);
+     if (m.c.immutable_code) [[unlikely]] trap_store(m.c, a, "dcbz requires a modeled data cache");
+@@ -388,2 +469,3 @@ QILIN_INLINE void zero_block(Mem m, uint32_t a) {  // dcbz: the 32-byte block ho
+ QILIN_INLINE uint32_t get32(Mem m, uint32_t a) {
++    if (m.c.data_cache) [[unlikely]] return static_cast<uint32_t>(data_cache_read(m.c, a, 4));
+     uint32_t v;
+@@ -393,2 +475,3 @@ QILIN_INLINE uint32_t get32(Mem m, uint32_t a) {
+ QILIN_INLINE void put32(Mem m, uint32_t a, uint32_t v) {
++    if (m.c.data_cache) [[unlikely]] return data_cache_write(m.c, a, 4, v);
+     guard_code_write(m.c, a, 4);
+@@ -398,2 +481,3 @@ QILIN_INLINE void put32(Mem m, uint32_t a, uint32_t v) {
+ QILIN_INLINE uint32_t read16_plain(Mem m, uint32_t a) {
++    if (m.c.data_cache) [[unlikely]] return static_cast<uint32_t>(data_cache_read(m.c, a, 2));
+     uint16_t v;
+@@ -403,2 +487,3 @@ QILIN_INLINE uint32_t read16_plain(Mem m, uint32_t a) {
+ QILIN_INLINE void write16_plain(Mem m, uint32_t a, uint32_t v) {
++    if (m.c.data_cache) [[unlikely]] return data_cache_write(m.c, a, 2, v);
+     guard_code_write(m.c, a, 2);
+@@ -408,2 +493,3 @@ QILIN_INLINE void write16_plain(Mem m, uint32_t a, uint32_t v) {
+ QILIN_OUTLINE void load_words_slow(Cpu& c, uint32_t a, unsigned first) {
++    guard_data_cache_words(c, a, 4u * (32u - first));
+     const Mem m{c.mem, c};
+@@ -412,2 +498,3 @@ QILIN_OUTLINE void load_words_slow(Cpu& c, uint32_t a, unsigned first) {
+ QILIN_OUTLINE void store_words_slow(Cpu& c, uint32_t a, unsigned first) {
++    guard_data_cache_words(c, a, 4u * (32u - first));
+     guard_code_write(c, a, 4u * (32u - first));
+@@ -421,3 +508,6 @@ QILIN_OUTLINE void store_words_slow(Cpu& c, uint32_t a, unsigned first) {
+ // bases (r2, r13) as well, on the same terms.
+-QILIN_INLINE uint32_t read8_stack(Mem m, uint32_t a) { return m.base[a]; }
++QILIN_INLINE uint32_t read8_stack(Mem m, uint32_t a) {
++    if (m.c.data_cache) [[unlikely]] return static_cast<uint32_t>(data_cache_read(m.c, a, 1));
++    return m.base[a];
++}
+ QILIN_INLINE uint32_t read16_stack(Mem m, uint32_t a) { return read16_plain(m, a); }
+@@ -425,2 +515,3 @@ QILIN_INLINE uint32_t read32_stack(Mem m, uint32_t a) { return get32(m, a); }
+ QILIN_INLINE uint64_t read64_stack(Mem m, uint32_t a) {
++    if (m.c.data_cache) [[unlikely]] return data_cache_read(m.c, a, 8);
+     uint64_t v;
+@@ -430,2 +521,3 @@ QILIN_INLINE uint64_t read64_stack(Mem m, uint32_t a) {
+ QILIN_INLINE void write8_stack(Mem m, uint32_t a, uint32_t v) {
++    if (m.c.data_cache) [[unlikely]] return data_cache_write(m.c, a, 1, v);
+     guard_code_write(m.c, a, 1);
+@@ -436,2 +528,3 @@ QILIN_INLINE void write32_stack(Mem m, uint32_t a, uint32_t v) { put32(m, a, v);
+ QILIN_INLINE void write64_stack(Mem m, uint32_t a, uint64_t v) {
++    if (m.c.data_cache) [[unlikely]] return data_cache_write(m.c, a, 8, v);
+     guard_code_write(m.c, a, 8);
+@@ -983,2 +1076,3 @@ QILIN_OUTLINE void psq_load_quantized(Cpu& c, uint32_t ea, unsigned i, bool w, d
+     const unsigned type = (g >> 16) & 7, scale = (g >> 24) & 63;
++    if (fp::quant_valid(type)) guard_data_cache_range(c, ea, (w ? 1u : 2u) * fp::quant_size(type));
+     if (!fp::quant_valid(type)) c.hooks->trap(c, ea, "psq_l with an invalid GQR load type");
+@@ -994,2 +1088,3 @@ QILIN_OUTLINE void psq_store_quantized(Cpu& c, uint32_t ea, unsigned i, bool w,
+     const unsigned type = g & 7, scale = (g >> 8) & 63;
++    if (fp::quant_valid(type)) guard_data_cache_range(c, ea, (w ? 1u : 2u) * fp::quant_size(type));
+     if (!fp::quant_valid(type)) c.hooks->trap(c, ea, "psq_st with an invalid GQR store type");
+@@ -1029,2 +1124,3 @@ QILIN_OUTLINE void psq_load_quantized_s(Cpu& c, uint32_t ea, unsigned i, bool w,
+     const unsigned type = (g >> 16) & 7;
++    if (fp::quant_valid(type)) guard_data_cache_range(c, ea, (w ? 1u : 2u) * fp::quant_size(type));
+     const float k = fp::pow2f(-fp::signed_scale((g >> 24) & 63));
+@@ -1066,2 +1162,3 @@ template <typename T>
+ QILIN_INLINE bool psq_load_ints(Mem m, uint32_t ea, float k, bool w, float& ps0, float& ps1) {
++    if (m.c.data_cache) [[unlikely]] return false;
+     constexpr uint32_t n = sizeof(T);
+@@ -1112,2 +1209,3 @@ QILIN_OUTLINE void psq_store_quantized_s(Cpu& c, uint32_t ea, unsigned i, bool w
+     const unsigned type = g & 7;
++    if (fp::quant_valid(type)) guard_data_cache_range(c, ea, (w ? 1u : 2u) * fp::quant_size(type));
+     if (fp::quant_valid(type)) guard_code_write(c, ea, (w ? 1u : 2u) * fp::quant_size(type));
+@@ -1141,2 +1239,3 @@ template <typename T>
+ QILIN_INLINE bool psq_store_ints(Mem m, uint32_t ea, float k, bool w, float ps0, float ps1) {
++    if (m.c.data_cache) [[unlikely]] return false;
+     constexpr uint32_t n = sizeof(T);
+@@ -1641,2 +1740,3 @@ template <typename T>
+ QILIN_INLINE bool psq_load_ints_v(Mem m, uint32_t ea, float k, bool w, ps::V& q) {
++    if (m.c.data_cache) [[unlikely]] return false;
+     if (is_slow_n(ea, w ? sizeof(T) : 2 * sizeof(T))) [[unlikely]] return false;
+@@ -1647,2 +1747,3 @@ template <typename T>
+ QILIN_INLINE bool psq_store_ints_v(Mem m, uint32_t ea, float k, bool w, ps::V q) {
++    if (m.c.data_cache) [[unlikely]] return false;
+     if (is_slow_n(ea, w ? sizeof(T) : 2 * sizeof(T))) [[unlikely]] return false;
+diff --git a/runtime/include/qilin/rt/native_memory.hpp b/runtime/include/qilin/rt/native_memory.hpp
+index c953210..71ebaad 100644
+--- a/runtime/include/qilin/rt/native_memory.hpp
++++ b/runtime/include/qilin/rt/native_memory.hpp
+@@ -25,2 +25,3 @@ inline bool can_access_pair(uint32_t a, uint32_t b, uint32_t size) {
+ inline bool try_native_memcpy_2007(Cpu& c) {
++    if (c.data_cache) return false;
+     const uint32_t dst = c.r[3], src = c.r[4], size = c.r[5];
+@@ -42,2 +43,3 @@ inline bool try_native_memcpy_2007(Cpu& c) {
+ inline bool try_native_fill_mem(Cpu& c) {
++    if (c.data_cache) return false;
+     const uint32_t dst = c.r[3], size = c.r[5];
+diff --git a/runtime/src/system.cpp b/runtime/src/system.cpp
+index d9933b3..80d89dc 100644
+--- a/runtime/src/system.cpp
++++ b/runtime/src/system.cpp
+@@ -121,2 +121,3 @@ bool is_hardware(uint32_t a) { return a >= 0xCC000000u && a < 0xCC009000u; }
+ uint32_t on_read(Cpu& c, uint32_t a, unsigned size) {
++    if (c.data_cache) return static_cast<uint32_t>(data_cache_read(c, a, size));
+     if (const uint8_t* p = slow_ptr(c, a, size))
+@@ -127,2 +128,3 @@ uint32_t on_read(Cpu& c, uint32_t a, unsigned size) {
+ void on_write(Cpu& c, uint32_t a, uint32_t v, unsigned size) {
++    if (c.data_cache) return data_cache_write(c, a, size, v);
+     guard_code_write(c, a, size);

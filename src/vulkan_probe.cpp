@@ -4,8 +4,11 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <span>
 #include <stdexcept>
@@ -18,6 +21,44 @@ namespace {
 constexpr auto required_api = VK_API_VERSION_1_3;
 // Use the extension name without opting in to the Vulkan beta API declarations.
 constexpr auto portability_subset = "VK_KHR_portability_subset";
+
+using Rgba = std::array<unsigned char, 4>;
+using ShaderColor = std::array<float, 4>;
+static_assert(sizeof(ShaderColor) == 16);
+
+constexpr VkExtent2D frame_size{4, 4};
+constexpr std::size_t rgb_channels = 3;
+using RgbFrame = std::array<unsigned char, frame_size.width * frame_size.height * rgb_channels>;
+
+struct TestColors {
+    Rgba background{255, 0, 255, 255};
+    Rgba triangle{0, 255, 0, 255};
+};
+
+bool parse_color(std::string_view text, Rgba& color)
+{
+    if (text.size() != color.size() * 2) {
+        return false;
+    }
+    for (std::size_t channel = 0; channel < color.size(); ++channel) {
+        const char* first = text.data() + channel * 2;
+        const char* last = first + 2;
+        const auto [end, error] = std::from_chars(first, last, color[channel], 16);
+        if (error != std::errc{} || end != last) {
+            return false;
+        }
+    }
+    return true;
+}
+
+ShaderColor normalize_color(const Rgba& color)
+{
+    ShaderColor normalized{};
+    std::ranges::transform(color, normalized.begin(), [](unsigned char channel) {
+        return static_cast<float>(channel) / 255.0F;
+    });
+    return normalized;
+}
 
 std::string api_version(std::uint32_t version)
 {
@@ -225,8 +266,11 @@ void create_triangle_pipeline(ProbeResources& resources, VkExtent2D extent, VkFo
     color.attachmentCount = 1;
     color.pAttachments = &blend_attachment;
 
+    const VkPushConstantRange shader_color{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(ShaderColor)};
     VkPipelineLayoutCreateInfo layout{};
     layout.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    layout.pushConstantRangeCount = 1;
+    layout.pPushConstantRanges = &shader_color;
     check(vkCreatePipelineLayout(device, &layout, nullptr, &resources.pipeline_layout),
           "vkCreatePipelineLayout");
 
@@ -251,19 +295,17 @@ void create_triangle_pipeline(ProbeResources& resources, VkExtent2D extent, VkFo
                                     &resources.pipeline), "vkCreateGraphicsPipelines");
 }
 
-void draw_and_read(ProbeResources& resources, VkPhysicalDevice physical, std::uint32_t family)
+void draw_and_read(ProbeResources& resources, VkPhysicalDevice physical, std::uint32_t family,
+                   const TestColors& colors, RgbFrame& frame)
 {
-    constexpr VkExtent2D size{4, 4};
-    constexpr std::array<unsigned char, 4> background{255, 0, 255, 255};
-    constexpr std::array<unsigned char, 4> triangle{0, 255, 0, 255};
-    constexpr auto byte_count = size.width * size.height * background.size();
+    const auto byte_count = frame_size.width * frame_size.height * colors.background.size();
     const auto device = resources.device;
 
     VkImageCreateInfo image_info{};
     image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     image_info.imageType = VK_IMAGE_TYPE_2D;
     image_info.format = VK_FORMAT_R8G8B8A8_UNORM;
-    image_info.extent = {size.width, size.height, 1};
+    image_info.extent = {frame_size.width, frame_size.height, 1};
     image_info.mipLevels = 1;
     image_info.arrayLayers = 1;
     image_info.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -283,7 +325,7 @@ void draw_and_read(ProbeResources& resources, VkPhysicalDevice physical, std::ui
     view_info.format = image_info.format;
     view_info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     check(vkCreateImageView(device, &view_info, nullptr, &resources.view), "vkCreateImageView");
-    create_triangle_pipeline(resources, size, image_info.format);
+    create_triangle_pipeline(resources, frame_size, image_info.format);
 
     VkBufferCreateInfo buffer_info{};
     buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -318,16 +360,19 @@ void draw_and_read(ProbeResources& resources, VkPhysicalDevice physical, std::ui
     attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
     attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    attachment.clearValue.color = {{1.0F, 0.0F, 1.0F, 1.0F}};
+    std::ranges::copy(normalize_color(colors.background), attachment.clearValue.color.float32);
 
     VkRenderingInfo rendering{};
     rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-    rendering.renderArea.extent = size;
+    rendering.renderArea.extent = frame_size;
     rendering.layerCount = 1;
     rendering.colorAttachmentCount = 1;
     rendering.pColorAttachments = &attachment;
     vkCmdBeginRendering(commands, &rendering);
     vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, resources.pipeline);
+    const auto triangle = normalize_color(colors.triangle);
+    vkCmdPushConstants(commands, resources.pipeline_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                       sizeof(ShaderColor), triangle.data());
     vkCmdDraw(commands, 3, 1, 0, 0);
     vkCmdEndRendering(commands);
     image_barrier(commands, resources.image, false);
@@ -371,23 +416,47 @@ void draw_and_read(ProbeResources& resources, VkPhysicalDevice physical, std::ui
     range.size = VK_WHOLE_SIZE;
     check(vkInvalidateMappedMemoryRanges(device, 1, &range), "vkInvalidateMappedMemoryRanges");
     const auto* bytes = static_cast<const unsigned char*>(resources.mapped);
-    for (std::uint32_t y = 0; y < size.height; ++y) {
-        for (std::uint32_t x = 0; x < size.width; ++x) {
+    RgbFrame verified{};
+    for (std::uint32_t y = 0; y < frame_size.height; ++y) {
+        for (std::uint32_t x = 0; x < frame_size.width; ++x) {
             // The diagonal is at window-coordinate x+y=3.5. Pixel centers add 1.
-            const auto& expected = x + y <= 2 ? triangle : background;
-            const auto offset = (y * size.width + x) * expected.size();
+            const auto& expected = x + y <= 2 ? colors.triangle : colors.background;
+            const auto pixel_index = y * frame_size.width + x;
+            const auto offset = pixel_index * expected.size();
             if (!std::equal(expected.begin(), expected.end(), bytes + offset)) {
                 throw std::runtime_error("Unexpected offscreen RGBA pixel at x=" +
                                          std::to_string(x) + ", y=" + std::to_string(y));
             }
+            std::copy_n(bytes + offset, rgb_channels, verified.data() + pixel_index * rgb_channels);
         }
+    }
+    frame = verified;
+}
+
+void write_ppm(const std::filesystem::path& output, const RgbFrame& frame)
+{
+    const auto header = "P6\n" + std::to_string(frame_size.width) + " " +
+                        std::to_string(frame_size.height) + "\n255\n";
+    std::ofstream stream(output, std::ios::binary | std::ios::noreplace);
+    if (!stream) {
+        throw std::runtime_error("Cannot create PPM output " + output.string() +
+                                 ". The destination must be writable and must not exist.");
+    }
+    stream.write(header.data(), static_cast<std::streamsize>(header.size()));
+    stream.write(reinterpret_cast<const char*>(frame.data()), static_cast<std::streamsize>(frame.size()));
+    stream.close();
+    if (!stream) {
+        std::error_code cleanup_error;
+        std::filesystem::remove(output, cleanup_error);
+        const auto reason = cleanup_error ? ". Could not remove the incomplete file." : "";
+        throw std::runtime_error("Cannot write PPM output " + output.string() + reason);
     }
 }
 
 struct Unavailable : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
-void probe_device(VkPhysicalDevice physical_device, bool self_test)
+void probe_device(VkPhysicalDevice physical_device, const TestColors* self_test, RgbFrame& frame)
 {
     std::uint32_t family_count = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(physical_device, &family_count, nullptr);
@@ -444,11 +513,11 @@ void probe_device(VkPhysicalDevice physical_device, bool self_test)
     check(vkCreateDevice(physical_device, &device_info, nullptr, &resources.device), "vkCreateDevice");
     volkLoadDevice(resources.device);
     if (self_test) {
-        draw_and_read(resources, physical_device, queue_info.queueFamilyIndex);
+        draw_and_read(resources, physical_device, queue_info.queueFamilyIndex, *self_test, frame);
     }
 }
 
-int run(bool self_test)
+int run(const TestColors* self_test, const std::filesystem::path& output)
 {
     if (volkInitialize() != VK_SUCCESS) {
         throw Unavailable("The Vulkan loader could not be opened");
@@ -491,6 +560,7 @@ int run(bool self_test)
     });
     bool found = false;
     bool failed = false;
+    RgbFrame frame{};
     for (const auto device : devices) {
         VkPhysicalDeviceProperties properties{};
         vkGetPhysicalDeviceProperties(device, &properties);
@@ -502,7 +572,7 @@ int run(bool self_test)
         }
 
         try {
-            probe_device(device, self_test);
+            probe_device(device, self_test, frame);
             std::cout << label << " opened a Vulkan 1.3 graphics device\n";
             if (self_test) {
                 std::cout << "Verified 6 triangle pixels and 10 background pixels from an offscreen Vulkan 1.3 draw\n";
@@ -521,6 +591,9 @@ int run(bool self_test)
     if (!found) {
         throw Unavailable("No Vulkan 1.3 graphics device meets the probe requirements");
     }
+    if (!output.empty()) {
+        write_ppm(output, frame);
+    }
     return 0;
 }
 
@@ -528,13 +601,32 @@ int run(bool self_test)
 
 int main(int argc, char* argv[])
 {
-    const bool self_test = argc == 2 && std::string_view(argv[1]) == "--self-test";
-    if (argc != 1 && !self_test) {
-        std::cerr << "Usage: av-flipper-vulkan [--self-test]\n";
+    TestColors colors;
+    const TestColors* self_test = nullptr;
+    std::filesystem::path output;
+    if (argc == 2 && std::string_view(argv[1]) == "--self-test") {
+        self_test = &colors;
+    } else if ((argc == 4 || argc == 6) && std::string_view(argv[1]) == "--self-test-colors") {
+        if (argc == 6) {
+            if (std::string_view(argv[4]) != "--output" || std::string_view(argv[5]).empty()) {
+                std::cerr << "Expected --output followed by a file path\n";
+                return 2;
+            }
+            output = argv[5];
+        }
+        if (!parse_color(argv[2], colors.background) || !parse_color(argv[3], colors.triangle)) {
+            std::cerr << "Expected two RRGGBBAA colors (eight hexadecimal digits each)\n";
+            return 2;
+        }
+        self_test = &colors;
+    } else if (argc != 1) {
+        std::cerr << "Usage: av-flipper-vulkan [--self-test | --self-test-colors RRGGBBAA RRGGBBAA"
+                     " [--output <path.ppm>]]\n";
         return 2;
     }
+
     try {
-        return run(self_test);
+        return run(self_test, output);
     } catch (const Unavailable& error) {
         std::cerr << "Vulkan device unavailable. " << error.what() << '\n';
         return self_test ? 77 : 1;

@@ -1,0 +1,276 @@
+diff --git a/recomp/src/lift.cpp b/recomp/src/lift.cpp
+index e08f23e..1b96b63 100644
+--- a/recomp/src/lift.cpp
++++ b/recomp/src/lift.cpp
+@@ -18,3 +18,3 @@ namespace {
+ 
+-constexpr unsigned kXer = 1, kLr = 8, kCtr = 9, kGqr0 = 912, kHid2 = 920, kHid0 = 1008;
++constexpr unsigned kXer = 1, kLr = 8, kCtr = 9, kGqr0 = 912, kHid2 = 920, kHid0 = 1008, kL2cr = 1017;
+ 
+@@ -82,3 +82,3 @@ bool in_slice(const Insn& in, std::string* why) {
+         const unsigned n = in.spr();
+-        if (n == kXer || n == kLr || n == kCtr || n == kHid2 || n == kHid0 || (n >= kGqr0 && n < kGqr0 + 8))
++        if (n == kXer || n == kLr || n == kCtr || n == kHid2 || n == kHid0 || n == kL2cr || (n >= kGqr0 && n < kGqr0 + 8))
+             return true;
+@@ -594,3 +594,3 @@ public:
+         }
+-        find_forwards();
++        if (!f_.l2_timing) find_forwards();
+         std::string body;
+@@ -614,2 +614,5 @@ public:
+             defs_[k] |= assigned(line);
++            if (f_.l2_timing)
++                body += std::format("    if (!instruction_step(c, {})) {{ {} return; }}\n",
++                                    hex(a), trap(a, "timed instruction fetch rejected"));
+             if (ppc::spec(in.op).flags & ppc::kPaired) {
+@@ -1504,2 +1507,6 @@ private:
+         case Op::lwarx:
++            if (f_.l2_timing) {
++                line(trap(pc, "timed L2 cache does not model reservation bus semantics") + " return;");
++                return true;
++            }
+             line(std::format("{{ const uint32_t ea = {}; guard_data_cache_words(c, ea, 4u); "
+@@ -1508,2 +1515,6 @@ private:
+         case Op::stwcx_rc:
++            if (f_.l2_timing) {
++                line(trap(pc, "timed L2 cache does not model reservation bus semantics") + " return;");
++                return true;
++            }
+             line(std::format("{{ const uint32_t ea = {0}; guard_data_cache_words(c, ea, 4u); "
+@@ -1525,2 +1536,4 @@ private:
+         case Op::icbi:
++            line(std::format("invalidate_instruction_set(c, {});", ea_x()));
++            return true;
+         case Op::sync: case Op::isync: case Op::eieio:
+@@ -1584,3 +1597,9 @@ private:
+             const unsigned n = in.spr();
+-            if (n == kHid0)
++            if (n == kL2cr) {
++                if (!f_.l2_timing) { error_ = "L2CR requires --l2-timing"; return false; }
++                line(std::format("{{ if (c.msr & kMsrProblemState) {{ {} return; }} uint32_t value = 0; "
++                                 "if (!read_l2_control(c, value)) {{ {} return; }} {} = value; }}",
++                                 trap(pc, "mfspr L2CR requires supervisor mode"),
++                                 trap(pc, "L2CR read requires an active timed L2 backend"), R(d)));
++            } else if (n == kHid0)
+                 line(std::format("if (c.msr & kMsrProblemState) {{ {} return; }} {} = c.hid0;",
+@@ -1599,3 +1618,9 @@ private:
+             const unsigned n = in.spr();
+-            if (n == kHid0) {
++            if (n == kL2cr) {
++                if (!f_.l2_timing) { error_ = "L2CR requires --l2-timing"; return false; }
++                line(std::format("if (c.msr & kMsrProblemState) {{ {} return; }} "
++                                 "if (!write_l2_control(c, {})) {{ {} return; }}",
++                                 trap(pc, "mtspr L2CR requires supervisor mode"), R(d),
++                                 trap(pc, "unsupported L2CR write or cache transition")));
++            } else if (n == kHid0) {
+                 const std::string value = R(d);
+@@ -1942,2 +1967,3 @@ Lifted lift(const LiftInput& f) {
+     out.code = e.expand(out.code);
++    if (f.l2_timing) return out;
+     // Single mode, where the function's floating point allows it (and nothing in it waits for
+diff --git a/recomp/src/lift.hpp b/recomp/src/lift.hpp
+index 5c7e0d4..a4d202b 100644
+--- a/recomp/src/lift.hpp
++++ b/recomp/src/lift.hpp
+@@ -52,2 +52,3 @@ struct LiftInput {
+     std::string native_entry;                           // optional guarded C++ path before the lifted body
++    bool l2_timing = false;                            // instrument each guest instruction for the serial L2 model
+     bool single_leaf_only = false;                      // single mode for leaf functions only, as before v0.23 (to measure against)
+diff --git a/recomp/src/main.cpp b/recomp/src/main.cpp
+index d90ad6e..7f9fccc 100644
+--- a/recomp/src/main.cpp
++++ b/recomp/src/main.cpp
+@@ -78,3 +78,3 @@ int usage(std::FILE* to = stderr) {
+                "  qilin polls   <main.dol>\n"
+-               "  qilin lift    <main.dol> -o <dir> [--plan plan.tsv | --plans <dir>] [--files n] [--leaf-single] [--no-ps-vectors] [--full-sync]\n"
++               "  qilin lift    <main.dol> -o <dir> [--plan plan.tsv | --plans <dir>] [--files n] [--leaf-single] [--no-ps-vectors] [--full-sync] [--l2-timing]\n"
+                "  qilin identify <disc image> --json [--build <title>]\n"
+@@ -88,3 +88,3 @@ struct Args {
+     uint32_t base = 0, files = 0;
+-    bool list = false, leaf_single = false, full_sync = false, no_ps_vectors = false;
++    bool list = false, leaf_single = false, full_sync = false, no_ps_vectors = false, l2_timing = false;
+ };
+@@ -132,2 +132,3 @@ Args parse_args(std::span<char*> argv) {
+         else if (arg == "--full-sync") a.full_sync = true;
++        else if (arg == "--l2-timing") a.l2_timing = true;
+         else if (arg.starts_with("-")) throw Failure{std::format("unknown option {}", arg)};
+@@ -443,2 +444,3 @@ int cmd_lift(const Args& a) {
+     if (!a.out) throw Failure{"lift needs -o <directory>"};
++    if (a.l2_timing && (a.plan || a.plans)) throw Failure{"--l2-timing requires original unplanned functions"};
+     const Dol dol = load_dol(a.input);
+@@ -490,4 +492,5 @@ int cmd_lift(const Args& a) {
+         "// Generated by qilin lift from the game's main.dol: do not edit, do not commit.\n"
+-        "#pragma once\n#define QILIN_GENERATED_IMMUTABLE_TEXT 1\n#define QILIN_GENERATED_DATA_CACHE 1\n"
+-        "#include \"qilin/rt/system.hpp\"\n\nnamespace qilin::gen {\n";
++        "#pragma once\n#define QILIN_GENERATED_IMMUTABLE_TEXT 1\n#define QILIN_GENERATED_DATA_CACHE 1\n";
++    if (a.l2_timing) header += "#define QILIN_GENERATED_L2_CACHE 1\n";
++    header += "#include \"qilin/rt/system.hpp\"\n\nnamespace qilin::gen {\n";
+     std::string table =
+@@ -513,3 +516,3 @@ int cmd_lift(const Args& a) {
+     std::map<uint32_t, CallSummary> summaries;
+-    if (!a.full_sync)
++    if (!a.full_sync && !a.l2_timing)
+         for (const auto& [start, f] : cfg.functions())
+@@ -570,2 +573,3 @@ int cmd_lift(const Args& a) {
+         LiftInput input = lift_input(cfg, f);
++        input.l2_timing = a.l2_timing;
+         input.single_leaf_only = a.leaf_single;  // (single mode as it was, to measure against)
+@@ -573,3 +577,3 @@ int cmd_lift(const Args& a) {
+         input.callee_regs = callee_regs;         // (--full-sync: nothing known, everything goes back and forth)
+-        const char* native = a.full_sync ? nullptr : native_memory_helper(dol, build, f);
++        const char* native = a.full_sync || a.l2_timing ? nullptr : native_memory_helper(dol, build, f);
+         if (native) input.native_entry = std::format("    if ({}(c)) return;\n", native);
+diff --git a/runtime/include/qilin/rt/cpu.hpp b/runtime/include/qilin/rt/cpu.hpp
+index 6126f4e..a37b11e 100644
+--- a/runtime/include/qilin/rt/cpu.hpp
++++ b/runtime/include/qilin/rt/cpu.hpp
+@@ -10,2 +10,4 @@
+ 
++#include "qilin/rt/instruction_cache.hpp"
++
+ #include <atomic>
+@@ -103,2 +105,11 @@ using GuestFn = void (*)(Cpu&);
+ 
++struct L2CacheHooks {
++    void* context;
++    bool (*tick)(void*, uint32_t ticks);
++    // Physical MEM1 address, automatically line-aligned for a burst fill.
++    bool (*fetch)(void*, uint32_t physical, bool line_fill);
++    bool (*read_control)(void*, uint32_t& value);
++    bool (*write_control)(void*, uint32_t value);
++};
++
+ enum class DataCacheBlockOp { zero, store, flush, invalidate, touch, invalidate_all };
+@@ -189,2 +200,6 @@ struct Cpu {
+     const DataCacheHooks* data_cache = nullptr;
++    // Borrowed by the timed AOT path. Both tiers start in their empty reset state.
++    InstructionCache* instruction_cache = nullptr;
++    const L2CacheHooks* l2_cache = nullptr;
++    uint64_t modeled_instructions = 0;
+     uint32_t r[32] = {};
+@@ -227,2 +242,4 @@ inline bool write_hid0(Cpu& c, uint32_t value) {
+     }
++    if (c.instruction_cache && (value & kHid0InstructionModes) == kHid0InstructionModes)
++        c.instruction_cache->invalidate_all();
+     c.hid0 = aot_instruction_cache_state(value);
+@@ -231,2 +248,38 @@ inline bool write_hid0(Cpu& c, uint32_t value) {
+ 
++inline bool instruction_step(Cpu& c, uint32_t pc) {
++    const auto* cache = c.l2_cache;
++    if (!c.immutable_code || !c.data_cache || !c.instruction_cache || !cache ||
++        !cache->tick || !cache->fetch || (pc & 3u) || pc - 0x80000000u >= 0x01800000u)
++        return false;
++    bool protected_instruction = false;
++    for (const GuestCodeRange& range : c.immutable_text) {
++        if (pc >= range.address && uint64_t{pc} + 4 <= uint64_t{range.address} + range.size) {
++            protected_instruction = true;
++            break;
++        }
++    }
++    if (!protected_instruction) return false;
++    // One modeled tick per guest instruction attempt, without cycle, refill,
++    // pipeline, or stall timing. The shared L2 clock advances even on L1-I hits.
++    if (!cache->tick(cache->context, 1)) return false;
++    ++c.modeled_instructions;
++    const uint32_t physical = pc - 0x80000000u;
++    if (!(c.hid0 & kHid0InstructionEnable)) return cache->fetch(cache->context, physical, false);
++    return c.instruction_cache->fetch(physical, [&](uint32_t line) {
++        return cache->fetch(cache->context, line, true);
++    });
++}
++
++inline bool read_l2_control(Cpu& c, uint32_t& value) {
++    return c.l2_cache && c.l2_cache->read_control && c.l2_cache->read_control(c.l2_cache->context, value);
++}
++
++inline bool write_l2_control(Cpu& c, uint32_t value) {
++    return c.l2_cache && c.l2_cache->write_control && c.l2_cache->write_control(c.l2_cache->context, value);
++}
++
++inline void invalidate_instruction_set(Cpu& c, uint32_t address) {
++    if (c.instruction_cache) c.instruction_cache->invalidate_set(address);
++}
++
+ constexpr uint32_t kSlowFrom = 0xC0000000u, kSlowSize = 0x20000000u;
+diff --git a/runtime/include/qilin/rt/instruction_cache.hpp b/runtime/include/qilin/rt/instruction_cache.hpp
+new file mode 100644
+index 0000000..7c105d6
+--- /dev/null
++++ b/runtime/include/qilin/rt/instruction_cache.hpp
+@@ -0,0 +1,76 @@
++#pragma once
++
++#include <array>
++#include <cstdint>
++
++namespace qilin::rt {
++
++// The timing mode executes immutable translated text. Track the Gekko L1-I
++// tags and replacement state rather than storing a duplicate copy of the bytes.
++// Physical MEM1 has the same low index bits as the supported virtual mapping.
++class InstructionCache {
++public:
++    template<class Fill>
++    bool fetch(std::uint32_t physical, Fill&& fill) {
++        const auto line = physical / line_size;
++        Set& set = sets_[line % sets_.size()];
++        unsigned vacant = ways;
++        for (unsigned way = 0; way < ways; ++way) {
++            if (!(set.valid & (1u << way))) {
++                if (vacant == ways) vacant = way;
++            } else if (set.tags[way] == line) {
++                set.touch(way);
++                return true;
++            }
++        }
++        if (!fill(line * line_size)) return false;
++        const unsigned next = vacant == ways ? set.victim() : vacant;
++        set.tags[next] = line;
++        set.valid |= static_cast<std::uint8_t>(1u << next);
++        set.touch(next);
++        return true;
++    }
++
++    // Gekko icbi selects an entire L1-I set using the virtual index.
++    void invalidate_set(std::uint32_t address) {
++        sets_[(address / line_size) % sets_.size()].valid = 0;
++    }
++
++    void invalidate_all() {
++        sets_ = {};
++    }
++
++private:
++    static constexpr std::uint32_t line_size = 32;
++    static constexpr unsigned ways = 8;
++
++    struct Set {
++        std::array<std::uint32_t, ways> tags{};
++        std::uint8_t valid = 0;
++        std::uint8_t plru = 0;
++
++        unsigned victim() const {
++            unsigned node = 0;
++            while (node < ways - 1) {
++                const unsigned side = (plru >> node) & 1u;
++                node = 2 * node + 1 + side;
++            }
++            return node - (ways - 1);
++        }
++
++        void touch(unsigned way) {
++            unsigned node = way + ways - 1;
++            while (node != 0) {
++                const unsigned parent = (node - 1) / 2;
++                const auto mask = static_cast<std::uint8_t>(1u << parent);
++                if (node & 1u) plru |= mask;
++                else plru &= static_cast<std::uint8_t>(~mask);
++                node = parent;
++            }
++        }
++    };
++
++    std::array<Set, 128> sets_{};
++};
++
++} // namespace qilin::rt

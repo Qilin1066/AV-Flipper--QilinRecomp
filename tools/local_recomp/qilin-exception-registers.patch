@@ -1,0 +1,45 @@
+diff --git a/recomp/src/lift.cpp b/recomp/src/lift.cpp
+index e607245..9df694b 100644
+--- a/recomp/src/lift.cpp
++++ b/recomp/src/lift.cpp
+@@ -22,2 +22,14 @@ constexpr unsigned kFpscrNonIeeeSelector = 29;  // PowerPC numbers the most-sign
+ 
++const char* exception_register(unsigned spr) {
++    switch (spr) {
++    case 26: return "srr0";
++    case 27: return "srr1";
++    case 272: return "sprg[0]";
++    case 273: return "sprg[1]";
++    case 274: return "sprg[2]";
++    case 275: return "sprg[3]";
++    default: return nullptr;
++    }
++}
++
+ const char* pmu_register(unsigned spr) {
+@@ -102,2 +114,3 @@ bool in_slice(const Insn& in, std::string* why) {
+         if (in.op == Op::mtspr && (n == kTblWrite || n == kTbuWrite)) return true;
++        if (exception_register(n)) return true;
+         if (pmu_register(n)) return true;
+@@ -1623,2 +1636,5 @@ private:
+                 line(std::format("{} = c.time_base.{}();", R(d), n == kTblRead ? "lower" : "upper"));
++            } else if (const char* context_reg = exception_register(n)) {
++                line(std::format("if (c.msr & kMsrProblemState) {{ {} return; }} {} = c.{};",
++                                 trap(pc, "exception register read requires supervisor mode"), R(d), context_reg));
+             } else if (const char* reg = pmu_register(n)) {
+@@ -1653,2 +1669,5 @@ private:
+                                  n == kTblWrite ? "write_lower" : "write_upper", R(d)));
++            } else if (const char* context_reg = exception_register(n)) {
++                line(std::format("if (c.msr & kMsrProblemState) {{ {} return; }} c.{} = {};",
++                                 trap(pc, "exception register write requires supervisor mode"), context_reg, R(d)));
+             } else if (const char* reg = pmu_register(n)) {
+diff --git a/runtime/include/qilin/rt/cpu.hpp b/runtime/include/qilin/rt/cpu.hpp
+index 11781fb..ceb1f73 100644
+--- a/runtime/include/qilin/rt/cpu.hpp
++++ b/runtime/include/qilin/rt/cpu.hpp
+@@ -264,2 +264,5 @@ struct Cpu {
+     QuiescentPmu pmu;
++    // Supervisor SPRs. Exception entry and return determine how SRR fields are used.
++    uint32_t sprg[4] = {};
++    uint32_t srr0 = 0, srr1 = 0;
+     uint32_t r[32] = {};

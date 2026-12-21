@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Identify local AV-Flipper disc inputs without extracting archives."""
+"""Identify and validate local AV-Flipper disc inputs."""
 
 import argparse
 import hashlib
@@ -12,6 +12,7 @@ import tempfile
 import zipfile
 import zlib
 from contextlib import contextmanager
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import BinaryIO, Iterator
 
@@ -19,8 +20,14 @@ from typing import BinaryIO, Iterator
 GAMECUBE_MAGIC = bytes.fromhex("c2339f3d")
 GAMES = {
     "GMBE8P": ("Super Monkey Ball", "GameCube"),
+    "GMBJ8P": ("Super Monkey Ball", "GameCube"),
+    "GMBP8P": ("Super Monkey Ball", "GameCube"),
     "GM2E8P": ("Super Monkey Ball 2", "GameCube"),
+    "GM2J8P": ("Super Monkey Ball 2", "GameCube"),
+    "GM2P8P": ("Super Monkey Ball 2", "GameCube"),
     "GFZE01": ("F-Zero GX", "GameCube"),
+    "GFZJ01": ("F-Zero GX", "GameCube"),
+    "GFZP01": ("F-Zero GX", "GameCube"),
     "GFZJ8P": ("F-Zero AX", "Triforce"),
 }
 RAW_SUFFIXES = {".iso", ".gcm"}
@@ -31,6 +38,8 @@ WIA_HEADER_SIZE = 0x48
 DOL_OFFSET_HEADER_SIZE = 0x424
 FST_HEADER_SIZE = 0x430
 DOL_HEADER_SIZE = 0x100
+DOL_TEXT_SLOTS = 7
+DOL_SECTION_SLOTS = 18
 MAX_DOL_SIZE = 64 * 1024 * 1024
 FST_ENTRY = struct.Struct(">III")
 MAX_FST_SIZE = 64 * 1024 * 1024
@@ -40,6 +49,24 @@ LOCAL_AX_DOL_SHA256 = "76ef377c246685a80f537ab395aa7092d30db95dedbe351791f98471a
 
 class MediaError(ValueError):
     """A media file is unsupported or its format is inconsistent."""
+
+
+@dataclass(frozen=True)
+class DolSection:
+    kind: str
+    slot: int
+    file_offset: int
+    address: int
+    size: int
+
+
+@dataclass(frozen=True)
+class DolLayout:
+    size: int
+    entry_point: int
+    bss_address: int
+    bss_size: int
+    sections: tuple[DolSection, ...]
 
 
 @contextmanager
@@ -93,7 +120,7 @@ def u32(data: bytes, offset: int) -> int:
     return struct.unpack_from(">I", data, offset)[0]
 
 
-def compressed_header(stream: BinaryIO, size: int, suffix: str) -> bytes:
+def compressed_header(stream: BinaryIO, size: int, suffix: str) -> tuple[bytes, int]:
     # Dolphin's WiaAndRvz.md defines the checksums and embedded disc header.
     header = read_exact(stream, WIA_HEADER_SIZE)
     if header[:4] != COMPRESSED_MAGICS[suffix]:
@@ -111,7 +138,7 @@ def compressed_header(stream: BinaryIO, size: int, suffix: str) -> bytes:
         raise MediaError("Embedded disc header checksum mismatch.")
     if u32(disc, 0) != 1:
         raise MediaError("The compressed image does not describe a GameCube-format disc.")
-    return disc[0x10:0x90]
+    return disc[0x10:0x90], iso_size
 
 
 def disc_id(header: bytes) -> str:
@@ -123,31 +150,53 @@ def disc_id(header: bytes) -> str:
     return raw_id.decode("ascii")
 
 
+def validate_dol(stream: BinaryIO, size: int, *, offset: int = 0) -> DolLayout:
+    """Validate a DOL's metadata in a seekable stream without reading its sections."""
+    if offset < 0 or size < DOL_HEADER_SIZE:
+        raise MediaError("DOL header lies outside the file range.")
+    stream.seek(offset)
+    dol = read_exact(stream, DOL_HEADER_SIZE)
+    file_offsets = struct.unpack_from(f">{DOL_SECTION_SLOTS}I", dol)
+    addresses = struct.unpack_from(f">{DOL_SECTION_SLOTS}I", dol, 0x48)
+    sizes = struct.unpack_from(f">{DOL_SECTION_SLOTS}I", dol, 0x90)
+    bss_address, bss_size, entry = struct.unpack_from(">III", dol, 0xD8)
+    if bss_address + bss_size > 1 << 32:
+        raise MediaError("The DOL BSS exceeds the 32-bit address space.")
+    sections = []
+    end = DOL_HEADER_SIZE
+    for index, (start, address, length) in enumerate(zip(file_offsets, addresses, sizes)):
+        if length == 0:
+            continue
+        if start < DOL_HEADER_SIZE or start + length > size:
+            raise MediaError("A DOL section lies outside the file range.")
+        if address + length > 1 << 32:
+            raise MediaError("A DOL section exceeds the 32-bit address space.")
+        if index < DOL_TEXT_SLOTS:
+            section = DolSection("text", index, start, address, length)
+        else:
+            section = DolSection("data", index - DOL_TEXT_SLOTS, start, address, length)
+        sections.append(section)
+        end = max(end, start + length)
+    by_address = sorted(sections, key=lambda section: section.address)
+    for before, after in zip(by_address, by_address[1:]):
+        if before.address + before.size > after.address:
+            raise MediaError("DOL loadable sections overlap in guest memory.")
+    if entry % 4 or not any(
+        section.kind == "text" and section.address <= entry and entry + 4 <= section.address + section.size
+        for section in sections
+    ):
+        raise MediaError("DOL entry instruction is outside aligned text.")
+    return DolLayout(end, entry, bss_address if bss_size else 0, bss_size, tuple(sections))
+
+
 def dol_layout(stream: BinaryIO, image_size: int, header: bytes) -> tuple[int, int]:
     offset = u32(header, 0x420)
     if not DOL_OFFSET_HEADER_SIZE <= offset <= image_size - DOL_HEADER_SIZE:
         raise MediaError("DOL offset lies outside the image.")
-    stream.seek(offset)
-    dol = read_exact(stream, DOL_HEADER_SIZE)
-    sections = struct.unpack_from(">18I", dol)
-    addresses = struct.unpack_from(">18I", dol, 0x48)
-    sizes = struct.unpack_from(">18I", dol, 0x90)
-    entry = u32(dol, 0xE0)
-    end = DOL_HEADER_SIZE
-    entry_mapped = False
-    for index, (start, address, size) in enumerate(zip(sections, addresses, sizes)):
-        if size == 0:
-            continue
-        if start < DOL_HEADER_SIZE or start + size > min(image_size - offset, MAX_DOL_SIZE):
-            raise MediaError("A DOL section lies outside the supported file range.")
-        if address + size > 1 << 32:
-            raise MediaError("A DOL section exceeds the 32-bit address space.")
-        end = max(end, start + size)
-        if index < 7 and address <= entry < address + size:
-            entry_mapped = True
-    if not entry_mapped or entry % 4:
-        raise MediaError("DOL entry point is outside aligned text.")
-    return offset, end
+    layout = validate_dol(stream, image_size - offset, offset=offset)
+    if layout.size > MAX_DOL_SIZE:
+        raise MediaError("The embedded DOL exceeds the supported size.")
+    return offset, layout.size
 
 
 def validate_gamecube_filesystem(stream: BinaryIO, image_size: int, header: bytes) -> dict[str, int]:
@@ -211,6 +260,43 @@ def read_gamecube_dol(path: Path) -> bytes:
         return read_exact(stream, length)
 
 
+def convert_gamecube_iso(path: Path, directory: Path, dolphin_tool: str) -> Path:
+    """Convert a GameCube RVZ or WIA to ISO in a caller-owned temporary directory."""
+    image = staged_image(path, directory)
+    with open_image(image) as (stream, size, member):
+        suffix = member.suffix.lower()
+        if suffix not in COMPRESSED_MAGICS:
+            raise MediaError("DolphinTool conversion expects a GameCube RVZ or WIA.")
+        header, iso_size = compressed_header(stream, size, suffix)
+        disc_id(header)
+
+    if iso_size > shutil.disk_usage(directory).free:
+        raise MediaError(f"DolphinTool needs {iso_size:,} bytes for the temporary ISO.")
+    output = directory / "converted-disc.iso"
+    result = subprocess.run(
+        [dolphin_tool, "convert", "-i", str(image), "-o", str(output), "-f", "iso",
+         "-u", str(directory / "dolphin-user")],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
+    )
+    if result.returncode:
+        detail = result.stderr.strip() or result.stdout.strip()
+        message = f"DolphinTool conversion failed (exit {result.returncode})."
+        raise MediaError(f"{message} {detail.splitlines()[-1]}" if detail else message)
+    if not output.is_file():
+        raise MediaError("DolphinTool did not produce an ISO.")
+    with output.open("rb") as stream:
+        stream.seek(0, 2)
+        if stream.tell() != iso_size:
+            raise MediaError("Converted ISO size does not match the compressed image metadata.")
+        stream.seek(0)
+        if read_exact(stream, len(header)) != header:
+            raise MediaError("Converted ISO header does not match the compressed image metadata.")
+    return output
+
+
 def verify_compressed_filesystem(path: Path, disc_tool: str) -> dict[str, str]:
     with tempfile.TemporaryDirectory(prefix="av-flipper-disc-") as directory:
         image = staged_image(path, Path(directory))
@@ -227,7 +313,10 @@ def verify_compressed_filesystem(path: Path, disc_tool: str) -> dict[str, str]:
     return {"filesystem_status": "validated", "filesystem_external_summary": result.stdout.strip()}
 
 
-def inventory(path: Path, *, validate_filesystem: bool = False, disc_tool: str | None = None) -> dict:
+def inventory(
+    path: Path, *, validate_filesystem: bool = False, disc_tool: str | None = None,
+    dolphin_tool: str | None = None,
+) -> dict:
     report = {"path": str(path)}
     try:
         with open_image(path) as (stream, size, member):
@@ -238,7 +327,7 @@ def inventory(path: Path, *, validate_filesystem: bool = False, disc_tool: str |
             report["image_size"] = size
             compressed = suffix in COMPRESSED_MAGICS
             if compressed:
-                header = compressed_header(stream, size, suffix)
+                header, _ = compressed_header(stream, size, suffix)
             else:
                 header_size = FST_HEADER_SIZE if validate_filesystem else DOL_OFFSET_HEADER_SIZE
                 header = read_exact(stream, header_size)
@@ -276,12 +365,19 @@ def inventory(path: Path, *, validate_filesystem: bool = False, disc_tool: str |
                     if not compressed:
                         report["filesystem"] = validate_gamecube_filesystem(stream, size, header)
                         report["filesystem_status"] = "validated"
+                    elif dolphin_tool:
+                        with tempfile.TemporaryDirectory(prefix="av-flipper-disc-") as directory:
+                            iso = convert_gamecube_iso(path, Path(directory), dolphin_tool)
+                            with iso.open("rb") as stream:
+                                raw_header = read_exact(stream, FST_HEADER_SIZE)
+                                report["filesystem"] = validate_gamecube_filesystem(stream, iso.stat().st_size, raw_header)
+                        report["filesystem_status"] = "validated"
                     elif disc_tool:
                         report.update(verify_compressed_filesystem(path, disc_tool))
                     else:
                         report.update(
                             filesystem_status="unavailable",
-                            filesystem_error="Pass --disc-tool for filesystem validation of compressed images.",
+                            filesystem_error="Pass --dolphin-tool or --disc-tool to validate compressed images.",
                         )
                 except OSError as error:
                     report.update(filesystem_status="unavailable", filesystem_error=str(error))
@@ -292,24 +388,58 @@ def inventory(path: Path, *, validate_filesystem: bool = False, disc_tool: str |
     return report
 
 
+def inspect_dol(path: Path, *, as_json: bool = False) -> int:
+    report = {"path": str(path)}
+    try:
+        with path.open("rb") as stream:
+            size = stream.seek(0, 2)
+            layout = validate_dol(stream, size)
+        report.update(status="validated", file_size=size, layout=asdict(layout))
+    except (OSError, MediaError) as error:
+        report.update(status="error", error=str(error))
+
+    if as_json:
+        print(json.dumps(report, indent=2))
+    elif report["status"] == "error":
+        print(f'{path} | {report["error"]}')
+    else:
+        print(f"{path} | DOL layout validated | entry 0x{layout.entry_point:08x}")
+        for section in layout.sections:
+            print(
+                f"{section.kind}{section.slot} | guest 0x{section.address:08x} | "
+                f"file offset 0x{section.file_offset:x} | {section.size} bytes"
+            )
+        if layout.bss_size:
+            print(f"BSS | guest 0x{layout.bss_address:08x} | {layout.bss_size} bytes")
+    return 0 if report["status"] == "validated" else 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("path", type=Path, help="Image, ZIP archive, or directory to scan recursively.")
-    parser.add_argument("--json", action="store_true", help="Print a JSON array of inventory records.")
-    parser.add_argument(
+    parser.add_argument("path", type=Path, help="Image, ZIP archive, directory, or standalone DOL to inspect.")
+    parser.add_argument("--json", action="store_true", help="Print inventory records or DOL metadata as JSON.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--validate-filesystem",
         action="store_true",
         help="Validate the filesystem table and file ranges in each image.",
     )
-    parser.add_argument("--disc-tool", help="Path to qilin-disc for filesystem validation of RVZ or WIA images.")
+    mode.add_argument("--inspect-dol", action="store_true", help="Validate a standalone homebrew DOL's layout.")
+    readers = parser.add_mutually_exclusive_group()
+    readers.add_argument("--disc-tool", help="Path to RVZ/WIA-capable qilin-disc.")
+    readers.add_argument("--dolphin-tool", help="Path to DolphinTool for filesystem validation of RVZ and WIA.")
     args = parser.parse_args()
     path = args.path
+    if args.inspect_dol:
+        return inspect_dol(path, as_json=args.json)
     if path.is_dir():
         paths = sorted(item for item in path.rglob("*") if item.is_file() and item.suffix.lower() in INPUT_SUFFIXES)
     else:
         paths = [path]
     records = [
-        inventory(item, validate_filesystem=args.validate_filesystem, disc_tool=args.disc_tool) for item in paths
+        inventory(item, validate_filesystem=args.validate_filesystem, disc_tool=args.disc_tool,
+                  dolphin_tool=args.dolphin_tool)
+        for item in paths
     ]
     if args.json:
         print(json.dumps(records, indent=2))
@@ -338,7 +468,8 @@ def main() -> int:
             elif "filesystem_error" in record:
                 check += f', {record["filesystem_error"]}'
             member = f' [{record["archive_member"]}]' if "archive_member" in record else ""
-            print(f'{record["path"]}{member} | {record["game"]} ({record["disc_id"]}) | {check}')
+            print(f'{record["path"]}{member} | {record["game"]} ({record["disc_id"]}) | '
+                  f'header revision {record["disc_revision"]}, {check}')
     success = bool(records) and all(
         record["status"] != "error"
         and (not args.validate_filesystem or record.get("filesystem_status") == "validated")

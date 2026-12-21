@@ -1,0 +1,46 @@
+diff --git a/runtime/include/qilin/rt/cpu.hpp b/runtime/include/qilin/rt/cpu.hpp
+index ceb1f73..ab5dab5 100644
+--- a/runtime/include/qilin/rt/cpu.hpp
++++ b/runtime/include/qilin/rt/cpu.hpp
+@@ -13,2 +13,3 @@
+ #define QILIN_RUNTIME_CHECKED_CODE 1
++#define QILIN_RUNTIME_DATA_MMIO 1
+ 
+@@ -129,2 +130,8 @@ struct DataCacheHooks {
+ 
++struct DataMmioHooks {
++    void* context;
++    bool (*read)(void*, uint32_t address, unsigned width, uint64_t& value);
++    bool (*write)(void*, uint32_t address, unsigned width, uint64_t value);
++};
++
+ // Called for an access outside cached MEM1 (hardware registers, the
+@@ -258,2 +265,5 @@ struct Cpu {
+     const DataCacheHooks* data_cache = nullptr;
++    // Optional scalar I/O extension of the serialized data-cache path. This
++    // dispatches effective addresses and does not participate in instruction fetch.
++    const DataMmioHooks* data_mmio = nullptr;
+     // Borrowed by the timed AOT path. Both tiers start in their empty reset state.
+@@ -445,3 +455,14 @@ QILIN_INLINE void guard_data_cache_words(Cpu& c, uint32_t a, unsigned n) {
+ 
++QILIN_INLINE bool is_data_mmio(uint32_t a, unsigned n) {
++    return (n == 1 || n == 2 || n == 4 || n == 8) &&
++           a >= 0xCC000000u && uint64_t{a} + n <= 0xCC009000u;
++}
++
+ QILIN_OUTLINE uint64_t data_cache_read(Cpu& c, uint32_t a, unsigned n) {
++    if (c.data_mmio && is_data_mmio(a, n)) {
++        const auto& mmio = *c.data_mmio;
++        uint64_t value = 0;
++        if (!mmio.read || !mmio.read(mmio.context, a, n, value)) trap_store(c, a, "data MMIO read rejected");
++        return value;
++    }
+     guard_data_cache_range(c, a, n);
+@@ -455,2 +476,7 @@ QILIN_OUTLINE void data_cache_write(Cpu& c, uint32_t a, unsigned n, uint64_t val
+     guard_code_write(c, a, n);
++    if (c.data_mmio && is_data_mmio(a, n)) {
++        const auto& mmio = *c.data_mmio;
++        if (!mmio.write || !mmio.write(mmio.context, a, n, value)) trap_store(c, a, "data MMIO write rejected");
++        return;
++    }
+     guard_data_cache_range(c, a, n);

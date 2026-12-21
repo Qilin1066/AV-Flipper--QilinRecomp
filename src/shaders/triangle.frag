@@ -2,7 +2,11 @@
 
 layout(location = 0) out vec4 pixel;
 
+layout(push_constant) uniform TriangleColor {
+    vec4 rgba;
+} triangle;
+
 void main()
 {
-    pixel = vec4(0.0, 1.0, 0.0, 1.0);
+    pixel = triangle.rgba;
 }

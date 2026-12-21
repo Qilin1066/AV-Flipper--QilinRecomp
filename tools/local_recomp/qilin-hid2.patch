@@ -1,0 +1,104 @@
+diff --git a/recomp/src/lift.cpp b/recomp/src/lift.cpp
+index 1650d97..f9e70ab 100644
+--- a/recomp/src/lift.cpp
++++ b/recomp/src/lift.cpp
+@@ -18,3 +18,7 @@ namespace {
+ 
+-constexpr unsigned kXer = 1, kLr = 8, kCtr = 9, kGqr0 = 912;
++constexpr unsigned kXer = 1, kLr = 8, kCtr = 9, kGqr0 = 912, kHid2 = 920;
++
++bool requires_quantized_d_form(Op op) {
++    return op == Op::psq_l || op == Op::psq_lu || op == Op::psq_st || op == Op::psq_stu;
++}
+ 
+@@ -78,3 +82,3 @@ bool in_slice(const Insn& in, std::string* why) {
+         const unsigned n = in.spr();
+-        if (n == kXer || n == kLr || n == kCtr || (n >= kGqr0 && n < kGqr0 + 8)) return true;
++        if (n == kXer || n == kLr || n == kCtr || n == kHid2 || (n >= kGqr0 && n < kGqr0 + 8)) return true;
+         return no(std::format("special-purpose register {}", n));
+@@ -596,2 +600,7 @@ public:
+             defs_[k] |= assigned(line);
++            if (ppc::spec(in.op).flags & ppc::kPaired) {
++                const auto mask = requires_quantized_d_form(in.op) ? "kHid2PairedModes" : "kHid2PairedSingle";
++                body += std::format("    if ((c.hid2 & {0}) != {0}) {{ {1} return; }}\n",
++                                    mask, trap(a, "HID2 disables this paired-single instruction"));
++            }
+             if (ppc::spec(in.op).flags & ppc::kFloat)
+@@ -1540,3 +1549,6 @@ private:
+             const unsigned n = in.spr();
+-            if (n == kLr) line(std::format("{} = {};", R(d), LR()));
++            if (n == kHid2)
++                line(std::format("if (c.msr & kMsrProblemState) {{ {} return; }} {} = c.hid2;",
++                                 trap(pc, "mfspr HID2 requires supervisor mode"), R(d)));
++            else if (n == kLr) line(std::format("{} = {};", R(d), LR()));
+             else if (n == kCtr) line(std::format("{} = {};", R(d), CTR()));
+@@ -1549,3 +1561,9 @@ private:
+             const unsigned n = in.spr();
+-            if (n == kLr) line(std::format("{} = {};", LR(), R(d)));
++            if (n == kHid2) {
++                const std::string value = R(d);
++                line(std::format("if (c.msr & kMsrProblemState) {{ {} return; }} "
++                                 "if ({} & ~kHid2PairedModes) {{ {} return; }} c.hid2 = {};",
++                                 trap(pc, "mtspr HID2 requires supervisor mode"), value,
++                                 trap(pc, "unsupported HID2 write"), value));
++            } else if (n == kLr) line(std::format("{} = {};", LR(), R(d)));
+             else if (n == kCtr) line(std::format("{} = {};", CTR(), R(d)));
+diff --git a/recomp/tests/difftest/ref.cpp b/recomp/tests/difftest/ref.cpp
+index 9cbe41c..0936686 100644
+--- a/recomp/tests/difftest/ref.cpp
++++ b/recomp/tests/difftest/ref.cpp
+@@ -237,2 +237,11 @@ bool branch_taken(State& s, uint32_t bo, uint32_t bi) {
+ bool step(State& s, const ppc::Insn& in, uint32_t pc) {
++    if (ppc::spec(in.op).flags & ppc::kPaired) {
++        const bool d_form = in.op == Op::psq_l || in.op == Op::psq_lu ||
++                            in.op == Op::psq_st || in.op == Op::psq_stu;
++        const uint32_t mask = d_form ? 0xA0000000u : 0x20000000u;
++        if ((s.hid2 & mask) != mask) {
++            s.trapped = true;
++            return true;
++        }
++    }
+     if ((ppc::spec(in.op).flags & ppc::kFloat) && !(s.msr & 0x00002000u)) {
+@@ -422,2 +431,8 @@ bool step(State& s, const ppc::Insn& in, uint32_t pc) {
+         const unsigned n = (bits(w, 16, 20) << 5) | bits(w, 11, 15);
++        if (n == 920) {
++            if ((s.msr & 0x00004000u) || (in.op == Op::mtspr && (r[D] & ~0xA0000000u))) s.trapped = true;
++            else if (in.op == Op::mfspr) r[D] = s.hid2;
++            else s.hid2 = r[D];
++            return true;
++        }
+         uint32_t* reg = n == 1 ? &s.xer : n == 8 ? &s.lr : n == 9 ? &s.ctr : (n >= 912 && n < 920) ? &s.gqr[n - 912] : nullptr;
+diff --git a/recomp/tests/difftest/ref.hpp b/recomp/tests/difftest/ref.hpp
+index 3ae4d1e..707ea65 100644
+--- a/recomp/tests/difftest/ref.hpp
++++ b/recomp/tests/difftest/ref.hpp
+@@ -21,2 +21,3 @@ struct State {
+     uint32_t msr = 0x00002000u;
++    uint32_t hid2 = 0xA0000000u;
+     uint32_t gqr[8] = {};
+diff --git a/recomp/tests/difftest/run.cpp b/recomp/tests/difftest/run.cpp
+index a2cb519..e13eb7f 100644
+--- a/recomp/tests/difftest/run.cpp
++++ b/recomp/tests/difftest/run.cpp
+@@ -189,2 +189,3 @@ int main() {
+             s.msr = c.msr;
++            s.hid2 = c.hid2;
+             std::memcpy(s.gqr, c.gqr, sizeof s.gqr);
+@@ -244,2 +245,3 @@ int main() {
+             if (c.msr != s.msr) diffs.push_back(std::format("msr {:08X} vs {:08X}", c.msr, s.msr));
++            if (c.hid2 != s.hid2) diffs.push_back(std::format("hid2 {:08X} vs {:08X}", c.hid2, s.hid2));
+             for (unsigned n = 0; n < 32; ++n) {
+diff --git a/runtime/include/qilin/rt/cpu.hpp b/runtime/include/qilin/rt/cpu.hpp
+index 8067e80..092097c 100644
+--- a/runtime/include/qilin/rt/cpu.hpp
++++ b/runtime/include/qilin/rt/cpu.hpp
+@@ -139,2 +139,5 @@ inline constexpr uint32_t kMsrFloatingPoint = 0x00002000u;
+ inline constexpr uint32_t kMsrProblemState = 0x00004000u;
++inline constexpr uint32_t kHid2PairedSingle = 0x20000000u;
++inline constexpr uint32_t kHid2QuantizedDForm = 0x80000000u;
++inline constexpr uint32_t kHid2PairedModes = kHid2PairedSingle | kHid2QuantizedDForm;
+ 
+@@ -144,2 +147,3 @@ struct Cpu {
+     uint32_t msr = kMsrFloatingPoint;
++    uint32_t hid2 = kHid2PairedModes;
+     uint32_t r[32] = {};

@@ -1,6 +1,9 @@
 import hashlib
+import io
+import json
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -8,6 +11,17 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tools import media
+
+
+def homebrew_dol():
+    dol = bytearray(0x10C)
+    for index, file_offset, address in ((0, 0x100, 0x80001000), (7, 0x104, 0x80001200)):
+        struct.pack_into(">I", dol, index * 4, file_offset)
+        struct.pack_into(">I", dol, 0x48 + index * 4, address)
+        struct.pack_into(">I", dol, 0x90 + index * 4, 4)
+    struct.pack_into(">III", dol, 0xD8, 0x80001180, 0x100, 0x80001000)
+    struct.pack_into(">II", dol, 0x100, 0x4E800020, 0x11223344)
+    return dol
 
 
 def raw_image(disc_id=b"GMBE8P", title=b"Super Monkey Ball"):
@@ -70,6 +84,69 @@ class MediaTests(unittest.TestCase):
         self.assertEqual(media.inventory(iso)["status"], "error")
         with self.assertRaises(media.MediaError):
             media.read_gamecube_dol(iso)
+
+    def test_standalone_homebrew_dol_cli(self):
+        dol = self.directory / "homebrew.dol"
+        dol.write_bytes(homebrew_dol())
+        command = [sys.executable, str(Path(media.__file__)), "--inspect-dol", str(dol), "--json"]
+        result = subprocess.run(command, check=True, capture_output=True, text=True)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["file_size"], 0x10C)
+        self.assertEqual(report["layout"]["size"], 0x108)
+        self.assertEqual(report["layout"]["entry_point"], 0x80001000)
+        self.assertEqual(report["layout"]["bss_size"], 0x100)
+        self.assertEqual([section["kind"] for section in report["layout"]["sections"]], ["text", "data"])
+        dol.write_bytes(b"short")
+        result = subprocess.run(command, check=False, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout)["status"], "error")
+
+    def test_dol_allows_shared_source_and_ignores_empty_slots(self):
+        dol = homebrew_dol()
+        struct.pack_into(">I", dol, 4, 0xFFFFFFFF)
+        struct.pack_into(">I", dol, 0x4C, 0xFFFFFFFF)
+        struct.pack_into(">I", dol, 7 * 4, 0x100)
+        layout = media.validate_dol(io.BytesIO(dol), len(dol))
+        self.assertEqual(layout.sections[0].file_offset, layout.sections[1].file_offset)
+        self.assertEqual(len(layout.sections), 2)
+
+    def test_dol_rejects_invalid_loadable_sections_and_entry(self):
+        for offset, value, error in (
+            (0, 0xFC, "outside the file range"),
+            (7 * 4, 0x10A, "outside the file range"),
+            (0x48 + 7 * 4, 0x80001000, "overlap"),
+            (0x48 + 7 * 4, 0xFFFFFFFD, "32-bit address space"),
+            (0x90, 3, "entry instruction"),
+            (0xD8, 0xFFFFFF80, "BSS"),
+            (0xE0, 0x80001002, "entry instruction"),
+            (0xE0, 0x80001200, "entry instruction"),
+        ):
+            with self.subTest(offset=offset, value=value):
+                dol = homebrew_dol()
+                struct.pack_into(">I", dol, offset, value)
+                with self.assertRaisesRegex(media.MediaError, error):
+                    media.validate_dol(io.BytesIO(dol), len(dol))
+
+    def test_regional_gamecube_ids_preserve_the_disc_revision(self):
+        games = {
+            "GMBJ8P": "Super Monkey Ball",
+            "GMBP8P": "Super Monkey Ball",
+            "GM2J8P": "Super Monkey Ball 2",
+            "GM2P8P": "Super Monkey Ball 2",
+            "GFZJ01": "F-Zero GX",
+            "GFZP01": "F-Zero GX",
+        }
+        for disc_id, game in games.items():
+            for suffix, status in (("iso", "dol_verified"), ("rvz", "header_identified")):
+                with self.subTest(disc_id=disc_id, suffix=suffix):
+                    raw = raw_image(disc_id.encode("ascii"), game.encode("ascii"))
+                    raw[7] = 2
+                    path = self.directory / f"{disc_id}.{suffix}"
+                    path.write_bytes(raw if suffix == "iso" else rvz_header(raw))
+                    report = media.inventory(path)
+                    self.assertEqual(report["status"], status)
+                    self.assertEqual(report["game"], game)
+                    self.assertEqual(report["disc_revision"], 2)
 
     def test_zip_ignores_sidecars_and_rejects_multiple_images(self):
         compressed = rvz_header(raw_image(b"GM2E8P", b"Super Monkey Ball 2"))
@@ -148,6 +225,47 @@ class MediaTests(unittest.TestCase):
         self.assertEqual(result["filesystem_status"], "validated")
         self.assertEqual(result["filesystem_external_summary"], "valid metadata")
         self.assertFalse(Path(run.call_args.args[0][2]).exists())
+
+    def test_dolphin_converts_a_zipped_wia_and_cleans_up(self):
+        raw, _ = image_with_filesystem()
+        compressed = rvz_header(raw)
+        compressed[:4] = b"WIA\x01"
+        compressed[0x34:0x48] = hashlib.sha1(compressed[:0x34]).digest()
+        path = self.directory / "game.zip"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("nested/game.wia", compressed)
+
+        def convert(command, **unused):
+            self.assertEqual(command[:2], ["DolphinTool", "convert"])
+            self.assertEqual(Path(command[3]).read_bytes(), compressed)
+            self.assertEqual(command[6:8], ["-f", "iso"])
+            self.assertEqual(Path(command[9]).parent, Path(command[5]).parent)
+            Path(command[5]).write_bytes(raw)
+            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+        with patch.object(media.subprocess, "run", side_effect=convert) as run:
+            result = media.inventory(path, validate_filesystem=True, dolphin_tool="DolphinTool")
+            self.assertEqual(result["filesystem_status"], "validated")
+            self.assertEqual(result["filesystem"]["file_count"], 1)
+            self.assertFalse(Path(run.call_args.args[0][5]).parent.exists())
+
+    def test_dolphin_rejects_truncated_and_mismatched_output(self):
+        raw, _ = image_with_filesystem()
+        path = self.directory / "game.rvz"
+        path.write_bytes(rvz_header(raw))
+        changed_id = bytearray(raw)
+        changed_id[:6] = b"GMBJ8P"
+
+        for content, expected in ((raw[:-1], "size does not match"), (changed_id, "header does not match")):
+            with self.subTest(expected=expected):
+                def convert(command, **unused):
+                    Path(command[5]).write_bytes(content)
+                    return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+                with patch.object(media.subprocess, "run", side_effect=convert):
+                    result = media.inventory(path, validate_filesystem=True, dolphin_tool="DolphinTool")
+                self.assertEqual(result["filesystem_status"], "invalid")
+                self.assertIn(expected, result["filesystem_error"])
 
     def test_arcade_filename_is_only_a_hint(self):
         path = self.directory / "arcade (Rev E).iso"

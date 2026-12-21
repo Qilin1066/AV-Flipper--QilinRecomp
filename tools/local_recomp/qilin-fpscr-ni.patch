@@ -1,0 +1,55 @@
+diff --git a/recomp/src/lift.cpp b/recomp/src/lift.cpp
+index ae66650..4681903 100644
+--- a/recomp/src/lift.cpp
++++ b/recomp/src/lift.cpp
+@@ -20,2 +20,3 @@ constexpr unsigned kXer = 1, kLr = 8, kCtr = 9, kGqr0 = 912, kHid2 = 920, kHid0
+ constexpr unsigned kTblRead = 268, kTbuRead = 269, kTblWrite = 284, kTbuWrite = 285;
++constexpr unsigned kFpscrNonIeeeSelector = 29;  // PowerPC numbers the most-significant bit 0.
+ 
+@@ -78,3 +79,6 @@ bool in_slice(const Insn& in, std::string* why) {
+         switch (in.op) {
+-        case Op::mffs: case Op::mtfsfi: case Op::mtfsb0: case Op::mtfsb1: case Op::mcrfs:
++        case Op::mtfsb0: case Op::mtfsb1:
++            if (in.rd() != kFpscrNonIeeeSelector) return no("unsupported FPSCR bit selector (requires NI)");
++            break;
++        case Op::mffs: case Op::mtfsfi: case Op::mcrfs:
+             return no(std::format("FPSCR access ({})", s.name));
+@@ -299,3 +303,3 @@ bool uses_fixed_fpscr_mode(Op op) {
+     return (ppc::spec(op).flags & ppc::kFloat) && op != Op::mtfsf && op != Op::fmr &&
+-           !double_load(op) && !double_store(op);
++           op != Op::mtfsb0 && op != Op::mtfsb1 && !double_load(op) && !double_store(op);
+ }
+@@ -1797,2 +1801,6 @@ private:
+         // ---------------------------------------------------------------- floating point (rt::fp)
++        // NI changes a control bit, not a floating-point exception status bit.
++        // The common kFloat check enforces MSR[FP] before either operation.
++        case Op::mtfsb0: line("c.fpscr &= ~kFpscrNonIeee;"); return true;
++        case Op::mtfsb1: line("c.fpscr |= kFpscrNonIeee;"); return true;
+         case Op::mtfsf:
+diff --git a/recomp/tests/difftest/ref.cpp b/recomp/tests/difftest/ref.cpp
+index d8f9e5f..9e8317e 100644
+--- a/recomp/tests/difftest/ref.cpp
++++ b/recomp/tests/difftest/ref.cpp
+@@ -249,3 +249,3 @@ bool step(State& s, const ppc::Insn& in, uint32_t pc) {
+         switch (in.op) {
+-        case Op::mtfsf: case Op::fmr:
++        case Op::mtfsf: case Op::mtfsb0: case Op::mtfsb1: case Op::fmr:
+         case Op::lfd: case Op::lfdx: case Op::lfdu: case Op::lfdux:
+@@ -433,2 +433,7 @@ bool step(State& s, const ppc::Insn& in, uint32_t pc) {
+     }
++    case Op::mtfsb0: case Op::mtfsb1:
++        if (D != 29 || Rc) return false;
++        if (in.op == Op::mtfsb1) s.fpscr |= 4u;
++        else s.fpscr &= ~4u;
++        return true;
+     case Op::mtfsf: {
+diff --git a/recomp/tests/tests.cpp b/recomp/tests/tests.cpp
+index 6a6cf38..d81b41d 100644
+--- a/recomp/tests/tests.cpp
++++ b/recomp/tests/tests.cpp
+@@ -639,2 +639,5 @@ void test_decoder() {
+     CHECK(in_slice(ppc::decode(0xFDFE058Eu)));   // mtfsf 255,f0
++    CHECK(in_slice(ppc::decode(0xFFA0004Cu)) && in_slice(ppc::decode(0xFFA0008Cu)));  // NI set/clear
++    CHECK(!in_slice(ppc::decode(0xFFA0004Du)) && !in_slice(ppc::decode(0xFFA0008Du)));  // record variants
++    CHECK(!in_slice(ppc::decode(0xFF80004Cu)) && !in_slice(ppc::decode(0xFFC0008Cu)));  // other bits
+     CHECK(!in_slice(ppc::decode(0xFDFE058Fu)));  // mtfsf. would expose live flags through CR1

@@ -1,0 +1,105 @@
+diff --git a/recomp/src/lift.cpp b/recomp/src/lift.cpp
+index cfbd84f..ae66650 100644
+--- a/recomp/src/lift.cpp
++++ b/recomp/src/lift.cpp
+@@ -21,2 +21,14 @@ constexpr unsigned kTblRead = 268, kTbuRead = 269, kTblWrite = 284, kTbuWrite =
+ 
++const char* pmu_register(unsigned spr) {
++    switch (spr) {
++    case 952: return "mmcr0";
++    case 953: return "pmc1";
++    case 954: return "pmc2";
++    case 956: return "mmcr1";
++    case 957: return "pmc3";
++    case 958: return "pmc4";
++    default: return nullptr;
++    }
++}
++
+ bool requires_quantized_d_form(Op op) {
+@@ -86,2 +98,3 @@ bool in_slice(const Insn& in, std::string* why) {
+         if (in.op == Op::mtspr && (n == kTblWrite || n == kTbuWrite)) return true;
++        if (pmu_register(n)) return true;
+         if (n == kXer || n == kLr || n == kCtr || n == kHid2 || n == kHid0 || n == kL2cr || (n >= kGqr0 && n < kGqr0 + 8))
+@@ -1604,2 +1617,6 @@ private:
+                 line(std::format("{} = c.time_base.{}();", R(d), n == kTblRead ? "lower" : "upper"));
++            } else if (const char* reg = pmu_register(n)) {
++                if (!f_.l2_timing) { error_ = "performance monitor requires --l2-timing"; return false; }
++                line(std::format("if (c.msr & kMsrProblemState) {{ {} return; }} {} = c.pmu.read(PmuRegister::{});",
++                                 trap(pc, "performance monitor read requires supervisor mode"), R(d), reg));
+             } else if (n == kL2cr) {
+@@ -1630,2 +1647,8 @@ private:
+                                  n == kTblWrite ? "write_lower" : "write_upper", R(d)));
++            } else if (const char* reg = pmu_register(n)) {
++                if (!f_.l2_timing) { error_ = "performance monitor requires --l2-timing"; return false; }
++                line(std::format("if (c.msr & kMsrProblemState) {{ {} return; }} "
++                                 "if (!c.pmu.write(PmuRegister::{}, {})) {{ {} return; }}",
++                                 trap(pc, "performance monitor write requires supervisor mode"), reg, R(d),
++                                 trap(pc, "active or unsupported performance monitor control")));
+             } else if (n == kL2cr) {
+@@ -1639,3 +1662,3 @@ private:
+                 line(std::format("if (c.msr & kMsrProblemState) {{ {} return; }} "
+-                                 "if ({} & ~(kHid0InstructionModes | (c.data_cache ? kHid0DataModes : 0u))) {{ {} return; }} "
++                                 "if ({} & ~(kHid0InstructionModes | (c.data_cache ? kHid0DataModes : 0u){})) {{ {} return; }} "
+                                  "if (!c.immutable_code) {{ {} return; }} "
+@@ -1643,2 +1666,3 @@ private:
+                                  trap(pc, "mtspr HID0 requires supervisor mode"), value,
++                                 f_.l2_timing ? " | kHid0NoSpeculation" : "",
+                                  trap(pc, "unsupported HID0 write"),
+diff --git a/recomp/src/main.cpp b/recomp/src/main.cpp
+index 9dd2ec3..196824e 100644
+--- a/recomp/src/main.cpp
++++ b/recomp/src/main.cpp
+@@ -493,3 +493,4 @@ int cmd_lift(const Args& a) {
+         "#pragma once\n#define QILIN_GENERATED_IMMUTABLE_TEXT 1\n#define QILIN_GENERATED_DATA_CACHE 1\n";
+-    if (a.l2_timing) header += "#define QILIN_GENERATED_L2_CACHE 1\n#define QILIN_GENERATED_TIME_BASE 1\n";
++    if (a.l2_timing) header += "#define QILIN_GENERATED_L2_CACHE 1\n#define QILIN_GENERATED_TIME_BASE 1\n"
++                              "#define QILIN_GENERATED_SERIAL_CONTROL 1\n";
+     header += "#include \"qilin/rt/system.hpp\"\n\nnamespace qilin::gen {\n";
+diff --git a/runtime/include/qilin/rt/cpu.hpp b/runtime/include/qilin/rt/cpu.hpp
+index 02af71d..15f746c 100644
+--- a/runtime/include/qilin/rt/cpu.hpp
++++ b/runtime/include/qilin/rt/cpu.hpp
+@@ -12,2 +12,3 @@
+ 
++#include <array>
+ #include <atomic>
+@@ -173,2 +174,3 @@ inline constexpr uint32_t kHid0DataInvalidate = 0x00000400u;
+ inline constexpr uint32_t kHid0DataModes = kHid0DataEnable | kHid0DataInvalidate;
++inline constexpr uint32_t kHid0NoSpeculation = 0x00000200u;
+ 
+@@ -180,2 +182,23 @@ inline uint32_t aot_instruction_cache_state(uint32_t value) {
+ 
++enum class PmuRegister { mmcr0, pmc1, pmc2, mmcr1, pmc3, pmc4 };
++
++// Zero event selectors hold the counters at their written values. With
++// MMCR0 zero, neither counter nor time-base transitions signal an interrupt.
++class QuiescentPmu {
++public:
++    uint32_t read(PmuRegister reg) const {
++        return registers_[static_cast<unsigned>(reg)];
++    }
++
++    bool write(PmuRegister reg, uint32_t value) {
++        if ((reg == PmuRegister::mmcr0 || reg == PmuRegister::mmcr1) && value != 0)
++            return false;
++        registers_[static_cast<unsigned>(reg)] = value;
++        return true;
++    }
++
++private:
++    std::array<uint32_t, 6> registers_{};
++};
++
+ class GekkoTimeBase {
+@@ -233,2 +256,3 @@ struct Cpu {
+     GekkoTimeBase time_base;
++    QuiescentPmu pmu;
+     uint32_t r[32] = {};
+@@ -263,2 +287,6 @@ struct Cpu {
+ inline bool write_hid0(Cpu& c, uint32_t value) {
++    // The guarded timed backend executes fetches and data accesses serially;
++    // SPD is therefore representable without a speculative request engine.
++    if ((value & kHid0NoSpeculation) && (!c.immutable_code || !c.l2_cache || !c.instruction_cache || !c.data_cache))
++        return false;
+     const auto* cache = c.data_cache;

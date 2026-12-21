@@ -37,6 +37,11 @@ jobs:
           driver=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
           test -n "$driver"
           VK_DRIVER_FILES="$driver" ./build/av-flipper-vulkan --self-test
+          VK_DRIVER_FILES="$driver" ./build/av-flipper-vulkan --self-test-colors 1175C389 E63A20A7
+          VK_DRIVER_FILES="$driver" python tests/check_vulkan_frame.py "$PWD/build/av-flipper-vulkan"
+      - name: Test the native runtime on Linux
+        if: runner.os == 'Linux'
+        run: ctest --test-dir build -C Release --output-on-failure -R '^av-flipper-(boot-memory|dol-loader|dol-parity|gekko-data-cache|gekko-l2-cache|guest-memory|guest-bus)$'
       - name: Test native code on Windows and macOS
         if: runner.os != 'Linux'
         run: ctest --test-dir build -C Release --output-on-failure

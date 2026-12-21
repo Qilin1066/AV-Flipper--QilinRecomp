@@ -1,0 +1,139 @@
+diff --git a/recomp/src/lift.cpp b/recomp/src/lift.cpp
+index d9ae30c..d906d4a 100644
+--- a/recomp/src/lift.cpp
++++ b/recomp/src/lift.cpp
+@@ -65,3 +65,3 @@ bool in_slice(const Insn& in, std::string* why) {
+         switch (in.op) {
+-        case Op::mffs: case Op::mtfsf: case Op::mtfsfi: case Op::mtfsb0: case Op::mtfsb1: case Op::mcrfs:
++        case Op::mffs: case Op::mtfsfi: case Op::mtfsb0: case Op::mtfsb1: case Op::mcrfs:
+             return no(std::format("FPSCR access ({})", s.name));
+@@ -280,2 +280,14 @@ bool double_load(Op op) { return op == Op::lfd || op == Op::lfdx || op == Op::lf
+ 
++bool uses_fixed_fpscr_mode(Op op) {
++    return (ppc::spec(op).flags & ppc::kFloat) && op != Op::mtfsf && op != Op::fmr &&
++           !double_load(op) && !double_store(op);
++}
++
++uint32_t fpscr_mask(unsigned fields) {
++    uint32_t mask = 0;
++    for (unsigned i = 0; i < 8; ++i)
++        if (fields & (1u << i)) mask |= 0xFu << (4 * i);
++    return mask;
++}
++
+ SingleInfo analyse_single(const LiftInput& f) {
+@@ -294,2 +306,3 @@ SingleInfo analyse_single(const LiftInput& f) {
+         const auto& [a, in] = f.insns[k];
++        if (in.op == Op::mtfsf) return info;  // The source is the exact 64-bit FPR payload.
+         if (double_store(in.op)) {
+@@ -609,2 +622,5 @@ public:
+                                     trap(a, "floating-point unavailable"));
++            if (uses_fixed_fpscr_mode(in.op))
++                body += std::format("    if ((c.fpscr & kFpscrControl) != kFpscrNonIeee) {{ {} return; }}\n",
++                                    trap(a, "floating-point mode requires NI with nearest rounding and exceptions disabled"));
+             body += line;
+@@ -1703,2 +1719,7 @@ private:
+         // ---------------------------------------------------------------- floating point (rt::fp)
++        case Op::mtfsf:
++            line(std::format("if (!write_fpscr_control(c, {}, static_cast<uint32_t>(fp::bits({})))) {{ {} return; }}",
++                             hex(fpscr_mask(in.fm())), F(b),
++                             trap(pc, "unsupported mtfsf rounding, exception enables or status write")));
++            return true;
+         case Op::fadd: line(std::format("{} = fp::flush(fp::add({}, {}));", F(d), F(a), F(b))); return true;
+diff --git a/recomp/tests/difftest/ref.cpp b/recomp/tests/difftest/ref.cpp
+index 66ae24e..caf01a7 100644
+--- a/recomp/tests/difftest/ref.cpp
++++ b/recomp/tests/difftest/ref.cpp
+@@ -246,5 +246,13 @@ bool step(State& s, const ppc::Insn& in, uint32_t pc) {
+     }
+-    if ((ppc::spec(in.op).flags & ppc::kFloat) && !(s.msr & 0x00002000u)) {
+-        s.trapped = true;
+-        return true;
++    if (ppc::spec(in.op).flags & ppc::kFloat) {
++        if (!(s.msr & 0x00002000u)) { s.trapped = true; return true; }
++        switch (in.op) {
++        case Op::mtfsf: case Op::fmr:
++        case Op::lfd: case Op::lfdx: case Op::lfdu: case Op::lfdux:
++        case Op::stfd: case Op::stfdx: case Op::stfdu: case Op::stfdux:
++            break;
++        default:
++            if ((s.fpscr & 0xFFu) != 4u) { s.trapped = true; return true; }
++            break;
++        }
+     }
+@@ -421,2 +429,13 @@ bool step(State& s, const ppc::Insn& in, uint32_t pc) {
+     }
++    case Op::mtfsf: {
++        uint32_t mask = 0;
++        const unsigned fields = bits(w, 7, 14);
++        for (unsigned i = 0; i < 8; ++i)
++            if (fields & (0x80u >> i)) mask |= 0xF0000000u >> (4 * i);
++        const uint32_t source = static_cast<uint32_t>(s.ps0[B]);
++        const uint32_t updated = (s.fpscr & ~mask) | (source & mask);
++        if ((source & mask & 0x9FFFFF00u) || (updated & 0xFBu)) s.trapped = true;
++        else s.fpscr = updated & 0xFFu;
++        return true;
++    }
+     case Op::mfmsr:
+diff --git a/recomp/tests/difftest/ref.hpp b/recomp/tests/difftest/ref.hpp
+index 0ad2b63..0296ded 100644
+--- a/recomp/tests/difftest/ref.hpp
++++ b/recomp/tests/difftest/ref.hpp
+@@ -21,2 +21,3 @@ struct State {
+     uint32_t msr = 0x00002000u;
++    uint32_t fpscr = 4;
+     uint32_t hid2 = 0xA0000000u;
+diff --git a/recomp/tests/difftest/run.cpp b/recomp/tests/difftest/run.cpp
+index b5bb8d0..5c1a114 100644
+--- a/recomp/tests/difftest/run.cpp
++++ b/recomp/tests/difftest/run.cpp
+@@ -189,2 +189,3 @@ int main() {
+             s.msr = c.msr;
++            s.fpscr = c.fpscr;
+             s.hid2 = c.hid2;
+@@ -247,2 +248,3 @@ int main() {
+             if (c.msr != s.msr) diffs.push_back(std::format("msr {:08X} vs {:08X}", c.msr, s.msr));
++            if (c.fpscr != s.fpscr) diffs.push_back(std::format("FPSCR controls {:08X} vs {:08X}", c.fpscr, s.fpscr));
+             if (c.hid2 != s.hid2) diffs.push_back(std::format("hid2 {:08X} vs {:08X}", c.hid2, s.hid2));
+diff --git a/recomp/tests/tests.cpp b/recomp/tests/tests.cpp
+index 6983418..1968a6b 100644
+--- a/recomp/tests/tests.cpp
++++ b/recomp/tests/tests.cpp
+@@ -638,2 +638,5 @@ void test_decoder() {
+     CHECK(ppc::spec(ppc::Op::mtmsr).flags & ppc::kPrivileged);
++    CHECK(in_slice(ppc::decode(0xFDFE058Eu)));   // mtfsf 255,f0
++    CHECK(!in_slice(ppc::decode(0xFDFE058Fu)));  // mtfsf. would expose live flags through CR1
++    CHECK(!in_slice(ppc::decode(0xFC00048Eu)));  // mffs reads live status
+     CHECK(ppc::spec(ppc::Op::bc).flags & ppc::kBranch);
+diff --git a/runtime/include/qilin/rt/cpu.hpp b/runtime/include/qilin/rt/cpu.hpp
+index ef92480..6bf7c06 100644
+--- a/runtime/include/qilin/rt/cpu.hpp
++++ b/runtime/include/qilin/rt/cpu.hpp
+@@ -141,2 +141,4 @@ inline constexpr uint32_t kMsrFloatingPoint = 0x00002000u;
+ inline constexpr uint32_t kMsrProblemState = 0x00004000u;
++inline constexpr uint32_t kFpscrNonIeee = 0x04u;
++inline constexpr uint32_t kFpscrControl = 0xFFu;
+ inline constexpr uint32_t kHid2PairedSingle = 0x20000000u;
+@@ -177,3 +179,5 @@ struct Cpu {
+     double ps0[32] = {}, ps1[32] = {};  // FPRs: ps0 is the double the FP instructions use, ps1 the paired-single half
+-    uint32_t fpscr = 0;
++    // Only the control fields are represented. The FP helpers do not track
++    // arithmetic status or exception flags.
++    uint32_t fpscr = kFpscrNonIeee;
+     uint32_t reserve = 0, reserved = 0;  // lwarx's reservation
+@@ -200,2 +204,15 @@ constexpr uint32_t kSlowFrom = 0xC0000000u, kSlowSize = 0x20000000u;
+ 
++inline bool write_fpscr_control(Cpu& c, uint32_t mask, uint32_t source) {
++    // FEX and VX are derived summaries and are ignored in the source of mtfsf.
++    // Status clears are unobservable to this slice. Nonzero requested status
++    // writes remain unsupported, along with non-nearest RN or enabled exceptions.
++    constexpr uint32_t derived = 0x60000000u;
++    if (source & mask & ~(kFpscrControl | derived)) return false;
++    const uint32_t selected = mask & kFpscrControl;
++    const uint32_t control = ((c.fpscr & ~selected) | (source & selected)) & kFpscrControl;
++    if (control & ~kFpscrNonIeee) return false;
++    c.fpscr = control;
++    return true;
++}
++
+ [[noreturn]] QILIN_OUTLINE void trap_store(Cpu& c, uint32_t address, const char* why) {
