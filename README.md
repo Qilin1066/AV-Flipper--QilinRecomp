@@ -2,6 +2,8 @@
 
 This checkout contains development tools for inspecting local GameCube and Triforce images, testing ahead-of-time PowerPC code generation in C++23, and checking a Vulkan 1.3 device. It has no playable game builds. The repository contains original tooling and synthetic test inputs. Disc images and temporary executables stay local.
 
+See the [development handoff](AI_HANDOFF.md) for the verified baseline, probe commands, and remaining runtime work.
+
 ## Target images
 
 | Title | Platform | Recognized releases |
