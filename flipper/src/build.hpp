@@ -58,6 +58,29 @@ inline uint32_t at(std::string_view place) {
     return a;
 }
 
+// Where a place in the game's data is now. A relocatable module's is given in the build's table as
+// the lifter placed the module; the game links it elsewhere. Stops if the module isn't linked.
+class Data {
+public:
+    explicit Data(std::string_view place) : address_(at(place)) {
+        const auto modules = current().modules;
+        for (size_t n = 0; n < modules.size(); ++n)  // (their BSSs lie in the list's order)
+            if (modules[n].bss <= address_) module_ = int(n);
+        if (address_ < qilin::kModuleBase) module_ = -1;
+        else if (module_ < 0) qilin::rt::fatal(nullptr, "%s (%08X) is in no module's BSS", std::string(place).c_str(), address_);
+    }
+    uint32_t operator()() const {
+        if (module_ < 0) return address_;
+        if (!qilin::rt::g_rel_linked[module_])
+            qilin::rt::fatal(nullptr, "%08X is asked for while %s isn't linked", address_, std::string(current().modules[size_t(module_)].path).c_str());
+        return address_ + qilin::rt::g_rel_delta[2 * module_ + 1];
+    }
+
+private:
+    uint32_t address_;
+    int module_ = -1;
+};
+
 // A native replacement, by the place it replaces.
 struct Native {
     const char* place;            // its name in the builds' tables

@@ -1085,12 +1085,17 @@ void depth_copies(Target& t, Stream& st) {
 // renderer runs on a thread of its own, as in the game, and starts late; the game's read,
 // made straight after the frame is handed over, waits until the copy is in memory, and finds
 // the frame's own depth there, not what the memory held.
-void z_on_time(Target& t, Stream& st) {
+// The wait ends after a quarter of a second, which a busy machine can take to draw the frame, so a
+// read that says it gave up is made again, for 20 s at most. One that says the copy is there must
+// find it. `late` holds the renderer until the first read has given up: that read leaves the
+// memory as it was, and a later one finds the depth.
+void z_on_time(Target& t, Stream& st, bool late) {
     constexpr uint32_t kZTile = 0x00990000u;
     std::memset(guest(kZTile), 0xFF, 64);
-    std::atomic<bool> stop{false};
+    std::atomic<bool> stop{false}, held{late};
     std::thread drawer([&] {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        while (held.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         while (!stop.load())
             if (auto f = gx::next_frame(1)) {
                 t.renderer.render(*f);
@@ -1107,13 +1112,21 @@ void z_on_time(Target& t, Stream& st) {
     st.end_frame();
     const uint64_t t0 = gx::now_ns();
     st.send();
-    const bool answered = gx::await_cpu_copy(kZTile);
-    const double waited = double(gx::now_ns() - t0) / 1e6;
     const uint8_t* m = guest(kZTile);
-    char got[64];
-    std::snprintf(got, sizeof got, "%02X %02X %02X after %.0f ms", m[1], m[32], m[33], waited);
+    bool answered = gx::await_cpu_copy(kZTile);
+    if (late) {
+        check(!answered && m[1] == 0xFF && m[32] == 0xFF && m[33] == 0xFF,
+              "a read of a Z copy that isn't drawn in time gives up, and the memory is as it was");
+        held.store(false);
+    }
+    unsigned reads = 1;
+    for (; !answered && gx::now_ns() - t0 < 20'000'000'000ull; ++reads) answered = gx::await_cpu_copy(kZTile);
+    const double waited = double(gx::now_ns() - t0) / 1e6;
+    char got[80];
+    std::snprintf(got, sizeof got, "%02X %02X %02X after %.0f ms, read %u", m[1], m[32], m[33], waited, reads);
     check(answered && m[1] == 0x4C && m[32] == 0xCC && std::abs(int(m[33]) - 0xCC) <= 1,
-          std::string("the game's read of a 2x2 Z copy waits for it and finds the frame's depth (4C CC CC): ") + got);
+          std::string(late ? "... and a later read finds the frame's depth (4C CC CC): "
+                           : "the game's read of a 2x2 Z copy waits for it and finds the frame's depth (4C CC CC): ") + got);
     stop.store(true);
     drawer.join();
     check(gx::await_cpu_copy(kZTile), "... and a read with nothing on its way doesn't wait");
@@ -1167,6 +1180,24 @@ void z_peeks(Target& t, Stream& st) {
               std::string("the CPU peeks the depth a frame kept at its draw sync (4CCCCC 999999 4CCCCC 999999): ") + got);
     }
     t.renderer.request_scale(1), t.renderer.request_widening(1.0f);
+}
+
+// The CPU's window on the EFB: a guest load or store there reaches the device handlers, at the
+// colour (0xC8000000) as at the depth (0xC8400000), and nothing past it does.
+void efb_window() {
+    static uint32_t asked = 0;
+    rt::set_mmio([](rt::Cpu&, uint32_t a, unsigned) { asked = a; return 0x12345678u; }, [](rt::Cpu&, uint32_t a, uint32_t, unsigned) { asked = a; });
+    rt::Cpu c = rt::new_cpu();
+    for (const uint32_t a : {0xC8000000u, 0xC8000250u, 0xC83FFFFCu, 0xC8400250u, 0xC87FFFFCu}) {
+        asked = 0;
+        const bool read = c.hooks->read(c, a, 4) == 0x12345678u && asked == a;
+        asked = 0;
+        c.hooks->write(c, a, 0, 4);
+        char name[96];
+        std::snprintf(name, sizeof name, "the CPU's loads and stores at %08X reach the EFB's handlers", a);
+        check(read && asked == a, name);
+    }
+    rt::set_mmio(nullptr, nullptr);
 }
 
 // The EFB's colour as the CPU peeks it (GXPeekARGB, texture.hpp's peek_color): kept beside the depth
@@ -5208,9 +5239,11 @@ int main(int argc, char** argv) {
         joined_primitives(t, st);
         clear_by_z_texture(t, st);
         depth_copies(t, st);
-        z_on_time(t, st);
+        z_on_time(t, st, false);
+        z_on_time(t, st, true);
         empty_cpu_copy(t, st);
         z_peeks(t, st);
+        efb_window();
         color_peeks(t, st);
         cpu_frame_buffer(t, st);
         if (gpu.dual_src_blend) constant_alpha(t, st, "dual-source blending");

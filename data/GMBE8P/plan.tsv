@@ -14,6 +14,7 @@
 8006BC34	8006BE7C	wrap	game: a bumper drawn (supermonkeyball.cpp: the draw distance)
 8006C1EC	8006C3E4	wrap	game: a stage's own bumpers drawn (supermonkeyball.cpp: the draw distance)
 80084A40	800855CC	wrap	game: the map drawn (supermonkeyball.cpp)
+8008E7AC	8008E9E0	wrap	game: a model drawn (supermonkeyball.cpp: the wind's arrow)
 8009AA24	8009AAB0	replace	game: a position matrix and its normal matrix loaded (mtxtag.cpp: tagged matrix loads)
 800A5CA0	800A5F28	wrap	game: the stage viewer drawn (supermonkeyball.cpp)
 800A7084	800A71B0	wrap	game: the stage viewer's camera (supermonkeyball.cpp)

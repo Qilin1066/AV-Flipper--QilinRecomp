@@ -69,6 +69,8 @@ bool flat(const gx::State& s, const gx::Draw& d, float w) {
 
 constexpr float kFills = 0.9f;     // of the view's width: not a part of the HUD
 std::atomic<float> g_line_gap{0.03f};  // set_line_gap
+std::atomic<float> g_line_heights{1e9f};  // set_line_heights
+std::atomic<bool> g_together{false};  // set_together
 constexpr float kReaches = 0.05f;  // of the view's width: a part this near the middle reaches it
 constexpr float kPort = 0.45f;     // of the viewport, both ways: a scissor this large bounds a view (a quarter is 0.498)
 
@@ -169,6 +171,8 @@ void set_shown_sink(void (*sink)(uint64_t, float)) { g_shown.store(sink, std::me
 void set_follows_world(bool (*source)(const gx::Frame&, const gx::Draw&)) { g_follows.store(source, std::memory_order_relaxed); }
 void set_screen_space(bool (*source)(const gx::Draw&)) { g_screen.store(source, std::memory_order_relaxed); }
 void set_line_gap(float share) { g_line_gap.store(share, std::memory_order_relaxed); }
+void set_line_heights(float times) { g_line_heights.store(times, std::memory_order_relaxed); }
+void set_together(bool on) { g_together.store(on, std::memory_order_relaxed); }
 void set_flat_cameras(bool on) { g_flat_cameras.store(on, std::memory_order_relaxed); }
 
 bool anchor_of(Place p, float left, float right, float x0, float x1, bool follows_world, float& anchor) {
@@ -351,7 +355,7 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
     if (flats.empty()) return;
 
     // Lines: a part is the draws that sit side by side in one view.
-    const float line_gap = g_line_gap.load(std::memory_order_relaxed);
+    const float line_gap = g_line_gap.load(std::memory_order_relaxed), line_heights = g_line_heights.load(std::memory_order_relaxed);
     thread_local std::vector<uint32_t> part;
     part.resize(flats.size());
     std::iota(part.begin(), part.end(), 0u);
@@ -359,13 +363,16 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
         while (part[i] != i) i = part[i] = part[part[i]];
         return i;
     };
-    for (uint32_t i = 0; i < flats.size(); ++i)
+    // (Kept together, all have one place: a row from edge to edge isn't taken for a part that fills the view.)
+    const bool together = p == Place::middle && g_together.load(std::memory_order_relaxed);
+    for (uint32_t i = 0; i < flats.size() && !together; ++i)
         for (uint32_t j = i + 1; j < flats.size(); ++j) {
             const Flat& a = flats[i];
             const Flat& b = flats[j];
             if (a.left != b.left || a.right != b.right || a.follows || b.follows) continue;
             const float shared = std::min(a.y1, b.y1) - std::max(a.y0, b.y0);
-            if (shared < 0.5f * std::min(a.y1 - a.y0, b.y1 - b.y0) || !(shared > 0)) continue;
+            const float ha = a.y1 - a.y0, hb = b.y1 - b.y0;
+            if (shared < 0.5f * std::min(ha, hb) || !(shared > 0) || std::max(ha, hb) > line_heights * std::min(ha, hb)) continue;
             if (std::max(a.x0, b.x0) - std::min(a.x1, b.x1) > line_gap * (a.right - a.left)) continue;
             part[root(i)] = root(j);
         }
@@ -440,7 +447,8 @@ float place(gx::Frame& f) {
     float shown = 1.0f;
     const float across = g_inset_across.load(std::memory_order_relaxed), down = g_inset_down.load(std::memory_order_relaxed);
     const bool insets = across > 0 || down > 0;
-    const Place p = g_place.load(std::memory_order_relaxed);
+    const Place chosen = g_place.load(std::memory_order_relaxed);
+    const Place p = chosen == Place::edges && g_together.load(std::memory_order_relaxed) ? Place::middle : chosen;
     if (w > 1.001f) {
         if (has_scene(f, w)) {
             shown = w;

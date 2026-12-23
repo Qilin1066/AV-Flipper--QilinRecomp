@@ -43,6 +43,12 @@ void set_screen_space(bool (*source)(const gx::Draw&));
 void set_flat_cameras(bool on);
 // How far apart the pieces of one line may be, as a share of the view's width (0.03 unless said).
 void set_line_gap(float share);
+// How many times taller than another a piece of one line may be (any, unless said): a notice over
+// the middle of a split screen crosses a player's line, and is no part of it.
+void set_line_heights(float times);
+// Whether the flat parts must keep to each other now (a menu's, which its 3D characters stand in):
+// placed at the edges, they are kept in the middle.
+void set_together(bool on);
 
 // A finished frame, before it goes to the renderer: shown wide or not, and
 // its draws placed for that. Returns the widening it is shown at.

@@ -1,0 +1,245 @@
+// Super Monkey Ball's cameras, and its sequel's: what the wider picture, the draw distance and the
+// pictures between frames need from the two games' code, which is the same but for where things
+// are. A game says that with a class, G:
+//   kSize, kWidth, kHeight, kView   a camera's size, and where its viewport's and its matrix are in it
+//   flat_mode()                     whether the game shows flat pictures now, which stay 4:3
+//   together()                      whether its flat parts must keep to each other now (hud.hpp)
+//   line_heights()                  hud::set_line_heights, with one view on the screen
+//   scene_camera()                  the camera game_SceneProjection uses
+//   own_camera(lr)                  whether game_Perspective's caller makes a camera of its own, 4:3
+//   hud_model(lr)                   whether game_DrawModel's caller draws a part of the HUD
+// Its places (game_*) are in its table, recomp/src/builds_<id>.inc.
+//
+// The cameras. The games keep five cameras in an array (game_Cameras), and each holds the shape of
+// its own picture (the width over the height). That one number makes the
+// camera's projection, the four planes things are culled against, the quads that fill its view at a
+// depth, and the texture coordinates that find a reflection by where it is on the screen. So the
+// picture is widened there, as a camera is applied (game_ApplyCamera): everything follows, in each
+// player's part of a split screen as in the whole one. The game only ever sets the number to 4:3
+// times its viewport's width over its height (fractions of the screen), so it is worked
+// out from those each time and nothing has to be remembered. A camera of a small inset keeps its
+// own shape: hud.cpp squeezes the inset itself.
+//
+// The stage viewer (game_DrawViewer, from the pause menu) sets its own 4:3 projection and culling
+// planes, with constants: those two calls are widened while it runs.
+//
+// What the game draws under any other perspective is laid out on the 4:3 screen (the 3D parts of the
+// HUD, the map): hud.cpp knows it by its shape and places it with the HUD.
+//
+// The view (mtxtag.cpp) is the camera's matrix as it is applied; under the HUD's own camera
+// (game_FlatCamera) and in the map, whose things are placed before the lens and not in the world, it
+// is no movement at all.
+//
+// The draw distance. The far plane is 20000 units, beyond every stage: nothing is cut off by it.
+// What changes with distance is the detail of a banana's and a bumper's model, by its size on the
+// screen, and where the storm stage's flames stop being drawn. They measure it with the camera's
+// viewport height, so they are given one that many times larger.
+#pragma once
+
+#include <bit>
+#include <cstdint>
+#include <vector>
+
+#include "build.hpp"
+#include "enhance.hpp"
+#include "hud.hpp"
+#include "interp.hpp"
+#include "video.hpp"
+
+namespace avf::games {
+
+template <class G>
+struct MonkeyBallCameras {
+    using Cpu = qilin::rt::Cpu;
+    static constexpr uint32_t kCount = 5, kAspect = 0x34;
+    static constexpr float kShape = 4.0f / 3.0f;
+    static constexpr float kInset = 0.4f;  // of the screen: a smaller viewport is an inset, not a player's view
+    static constexpr float kStill[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+
+    static inline bool g_in_map = false;     // the map is being drawn
+    static inline bool g_in_viewer = false;  // the stage viewer is setting its camera up
+
+    static float peek_float(uint32_t a) { return std::bit_cast<float>(qilin::rt::peek32(a)); }
+
+    // The widening the cameras take, the same for the whole of one of the game's frames: a camera is
+    // kept and put back within it (the reflections).
+    static float widening() {
+        static uint32_t frame = ~0u;
+        static float w = 1.0f;
+        if (const uint32_t now = frame_count(); now != frame) frame = now, w = G::flat_mode() ? 1.0f : enhance::widening();
+        return w;
+    }
+
+    static void widen(uint32_t camera) {
+        static bool widened = false;  // (never widened: nothing of the game's is written)
+        const float w = widening();
+        if (w == 1.0f && !widened) return;
+        const float width = peek_float(camera + G::kWidth), height = peek_float(camera + G::kHeight);
+        if (!(width > 0.0f) || !(height > 0.0f)) return;
+        widened = true;
+        const float own = kShape * (width / height);
+        const uint32_t aspect = std::bit_cast<uint32_t>(width >= kInset && height >= kInset ? own * w : own);
+        if (qilin::rt::peek32(camera + kAspect) != aspect) qilin::rt::poke32(camera + kAspect, aspect);
+    }
+
+    static void view_from(uint32_t camera) {
+        float m[12];
+        for (unsigned i = 0; i < 12; ++i) m[i] = peek_float(camera + G::kView + 4 * i);
+        mtxtag::set_view(g_in_map ? kStill : m);
+    }
+
+    static uint32_t cameras() {
+        static const build::Data place("game_Cameras");
+        return place();
+    }
+
+    static void with_camera(Cpu& c, uint32_t place) {
+        const uint32_t id = c.r[3];
+        if (id >= kCount) qilin::rt::fatal(&c, "the game applies camera %u: it has %u", id, kCount);
+        const uint32_t camera = cameras() + id * G::kSize;
+        if (id == 0) {  // the first player's part of the screen: READY and GO lie over the edge between the parts
+            const bool split = peek_float(camera + G::kWidth) < 1.0f || peek_float(camera + G::kHeight) < 1.0f;
+            hud::set_line_heights(split ? 2.0f : G::line_heights());
+            hud::set_together(G::together());
+        }
+        widen(camera);
+        qilin::rt::wrapped(place)(c);
+        view_from(camera);
+    }
+    static void apply_camera(Cpu& c) {
+        static const uint32_t place = build::at("game_ApplyCamera");
+        with_camera(c, place);
+    }
+    static void apply_camera_only(Cpu& c) {
+        static const uint32_t place = build::at("game_ApplyCameraOnly");
+        with_camera(c, place);
+    }
+    static void apply_camera_only_2(Cpu& c) {
+        static const uint32_t place = build::at("game_ApplyCameraOnly2");
+        with_camera(c, place);
+    }
+
+    // A camera's projection again, for what is left to draw at the scene's end.
+    static void scene_projection(Cpu& c) {
+        static const uint32_t place = build::at("game_SceneProjection");
+        widen(G::scene_camera());
+        qilin::rt::wrapped(place)(c);
+    }
+
+    static void flat_camera(Cpu& c) {
+        static const uint32_t place = build::at("game_FlatCamera");
+        g_in_viewer = false;  // (the viewer ends with it)
+        qilin::rt::wrapped(place)(c);
+        mtxtag::set_view(kStill);
+    }
+
+    static void draw_map(Cpu& c) {
+        static const uint32_t place = build::at("game_DrawMap");
+        g_in_map = true;
+        mtxtag::set_view(kStill);
+        qilin::rt::wrapped(place)(c);
+        g_in_map = false;
+    }
+
+    static void draw_viewer(Cpu& c) {
+        static const uint32_t place = build::at("game_DrawViewer");
+        g_in_viewer = true;
+        qilin::rt::wrapped(place)(c);
+        g_in_viewer = false;
+    }
+    // The viewer's camera (r3), put into the matrices everything reads.
+    static void viewer_camera(Cpu& c) {
+        static const uint32_t place = build::at("game_ViewerCamera");
+        const uint32_t camera = c.r[3];
+        widen(camera);
+        qilin::rt::wrapped(place)(c);
+        view_from(camera);
+    }
+    // Its projection and its culling planes: the aspect in f2, 4:3 exactly (a camera's own, widened, isn't).
+    static void viewer_aspect(Cpu& c) {
+        // (Any other caller is left before widening(): the game's boot has one, and what G reads isn't linked yet.)
+        if (!g_in_viewer && !G::own_camera(c.lr)) return;
+        if (const float w = widening(); w != 1.0f && float(c.ps0[2]) == kShape) c.ps0[2] = c.ps1[2] = kShape * w;
+    }
+    static void perspective(Cpu& c) {
+        static const uint32_t place = build::at("game_Perspective");
+        viewer_aspect(c);
+        qilin::rt::wrapped(place)(c);
+    }
+    static void cull_planes(Cpu& c) {
+        static const uint32_t place = build::at("game_CullPlanes");
+        viewer_aspect(c);
+        qilin::rt::wrapped(place)(c);
+    }
+
+    // A model that belongs to a flat part (the arrow in the WIND box): drawn with the camera's own
+    // shape, so that it is placed as the flat parts are.
+    static void draw_model(Cpu& c) {
+        static const uint32_t place = build::at("game_DrawModel"), projection = build::at("game_SceneProjection");
+        const uint32_t camera = G::hud_model(c.lr) && widening() != 1.0f ? G::scene_camera() : 0;
+        if (!camera) return qilin::rt::wrapped(place)(c);
+        const auto project = [&c](uint32_t at) {
+            const Cpu kept = c;  // (called in the middle of the game's own call)
+            qilin::rt::wrapped(at)(c);
+            c = kept;
+        };
+        const uint32_t aspect = qilin::rt::peek32(camera + kAspect);
+        const float own = kShape * (peek_float(camera + G::kWidth) / peek_float(camera + G::kHeight));
+        qilin::rt::poke32(camera + kAspect, std::bit_cast<uint32_t>(own));
+        project(projection);
+        qilin::rt::wrapped(place)(c);
+        qilin::rt::poke32(camera + kAspect, aspect);
+        project(projection);
+    }
+
+    // A thing whose detail or reach goes by its size on the screen: drawn as if the current camera's
+    // viewport were as many times taller as the draw distance asks.
+    static void from_nearer(Cpu& c, uint32_t place) {
+        const unsigned times = enhance::draw_distance();
+        static const build::Data current("game_CurrentCamera");
+        const uint32_t camera = times > 1 ? qilin::rt::peek32(current()) : 0;
+        if (!camera) return qilin::rt::wrapped(place)(c);
+        const uint32_t height = qilin::rt::peek32(camera + G::kHeight);
+        qilin::rt::poke32(camera + G::kHeight, std::bit_cast<uint32_t>(std::bit_cast<float>(height) * float(times)));
+        qilin::rt::wrapped(place)(c);
+        qilin::rt::poke32(camera + G::kHeight, height);
+    }
+    static void banana_detail(Cpu& c) {
+        static const uint32_t place = build::at("game_BananaDetail");
+        from_nearer(c, place);
+    }
+    static void draw_bumper(Cpu& c) {
+        static const uint32_t place = build::at("game_DrawBumper");
+        from_nearer(c, place);
+    }
+    static void draw_flame(Cpu& c) {
+        static const uint32_t place = build::at("game_DrawStageThing");
+        from_nearer(c, place);
+    }
+
+    static std::span<const qilin::rt::Provided> hooks() {
+        static constexpr build::Native kHooks[] = {
+            {"game_ApplyCamera", apply_camera, "a camera applied (its shape, the view)"},
+            {"game_ApplyCameraOnly", apply_camera_only, "a camera applied without its viewport (its shape, the view)"},
+            {"game_ApplyCameraOnly2", apply_camera_only_2, "the same, a second copy of it"},
+            {"game_SceneProjection", scene_projection, "a camera's projection again (its shape)"},
+            {"game_FlatCamera", flat_camera, "the HUD's own camera (no view)"},
+            {"game_DrawMap", draw_map, "the map (no view)"},
+            {"game_DrawViewer", draw_viewer, "the stage viewer (its shape)"},
+            {"game_ViewerCamera", viewer_camera, "the stage viewer's camera (the view)"},
+            {"game_Perspective", perspective, "the perspective projection (the stage viewer's and a game's own cameras' shape)"},
+            {"game_CullPlanes", cull_planes, "the culling planes (the stage viewer's shape)"},
+            {"game_DrawModel", draw_model, "a model (the HUD's own ones)"},
+            {"game_BananaDetail", banana_detail, "a banana's detail by its distance"},
+            {"game_DrawBumper", draw_bumper, "a bumper (its detail by its distance)"},
+            {"game_DrawStageThing", draw_flame, "a stage's own things (how far the flames are drawn)"},
+        };
+        static std::vector<qilin::rt::Provided> at;  // (the running build's addresses)
+        hud::set_flat_cameras(true);
+        hud::set_line_gap(0.1f);  // "FLOOR 1" and "STAGE 1", each letter a sprite, are one line
+        interp::set_scene_depth(400.0f);  // units: about a stage across, where the far plane is 20000
+        return build::resolve_hooks(kHooks, at);
+    }
+};
+
+}  // namespace avf::games

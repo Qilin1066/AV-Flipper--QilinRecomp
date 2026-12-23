@@ -208,6 +208,7 @@ constexpr Place kGmbe8pPlaces[] = {
     {"game_DrawMap", 0x80084A40u, true},
     {"game_DrawViewer", 0x800A5CA0u, true},       // the stage viewer's picture
     {"game_ViewerCamera", 0x800A7084u, true},     // (camera r3): the viewer's place into its matrices
+    {"game_DrawModel", 0x8008E7ACu, true},        // (model r3), at the current matrix
     {"game_Perspective", 0x800CA6F0u, true},      // (out r3, field of view f1, aspect f2, near f3, far f4)
     {"game_CullPlanes", 0x80020AB8u, true},       // (eye r3, turn r4, field of view f1, aspect f2, offsets f3 f4)
     {"game_BananaDetail", 0x80069454u, true},     // which of a banana's models, by its size on the screen

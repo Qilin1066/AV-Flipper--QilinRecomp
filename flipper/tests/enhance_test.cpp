@@ -353,6 +353,24 @@ void test_hud() {
               },
               {{0, 0, "a screen-space part at the left"}, {1, 640, "a screen-space part at the right"}}, 2);
         hud::set_screen_space(nullptr);
+
+        // A tall notice beside a short part: one line, unless the heights are said to matter.
+        const auto notice = [](Gx& g) {
+            g.quad(100, 220, 200, 240);  // 0: a short part, centre 150: the left edge's
+            g.quad(205, 180, 435, 300);  // 1: 6 times as tall, over the middle
+        };
+        scene("a notice beside a part", hud::Place::edges, aspect, notice, {{0, 320, "the part, one line with the notice"}, {1, 320, "the notice"}}, 2);
+        hud::set_line_heights(2.0f);
+        scene("a notice beside a part, by heights", hud::Place::edges, aspect, notice, {{0, 0, "the part, on its own"}, {1, 320, "the notice"}}, 2);
+        hud::set_line_heights(1e9f);
+        hud::set_together(true);
+        scene("parts kept together", hud::Place::edges, aspect, one_view, {{0, 320, "a part at the left"}, {1, 320, "a part at the right"}, {3, kLeave, "a full-screen fade"}}, 10);
+        const auto row = [](Gx& g) {
+            for (int i = 0; i < 5; ++i) g.quad(float(20 + 121 * i), 100, float(136 + 121 * i), 200);  // side by side, from 20 to 620
+        };
+        scene("a row kept together", hud::Place::edges, aspect, row, {{0, 320, "its first part"}, {4, 320, "its last"}}, 5);
+        hud::set_together(false);
+        scene("the same row on its own", hud::Place::edges, aspect, row, {{0, kLeave, "its first part"}, {4, kLeave, "its last"}}, 5);
     }
     // At 4:3 nothing is touched at all.
     scene("4:3", hud::Place::edges, 4.0f / 3.0f, [](Gx& g) { g.quad(20, 20, 120, 60); }, {{0, kLeave, "a part"}}, 1);
