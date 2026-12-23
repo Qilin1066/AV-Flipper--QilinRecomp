@@ -196,7 +196,7 @@ Result<size_t> unbzip2(std::span<const uint8_t> in, std::span<uint8_t> out) {
 
 Result<size_t> unzstd(std::span<const uint8_t> in, std::span<uint8_t> out) {
     const size_t n = ZSTD_decompress(out.data(), out.size(), in.data(), in.size());
-    if (ZSTD_isError(n)) return fail(std::string("its Zstandard data is damaged (") + ZSTD_getErrorName(n) + ")");
+    if (ZSTD_isError(n)) return fail("its Zstandard data is damaged");  // (this build of the library has no names for its errors)
     return n;
 }
 

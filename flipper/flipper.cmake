@@ -108,7 +108,7 @@ set(avf_runtime_sources
     save_history.cpp latency.cpp main.cpp boot.cpp os.cpp dvd.cpp vi.cpp threads.cpp gpu.cpp video.cpp pad.cpp
     card.cpp exi.cpp ar.cpp later.cpp hw.cpp dsp.cpp recorder.cpp texture.cpp renderer.cpp
     interp.cpp mtxtag.cpp settings.cpp restart.cpp profile.cpp menu.cpp priority.cpp dsp_trace.cpp input.cpp
-    enhance.cpp hud.cpp rel_module.cpp)
+    enhance.cpp hud.cpp rel_module.cpp music_ring.cpp)
 # AMD FSR 3 (FidelityFX SDK v2.4.0, MIT; third_party/fsr3): the renderer's upscaler, frame generation and motion vectors.
 set(avf_fsr3_sources fsr3/fsr3_upscale.cpp fsr3/fsr3_fg.cpp fsr3/fsr3_inputs.cpp)
 list(TRANSFORM avf_fsr3_sources PREPEND ${avf_src}/)

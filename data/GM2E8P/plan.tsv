@@ -21,6 +21,7 @@
 8001D870	8001F464	replace	dolphin/pad
 8001FBB8	80020964	replace	dolphin/ar (ARAM; ARQ after it is lifted); and dolphin/ai's __AI_SRC_INIT just before it
 800223B4	80028B68	replace	dolphin/card
+80051EE0	80051F2C	replace	MusyX: game_SoundTimeSpent (monkeyball_cameras.hpp)
 80076920	8007D468	drop	MetroTRK (debugger stub)
 8007D8A0	8007DA18	replace	MetroTRK: console procedures behind MSL's FILE (no debugger)
 8007DA18	8007F1A0	drop	debugger links over EXI2 (OdemuExi2, amcstubs, the NDEV one)

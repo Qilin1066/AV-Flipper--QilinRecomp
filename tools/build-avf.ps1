@@ -244,8 +244,10 @@ function Test-Disc([string]$tool, [string]$path, [string]$name) {
 }
 
 # Built for this PC's own processor (QILIN_NATIVE where the compiler takes it), except with
-# LLVM-MinGW: lifted code compiled with AVX (-march=native on an AVX2 PC) loses stores and
-# crashes in qilin_seqtest (2026-12-02, LLVM-MinGW 20261104), so x86-64's baseline there.
+# LLVM-MinGW, where it is x86-64's baseline. That dates from 2026-12-02: lifted code compiled with
+# AVX lost stores (Clang's preserve_all with a vzeroupper). The runtime avoids it since
+# (runtime/include/qilin/rt/cpu.hpp, QILIN_RARE), the Windows download compiles its games with
+# -march=native, and CI runs the lifted code's tests with AVX2 on this compiler.
 $native = if ($useClang) { "OFF" } else { "ON" }
 # A build folder made with another LLVM-MinGW (this file pins a newer one, as for a miscompile) is
 # made again: CMake keeps the compiler it was first configured with, so the new one would be fetched
@@ -277,7 +279,8 @@ if ($useClang -and -not (Test-Path -LiteralPath (Join-Path $build "CMakeCache.tx
 }
 if (-not $onWindows) { $configure += "-DCMAKE_BUILD_TYPE=Release" }
 # How many files are compiled at once: one per core, but no more than the memory free now
-# holds (Clang about 2 GB for the largest lifted file, 2 GB kept back), so that other
+# holds (Clang takes under 0.5 GB for the largest lifted file of the four games, measured
+# 2026-12-23: 1.2 GB counted for each, as the Windows download does, and 2 GB kept back), so that other
 # programs running meanwhile don't run the PC out of memory. Visual Studio's build keeps
 # its own count (/MP in flipper.cmake) unless -Jobs is given.
 $parallel = @("--parallel")
@@ -286,7 +289,7 @@ if ($Jobs -gt 0) {
 } elseif ($useClang) {
     $os = Get-CimInstance Win32_OperatingSystem
     $freeGB = [math]::Floor($os.FreePhysicalMemory / 1MB)
-    $Jobs = [int][math]::Max(1, [math]::Min([Environment]::ProcessorCount, [math]::Floor(($freeGB - 2) / 2)))
+    $Jobs = [int][math]::Max(1, [math]::Min([Environment]::ProcessorCount, [math]::Floor(($freeGB - 2) / 1.2)))
     Write-Host "Compiling $Jobs files at once ($([Environment]::ProcessorCount) cores, $freeGB GB of memory free)"
     $parallel += "$Jobs"
 }

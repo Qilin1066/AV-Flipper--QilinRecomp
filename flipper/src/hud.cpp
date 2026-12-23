@@ -308,9 +308,58 @@ void narrow(gx::Frame& f, float w) {
     }
 }
 
+void extent(const gx::Frame& f, const gx::Draw& d, const gx::State& s, float lo[2], float hi[2]) {
+    switch (d.pipeline.small_vertices) {
+        case 0: return extent(f, d, s, f.vertices.data(), lo, hi);
+        case gx::kLayoutGround: return extent(f, d, s, f.ground.data(), lo, hi);
+        case gx::kLayoutLit: return extent(f, d, s, f.lit.data(), lo, hi);
+        case gx::kLayoutTiny: return extent(f, d, s, f.tiny.data(), lo, hi);
+        default: return extent(f, d, s, f.small.data(), lo, hi);
+    }
+}
+
+// (set_own_places) A flat draw whose triangles, in their order, lie in places far apart is made a draw
+// for each: pieces drawn one after the other with one picture are one draw (recorder.cpp joins them),
+// a ball beside a score and the same ball in a notice below.
+void part_draws(gx::Frame& f, float w) {
+    constexpr float kFar = 0.25f;           // of the view, either way: between the pieces
+    constexpr uint32_t kMost = 6 * 64;      // indices: a longer draw is a picture of its own
+    thread_local gx::State s;
+    uint32_t s_at = ~0u;
+    for (size_t pi = 0; pi < f.packets.size(); ++pi) {
+        if (f.packets[pi].kind != gx::Packet::kDraw) continue;
+        const uint32_t at = f.packets[pi].index;
+        gx::Draw one = f.draws[at];
+        if (one.pipeline.topology != 0 || one.direct || one.index_count < 6 || one.index_count > kMost) continue;
+        if (one.state != s_at) f.states.resolve(one.state, s), s_at = one.state;
+        if (!flat(s, one, w) || s.projection[3][3] != 1.0f) continue;
+        const uint32_t first = one.first_index, count = one.index_count;
+        one.index_count = 3;
+        float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};  // of the piece so far
+        for (uint32_t i = 0; i + 3 <= count; i += 3) {
+            float tlo[2] = {1e30f, 1e30f}, thi[2] = {-1e30f, -1e30f};
+            one.first_index = first + i;
+            extent(f, one, s, tlo, thi);
+            const auto apart = [&](unsigned a) { return std::max(tlo[a], lo[a]) - std::min(thi[a], hi[a]) > 2 * kFar; };  // (clip space is 2 across)
+            if (i > 0 && hi[0] >= lo[0] && thi[0] >= tlo[0] && (apart(0) || apart(1))) {
+                // The rest becomes the next packet, looked at in its turn.
+                gx::Draw rest = f.draws[at];
+                rest.first_index = first + i, rest.index_count = count - i;
+                f.draws[at].index_count = i;
+                f.packets.insert(f.packets.begin() + ptrdiff_t(pi) + 1, {gx::Packet::kDraw, uint32_t(f.draws.size())});
+                f.draws.push_back(rest);
+                if (f.z_at > int32_t(pi)) ++f.z_at;
+                break;
+            }
+            for (unsigned a = 0; a < 2; ++a) lo[a] = std::min(lo[a], tlo[a]), hi[a] = std::max(hi[a], thi[a]);
+        }
+    }
+}
+
 // The flat parts placed: squeezed back to their proportions on a picture `w` times wider than the
 // game drew it for (1: not widened), and moved in by the insets (fractions of the view).
 void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
+    if (g_own_places.load(std::memory_order_relaxed) && p == Place::edges) part_draws(f, w);
 
     // The frame's views: what any draw's scissor bounds when it covers most of its viewport.
     thread_local std::vector<Box> ports;
@@ -340,11 +389,7 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
         const bool inset = s.projection[3][3] != 1.0f && (std::fabs(d.viewport[2]) < kFills * frame_width || std::fabs(d.viewport[3]) < kFills * frame_height);
         float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
         if (inset) lo[0] = lo[1] = -1, hi[0] = hi[1] = 1;
-        else if (d.pipeline.small_vertices == gx::kLayoutGround) extent(f, d, s, f.ground.data(), lo, hi);
-        else if (d.pipeline.small_vertices == gx::kLayoutLit) extent(f, d, s, f.lit.data(), lo, hi);
-        else if (d.pipeline.small_vertices == gx::kLayoutTiny) extent(f, d, s, f.tiny.data(), lo, hi);
-        else if (d.pipeline.small_vertices) extent(f, d, s, f.small.data(), lo, hi);
-        else extent(f, d, s, f.vertices.data(), lo, hi);
+        else extent(f, d, s, lo, hi);
         if (!std::isfinite(lo[0]) || !std::isfinite(hi[0])) continue;
         Flat fl{};
         fl.draw = f.packets[pi].index;
@@ -382,6 +427,11 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
         fl.top = view.y0, fl.bottom = view.y1;
         if (!(fl.right > fl.left)) continue;
         if (std::min(fl.x1, fl.right) - std::max(fl.x0, fl.left) >= kFills * (fl.right - fl.left)) continue;
+        // Half a picture or a quarter of one, from the view's middle to well past its side: the game drew
+        // an effect over the whole view in parts, and wide already.
+        const float view_width = fl.right - fl.left, middle = 0.5f * (fl.left + fl.right);
+        const auto half = [&](float inner, float beyond) { return std::fabs(inner) <= 0.01f * view_width && beyond >= 0.1f * view_width; };
+        if (fl.y1 - fl.y0 >= 0.45f * (fl.bottom - fl.top) && (half(fl.x1 - middle, fl.left - fl.x0) || half(fl.x0 - middle, fl.x1 - fl.right))) continue;
         // Read back by a texture copy later in the frame: something's work area.
         bool copied = false;
         for (uint32_t pj = pi + 1; pj < f.packets.size() && !copied; ++pj) {
@@ -426,7 +476,9 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
             const auto letter = [](const Flat& q) { return q.x1 - q.x0 <= 1.5f * (q.y1 - q.y0); };
             const float high = std::max(ha, hb);
             const bool lined_up = std::max(std::fabs(a.y0 - b.y0), std::fabs(a.y1 - b.y1)) <= 0.1f * high;
-            const bool letters = between <= 2.0f * high && (lined_up || (letter(a) && letter(b) && high <= 1.5f * std::min(ha, hb)));
+            // (Two letters of one height on one line are of one text: two blanks may be between them, "1 BANANA  LEFT".)
+            const bool one_text = letter(a) && letter(b) && std::max(std::fabs(a.y0 - b.y0), std::fabs(a.y1 - b.y1)) <= 0.02f * high;
+            const bool letters = between <= (one_text ? 3.2f : 2.0f) * high && (lined_up || (letter(a) && letter(b) && high <= 1.5f * std::min(ha, hb)));
             const float gap = outside || !letters ? std::min(line_gap, kTouches) : line_gap;
             if (between > gap * (a.right - a.left)) continue;
             part[root(i)] = root(j);
@@ -435,8 +487,9 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
         // What is drawn about the view's very middle (a word that falls past a score, a box beside it) has
         // its place there, and a group that lies at one side without it keeps its own.
         struct Group {
-            float x0 = 1e30f, x1 = -1e30f;  // without what is in the middle
+            float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;  // without what is in the middle
             uint32_t side = ~0u, middle = ~0u;  // the first of each
+            bool boxed = false;  // that lies in what is in the middle: a text in its box
         };
         thread_local std::vector<Group> groups;
         groups.assign(flats.size(), {});
@@ -449,13 +502,20 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
             } else {
                 g.side = std::min(g.side, i);
                 g.x0 = std::min(g.x0, flats[i].x0), g.x1 = std::max(g.x1, flats[i].x1);
+                g.y0 = std::min(g.y0, flats[i].y0), g.y1 = std::max(g.y1, flats[i].y1);
             }
+        }
+        for (uint32_t i = 0; i < flats.size(); ++i) {
+            const Flat& q = flats[i];
+            Group& g = groups[part[i]];
+            const float middle = 0.5f * (g.y0 + g.y1);  // (a letter's cell may be higher than its box)
+            if (g.side != ~0u && centred(q) && q.x0 <= g.x0 && q.x1 >= g.x1 && q.y0 <= middle && q.y1 >= middle) g.boxed = true;
         }
         for (uint32_t i = 0; i < flats.size(); ++i) {
             const Flat& q = flats[i];
             const Group& g = groups[part[i]];
             float at = 0;
-            if (g.side == ~0u || g.middle == ~0u || !anchor_of(Place::edges, q.left, q.right, g.x0, g.x1, false, at) || (at != q.left && at != q.right)) continue;
+            if (g.side == ~0u || g.middle == ~0u || g.boxed || !anchor_of(Place::edges, q.left, q.right, g.x0, g.x1, false, at) || (at != q.left && at != q.right)) continue;
             part[i] = centred(q) ? g.middle : g.side;
         }
         // A mark standing on a long bar (a power meter's) goes with the bar, wherever along it.

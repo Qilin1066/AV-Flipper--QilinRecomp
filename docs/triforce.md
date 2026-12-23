@@ -12,8 +12,17 @@ checks, the adjustment screen, attract mode with its tutorials and rankings, coi
 sold and read again in a later run, races with thirty machines, a time attack to its time limit and
 the rankings after it, and the test menu, reached by a restart and left by one. Its input test page
 names each control as it is pressed: steering, tilt, both paddles, both pedals, the four view
-buttons, service and test are the right ones. The other eight pages open; nothing on them was
-changed or started.
+buttons, service and test are the right ones. The other pages were opened and left again; the output
+test, the card reader's tests and the making of a special card were started and said they had
+succeeded. The memory card test wasn't: the cabinet's card is slot B (the folder `card-b`), and the
+page wants it put in while it is open.
+
+Attract mode ran on by itself for three whole cycles.
+
+Time attacks were driven to the finish by the game's own driver, through a debug switch in memory
+that only the test program sets: Port Town with a licence card (first in the ranking, points and
+play count on the card, read back at the next start) and without one (the name entry), and Mute City,
+too slow for the ranking.
 
 A race on Mute City was driven through its eight laps to the finish, the result sheet and the
 rankings, once, by a program that read the machine's place and moved only the controls. A race left
@@ -125,7 +134,8 @@ For the input layer (`input.*`), which owns the bindings and may be told others 
 
 A script (`AVF_INPUT`) and the touch controls drive the cabinet with a GameCube pad: the stick steers,
 R and L are the pedals, the C stick across the paddles, A boosts, Y is the card, the D-pad the views,
-and Z is a coin; Z with the C stick up is the test button, with it down the service button.
+and Z is a coin; Z with the C stick up is the test button, with it down the service button; Z and B
+with it up are both at once, the way out of the input test page.
 
 A key drives steering as a level: ramp it over about 0.15 s, not in one step. Hold a press for at
 least one of the game's frames, since `Inputs` is read once a frame. Force feedback goes to a wheel

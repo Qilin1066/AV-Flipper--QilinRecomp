@@ -41,7 +41,8 @@ triforce::Inputs map_cabinet(const CabinetControls& bound, const qilin::host::Pa
                              double seconds, CabinetRamp& ramp);
 // The same from a GameCube controller, for the input scripts (AVF_INPUT) and the touch controls, which
 // make one: the stick steers, R and L are the pedals, the C stick the paddles, A boosts, Start, the D-pad
-// is the view, Z a coin, Y the card, and Z with the C stick up the test menu.
+// is the view, Z a coin, Y the card, and Z with the C stick up the test button (with
+// B as well, test and service at once), down the service button.
 triforce::Inputs cabinet_from_pad(const GcPad& pad);
 // Both at once: the further of each.
 triforce::Inputs merge_cabinet(const triforce::Inputs& a, const triforce::Inputs& b);

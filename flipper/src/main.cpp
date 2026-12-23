@@ -55,6 +55,7 @@
 #include "latency.hpp"
 #include "card.hpp"
 #include "menu.hpp"
+#include "music_ring.hpp"
 #include "os.hpp"
 #include "priority.hpp"
 #include "profile.hpp"
@@ -647,6 +648,7 @@ int main(int argc, char** argv) {
     rt::provide(avf::rel_replacements());  // the disc's modules, wherever the game links them
     rt::provide(avf::enhance::replacements());  // the cameras' aspect (a wider picture)
     rt::provide(avf::mtxtag::replacements());   // tagged matrix loads (pictures between frames)
+    rt::provide(avf::music_ring::replacements());  // the streamed music, right again after a gap
     if (avf::game().hooks) rt::provide(avf::game().hooks());  // the game's own (game.hpp)
     const std::filesystem::path data = qilin::host::user_folder();
     if (avf::build::current().triforce()) {  // an arcade game: its cabinet's memories, controls and card reader

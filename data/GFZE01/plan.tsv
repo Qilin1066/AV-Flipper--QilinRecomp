@@ -44,3 +44,4 @@
 81B0D358	81B0D470	wrap	enemy_line/line__.bin: game_WholeScreen (fzero_cameras.hpp)
 800724CC	80072558	replace	the game: its position and normal matrix loader (mtxtag.cpp)
 80072558	800725DC	replace	the game: the same of the current matrix (mtxtag.cpp)
+8005AE98	8005B010	wrap	CRI ADX: how far the streamed music has played (music_ring.cpp: game_MusicRingLook)

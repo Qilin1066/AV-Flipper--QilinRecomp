@@ -61,7 +61,7 @@ int failures = 0;
 
 void check(bool ok, const std::string& what, int line) {
     if (ok) return;
-    std::printf("FAILED (line %d): %s\n", line, what.c_str());
+    std::printf("%s:%d: CHECK failed: %s\n", __FILE__, line, what.c_str());
     std::fflush(stdout);
     ++failures;
 }
@@ -244,8 +244,13 @@ void test_crash_report(Kit kit) {
     const std::string profile_path = "c:/USERS/report fixture";
     const std::string display_profile = "%USERPROFILE%";
 #else
+    struct RestoreHome {
+        std::string previous = environment("HOME");
+        ~RestoreHome() { set_env("HOME", previous.empty() ? nullptr : previous.c_str()); }
+    } restore_home;
+    set_env("HOME", "/home/report fixture");
     const std::string profile_path = "/home/report fixture";
-    const std::string display_profile = profile_path;
+    const std::string display_profile = "$HOME";
 #endif
     kit.work = kit.top / "report-work";
     kit.user = kit.top / "report-user";
@@ -740,6 +745,18 @@ int main(int argc, char** argv) {
         CHECK(remembered && remembered->find(show(track.filename()) + "|") != std::string::npos &&
               remembered->find(show(kit.game_exe().filename()) + "|") != std::string::npos);
         CHECK(up_to_date(kit, *identity, disc));
+        // ...by a build too, which believes none remembered from before.
+        put(kit.user / "input-hashes.txt", "");
+        CHECK(build());
+        const auto by_build = read_file(kit.user / "input-hashes.txt");
+        CHECK(by_build && by_build->find(show(track.filename()) + "|") != std::string::npos);
+        if (remembered) {
+            auto wrong = *remembered;
+            for (std::size_t at = 0; at < wrong.size(); at = wrong.find('\n', at) + 1) wrong[at] = wrong[at] == '0' ? '1' : '0';
+            put(kit.user / "input-hashes.txt", wrong);
+            CHECK(build());
+            CHECK(up_to_date(kit, *identity, disc));
+        }
         // ...and an edit of the same size with the old write time is still seen.
         if (track_content && !track_content->empty()) {
             auto edited = *track_content;
@@ -766,7 +783,7 @@ int main(int argc, char** argv) {
         const auto built = build_game(shaders, disc, progress, cancel, options);
         if (!built) std::printf("build: %s\n", built.error().c_str());
         CHECK(built.has_value());
-        CHECK_CALLS(2, 2);
+        CHECK_CALLS(2, 4);  // (two of them the remembered digests' builds)
         CHECK(progress.cached == 2);
         CHECK(progress.stage == Stage::Done && progress.shaders == ShaderPreparation::Skipped && up_to_date(kit, *identity));
         const std::string shader_log = read_file(kit.build_log()).value_or("");
@@ -783,7 +800,7 @@ int main(int argc, char** argv) {
         CHECK(build_game(shaders, disc, progress, cancel, options).has_value());
         CHECK(progress.shaders == ShaderPreparation::NotRequested);
         options.prepare_shaders = true;
-        CHECK_CALLS(2, 4);
+        CHECK_CALLS(2, 6);
     }
 
     // A new download folder (no work\ at all) knows the cache.
@@ -914,6 +931,7 @@ int main(int argc, char** argv) {
         put(top / "run.log", "old");
         put(kit.work / "build.ninja", "old");
         put(kit.work / ".ninja_log", "old");
+        fs::create_directories(kit.work / "obj");
         put(kit.work / "obj" / "lifted_000.o.d", "old");
         put(kit.work / "disc.txt", "\xEF\xBB\xBF" + show(disc) + "\r\n");  // play.ps1's remembered disc
         fs::remove(kit.disc_file(), ec);
@@ -1024,7 +1042,7 @@ int main(int argc, char** argv) {
             "step.2=\"{tool:qilin helper}\" sub {input} --out \"{gen}/sub dir\" \"--note=two words\"\n"
             "compile_memory_mb=3000\nbuild_space_mb=1\ncache_mb=64\nrun_args=--data {input} --fullscreen\n"
             "old_files=Play Folder.bat; work/old build.ninja ;../outside.txt\nold_input_file=work/disc-folder.txt\n"
-            "input_inside=identity.txt; sys/main.dol; ../not/inside\n";
+            "input_inside=identity.txt; ../not/inside\n";
         put(top2 / "kit" / "game.txt", game_txt);
         const fs::path data = top2 / fs::path(u8"game data \u4fdd & %PATH% $HOME");
         fs::create_directories(data / "sys");
@@ -1070,27 +1088,10 @@ int main(int argc, char** argv) {
 
         // The identify contract on a folder, and what isn't one.
         CHECK(check_input(kit2, data).ok);
-        {
-            Kit gamecube = kit2;
-            gamecube.input = InputKind::Either;
-            gamecube.input_extensions = {"iso", "gcm"};
-            CHECK(std::ranges::find(gamecube.input_inside, "sys/main.dol") != gamecube.input_inside.end());
-            fs::create_directories(data / "SYS");
-            const fs::path executable = data / "SYS" / "MAIN.DOL";
-            put(executable, "dol");
-            const auto prepared = prepare_input(gamecube, executable);
-            CHECK(prepared.ok && prepared.input == data && !prepared.unpacked);
-            CHECK(check_input(gamecube, prepared.input).ok);
-            put(data / "main.dol", "loose dol");
-            CHECK(!input_folder_for(gamecube, data / "main.dol"));
-            fs::remove(data / "main.dol");
-            fs::remove(executable);
-            fs::remove(data / "SYS");
-        }
         CHECK(check_input(kit2, data / "identity.txt").message.starts_with("That's a file, not a folder. Choose the folder you extracted"));
         // input_inside (Punch-Out!!'s download refused the wii_disc's sys folder and its main.dol, which the
         // game takes): a choice inside the game folder stands for the folder, and is checked as it.
-        CHECK((kit2.input_inside == std::vector<std::string>{"identity.txt", "sys/main.dol"}));  // ("..": never outside the folder)
+        CHECK(kit2.input_inside == std::vector<std::string>{"identity.txt"});  // ("..": never outside the folder)
         CHECK(input_folder_for(kit2, data / "identity.txt") == data && prepare_input(kit2, data / "identity.txt").input == data &&
               check_input(kit2, prepare_input(kit2, data / "identity.txt").input).ok);
         CHECK(!input_folder_for(kit2, data) && prepare_input(kit2, data).input == data);  // the folder itself, as before
@@ -1113,6 +1114,26 @@ int main(int argc, char** argv) {
             fs::remove_all(wii_disc, rm);
             fs::remove_all(top2 / "loose", rm);
         }
+        {
+            Kit xbox = kit2;
+            xbox.input = InputKind::Either;
+            xbox.input_extensions = {"iso", "xiso"};
+            xbox.extract_disc_images = true;
+            xbox.input_inside = {"default.xbe"};
+            const fs::path xbox_disc = top2 / "Xbox disc";
+            fs::create_directories(xbox_disc);
+            put(xbox_disc / "identity.txt", "right");
+            const fs::path xbe = xbox_disc / "DEFAULT.XBE";
+            put(xbe, "xbe");
+            CHECK(!is_disc_image(xbox, xbe));
+            const auto prepared = prepare_input(xbox, xbe);
+            CHECK(prepared.ok && prepared.input == xbox_disc && !prepared.unpacked);
+            CHECK(check_input(xbox, prepared.input).ok);
+            put(xbox_disc / "other.xbe", "xbe");
+            CHECK(!input_folder_for(xbox, xbox_disc / "other.xbe"));
+            std::error_code rm;
+            fs::remove_all(xbox_disc, rm);
+        }
         put(data / "identity.txt", "wrong");
         CHECK(!check_input(kit2, data).ok && check_input(kit2, data).message.starts_with("This is Other Game"));
         fs::remove(data / "identity.txt");
@@ -1132,8 +1153,11 @@ int main(int argc, char** argv) {
         CHECK(build2());
         CHECK(count_lines(calls2, "lift") == 1 && count_lines(calls2, "sub") == 1 && count_lines(calls2, "compile") == 3);
         CHECK(progress.total == 3 && progress.stage == Stage::Done);
-        CHECK(fs::is_regular_file(kit2.work / "obj" / "sub dir" / "extra.o"));
-        CHECK(fs::is_regular_file(kit2.work / "obj" / "fixture.o"));
+        {
+            const auto log = read_file(kit2.build_log());
+            CHECK(log && log->find("obj/sub dir/extra.o") != std::string::npos && log->find("obj/fixture.o") != std::string::npos);
+        }
+        CHECK(!fs::exists(kit2.work / "obj"));  // a finished build's objects are kept in the cache only
         {
             std::ifstream f(calls2);
             std::string first, second;
@@ -1522,6 +1546,32 @@ int main(int argc, char** argv) {
         BuildProgress empty_progress;
         const auto empty = compile_lifted(job, log, empty_progress, cancel);
         CHECK(!empty && empty.error().find("the compiler produced no object") != std::string::npos);
+        {
+            // Compilers that run out of memory side by side are run again one
+            // at a time; one that does so alone fails the build, and says why.
+            const auto forget = [&] {
+                for (const auto& entry : fs::directory_iterator(job.cwd / job.obj))
+                    if (entry.path().extension() == ".asked") fs::remove(entry.path());
+            };
+            const unsigned jobs = job.jobs;
+            const bool use_cache = job.use_cache;
+            job.use_cache = false;
+            job.environment = {{"QILIN_STUB_OUT_OF_MEMORY", "1"}};
+            put(source_dir / "memory.cpp", "// a second file\n");
+            job.jobs = 2;
+            BuildProgress starved_progress;
+            const auto again = compile_lifted(job, log, starved_progress, cancel);
+            CHECK(again && again->size() == 2 && starved_progress.done == 2);
+            forget();
+            job.jobs = 1;
+            BuildProgress alone_progress;
+            const auto alone = compile_lifted(job, log, alone_progress, cancel);
+            CHECK(!alone && alone.error().find("ran out of memory") != std::string::npos);
+            forget();
+            fs::remove(source_dir / "memory.cpp");
+            job.jobs = jobs;
+            job.use_cache = use_cache;
+        }
         job.environment.clear();
         job.memory_mb = UINT64_C(1) << 44;
         job.jobs = 0;
@@ -1613,7 +1663,7 @@ int main(int argc, char** argv) {
         set_env("QILIN_STUB_EMPTY_LINK", "1");
         const auto empty_link = build_game(kit, disc, counters, cancel, opts);
         set_env("QILIN_STUB_EMPTY_LINK", nullptr);
-        CHECK(!empty_link && empty_link.error().find("the linker produced no executable") != std::string::npos);
+        CHECK(!empty_link && empty_link.error().find("its program is gone again") != std::string::npos);
         // A compile that fails because the drive filled up says so, not only "failed (exit code 1)".
         fs::remove_all(kit.cache(), ec);
         set_env("QILIN_STUB_DISK_FULL", "1");

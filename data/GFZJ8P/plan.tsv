@@ -45,3 +45,4 @@
 80010890	80010990	wrap	the game: game_WholeScreen (fzero_cameras.hpp)
 801FDE38	801FDEC4	replace	the game: its position and normal matrix loader (mtxtag.cpp)
 801FDEC4	801FDF48	replace	the game: the same of the current matrix (mtxtag.cpp)
+801E9A8C	801E9C04	wrap	CRI ADX: how far the streamed music has played (music_ring.cpp: game_MusicRingLook)

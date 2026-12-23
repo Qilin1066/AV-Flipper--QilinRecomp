@@ -334,7 +334,7 @@ void complete(Cpu& c, uint64_t serial) {  // as an interrupt
         rt::fatal(&c, "DVD read: its block (%08X) changed in flight, from %u bytes at %08llX to %u at %08X", b, f->length,
                   static_cast<unsigned long long>(f->offset), length, offset);
     if (!f->error.empty())
-        rt::fatal(&c, "DVD read of %u bytes at %08X: %s (the disc image or folder was removed, or the drive it is on stopped "
+        rt::fatal(&c, "DVD read of %u bytes at %08X: %s (the disc image is damaged, or it was removed, or the drive it is on stopped "
                       "answering)", length, offset, f->error.c_str());
     std::memcpy(rt::guest_ptr(addr), f->data.data(), length);
     g_load_trace.note(time_base(), addr, length, true, offset);

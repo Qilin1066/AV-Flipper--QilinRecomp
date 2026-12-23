@@ -305,7 +305,7 @@ int main() {
         Bytes damaged = right;
         put(damaged, 0, std::string_view("RVZ\x01", 4));
         const Identity d = run(at("damaged.rvz", damaged));
-        CHECK(d.code == 2 && has(d.message, "This RVZ image can't be read"));
+        CHECK(d.code == 2 && has(d.message, "This RVZ image can't be read") && has(d.message, "make the image from your disc again"));
     }
     {
         Bytes image = right;

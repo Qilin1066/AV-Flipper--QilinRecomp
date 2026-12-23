@@ -34,10 +34,10 @@ All four games run and play with the new runtime on Windows, in scripted runs wi
 
 | Game | Its code lifts to C++ | State |
 |---|---|---|
-| Super Monkey Ball | yes, with its 11 modules | in development: plays; every mode tried starts and runs |
-| Super Monkey Ball 2 | yes, with its 20 modules | in development: plays; every mode tried starts and runs, all twelve party games among them |
-| F-Zero GX | yes, with its 15 modules | in development: time attack races driven to the finish, results and ghosts; Grand Prix (driven by the game's own AI), VS for two, story chapter 1 and the garage run; VS for three and four to the results; a whole cup to its interview and staff roll; story chapters 2 to 9 play, chapter 2 won |
-| F-Zero AX | yes, with its 15 modules | in development: attract mode, coins, licence card, a race on each of the six courses to its finish and results (driven by the game's own AI); time attack starts and runs |
+| Super Monkey Ball | yes, with its 11 modules | in development: Beginner, Advanced and Expert run through to the credits; the party games run |
+| Super Monkey Ball 2 | yes, with its 20 modules | in development: the story runs through its ten worlds to the credits; all twelve party games run |
+| F-Zero GX | yes, with its 15 modules | in development: time attack races driven to the finish, results and ghosts; Grand Prix (driven by the game's own AI), VS for two, story chapter 1 and the garage run; VS for three and four to the results; cups to their interview and staff roll; the whole story to its ending |
+| F-Zero AX | yes, with its 15 modules | in development: attract mode, coins, licence card, a race on each of the six courses to its finish and results (driven by the game's own AI), and time attack to its ranking |
 
 | Part | State |
 |---|---|

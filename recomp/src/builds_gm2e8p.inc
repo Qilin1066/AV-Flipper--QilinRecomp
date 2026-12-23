@@ -255,6 +255,7 @@ constexpr Place kGm2e8pPlaces[] = {
     {"game_DrawFade2", 0x81A08818u, true},
     {"game_DrawFade3", 0x81A08E88u, true},
     {"game_FlatShape", 0x82844938u, false},    // a float: the flat camera's width over its height, 4:3
+    {"game_SoundTimeSpent", 0x80051EE0u, true},  // MusyX: microseconds since the sound's last interrupt
     {"game_CurrentCamera", 0x82843C74u, false},  // a pointer to one of them
     {"game_Mode", 0x82843850u, false},           // what the game shows: 1 the select menus, 2 the main game
     {"game_Submode", 0x82843854u, false},        // and which part of it

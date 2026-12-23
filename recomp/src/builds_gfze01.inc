@@ -261,4 +261,5 @@ constexpr Place kGfze01Places[] = {
     {"game_Scene", 0x829AF462u, false, "game_PictureIsWide"},     // which scene runs (16 bits)
     {"game_LoadMatrices", 0x800724CCu, true},       // (matrix r3, slot r4): a position matrix and its normal matrix
     {"game_LoadCurrentMatrix", 0x80072558u, true},  // the locked cache's first, into slot 0
+    {"game_MusicRingLook", 0x8005AE98u, true},     // (stream r3): how far the streamed music has played (music_ring.cpp)
 };

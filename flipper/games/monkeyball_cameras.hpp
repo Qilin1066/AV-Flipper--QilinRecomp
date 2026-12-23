@@ -258,6 +258,12 @@ struct MonkeyBallCameras {
         from_nearer(c, place);
     }
 
+    // MusyX counts the time since the sound's last interrupt as time the DSP no longer has for the
+    // next 5 ms of sound, and ends every voice when what is left looks too short: a stream of music
+    // ended so is never started again, and its port is lost. Here the DSP's work is done at once
+    // whenever it is given, so none is lost, however long this thread was kept waiting.
+    static void sound_time_spent(Cpu& c) { c.r[3] = 0; }
+
     static std::span<const qilin::rt::Provided> hooks() {
         static constexpr build::Native kHooks[] = {
             {"game_ApplyCamera", apply_camera, "a camera applied (its shape, the view)"},
@@ -279,6 +285,7 @@ struct MonkeyBallCameras {
             {"game_BananaDetail", banana_detail, "a banana's detail by its distance"},
             {"game_DrawBumper", draw_bumper, "a bumper (its detail by its distance)"},
             {"game_DrawStageThing", draw_flame, "a stage's own things (how far the flames are drawn)"},
+            {"game_SoundTimeSpent", sound_time_spent, "the time the DSP has lost (none)"},
         };
         static std::vector<qilin::rt::Provided> at;  // (the running build's addresses)
         hud::set_flat_cameras(true);

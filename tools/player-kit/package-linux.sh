@@ -49,8 +49,8 @@ wrap() {
     printf '#!/bin/sh\nexec %s %s "$@"\n' "'$zig_program'" "$2" > "$tools/$1"
     chmod 755 "$tools/$1"
 }
-wrap zig-cc "cc -mcpu=baseline"
-wrap zig-c++ "c++ -mcpu=baseline"
+wrap zig-cc "cc -mcpu=baseline -g0"      # (-g0: zig writes debug information by default)
+wrap zig-c++ "c++ -mcpu=baseline -g0"
 wrap zig-ar ar
 wrap zig-ranlib ranlib
 
@@ -74,8 +74,9 @@ chmod 755 "$pkg/Play $TITLE" "$pkg/kit/qilin" "$pkg/kit/qilin-disc" "$pkg/kit/qi
 
 # zig, without the C libraries and headers of systems it won't compile for
 # here (Windows, macOS, the BSDs, WebAssembly): about 130 MB of 300.
+# (With the files' dates, as trim-toolchain.sh, for the launcher's object cache.)
 mkdir -p "$pkg/kit/toolchain"
-cp -R "$zig_dir" "$pkg/kit/toolchain/zig"
+cp -Rp "$zig_dir" "$pkg/kit/toolchain/zig"
 z="$pkg/kit/toolchain/zig"
 rm -rf "$z/doc" "$z/lib/libc/mingw" "$z/lib/libc/darwin" "$z/lib/libc/wasi" \
        "$z/lib/libc/freebsd" "$z/lib/libc/netbsd" "$z/lib/libc/openbsd"

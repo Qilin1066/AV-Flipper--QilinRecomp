@@ -4,6 +4,7 @@
 // then; none is lost or played twice), and the AI's sample counter across a change of the stream's rate and its interrupt, and the disc's
 // audio stream (blocks made here) decoded, mixed in, held over a stall, looped and stopped. No game data, no
 // microcode, no host device. (From Mario Kart: Double Dash!! QilinRecomp.)
+#include <algorithm>
 #include <cstring>
 #include <chrono>
 #include <cstdlib>
@@ -17,6 +18,7 @@
 #include "device_harness.hpp"
 #include "disc_stream.hpp"
 #include "hw.hpp"
+#include "music_ring.hpp"
 #include "os.hpp"
 #include "priority.hpp"
 
@@ -366,6 +368,37 @@ int main(int argc, char** argv) {
         std::memset(memory, 0xEE, 32);
         transfer(true);
         check(memory[0] == 0x21 && memory[31] == 0x21 && avf::seen_waiting == 0xEE, "one to main memory writes only once the GPU has read what it was given");
+    }
+    // The streamed music's ring, as F-Zero's library keeps it: a look takes out the halves gone through, the
+    // next tick fills one. How many halves are filled while they play, long after a gap in the music:
+    {
+        const auto late_fills = [](bool guarded, int gap_from, int gap_ticks, bool look_twice) {
+            constexpr uint32_t ring = avf::music_ring::kSamples, half = avf::music_ring::kHalf;
+            uint32_t place = 0, marker = 0, filled = ring, next = 0;  // `next`: the half to fill, by its first sample
+            int late = 0;
+            const auto look = [&](uint32_t at) {
+                if (guarded && !avf::music_ring::look_counts(at, marker, filled)) return;
+                const uint32_t gone = (at > marker ? at - marker : ring - (marker - at)) / half * half;
+                marker = (marker + gone) % ring;
+                filled -= std::min(filled, gone);
+            };
+            for (int tick = 0; tick < 400; ++tick) {
+                place = (place + 512) % ring;
+                look(place);
+                if (look_twice && tick == 103) look(place);  // (on the ring's start, the half before not filled again yet)
+                if (tick >= gap_from && tick < gap_from + gap_ticks) continue;
+                if (filled > ring - half) continue;
+                if (tick > 200 && place / half == next / half) ++late;
+                next = (next + half) % ring, filled += half;
+            }
+            return late;
+        };
+        check(late_fills(false, 0, 0, false) == 0 && late_fills(true, 0, 0, false) == 0, "the music's ring is filled behind the voice");
+        check(late_fills(false, 100, 0, true) > 20, "the library's second look at the same place puts it a half out");
+        check(late_fills(true, 100, 0, true) == 0, "with that look left out it isn't");
+        bool wrong = false, right = true;
+        for (int gap = 1; gap < 30; ++gap) wrong |= late_fills(false, 100, gap, false) > 20, right &= late_fills(true, 100, gap, false) == 0;
+        check(wrong && right, "after a gap of any length the ring is filled behind the voice again");
     }
     std::puts(failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;

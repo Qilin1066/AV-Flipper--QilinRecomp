@@ -207,6 +207,42 @@ void scene(const char* name, hud::Place place, float aspect, Scene&& draw, std::
 
 constexpr float kLeave = std::numeric_limits<float>::quiet_NaN();
 
+// One draw whose pieces lie far apart (a ball beside a score and the same ball in a notice below; a bar at
+// each side), with set_own_places: each piece goes where it would as a draw of its own.
+void test_parted(float aspect) {
+    const float w = aspect / (4.0f / 3.0f);
+    hud::set_place(hud::Place::edges);
+    Gx g;
+    g_test_widening = w;
+    const auto record = [&](auto&& draw) {
+        g.setup(), draw(), g.backdrop(w);
+        return g.end();
+    };
+    const auto at = [&](const gx::Frame& f, size_t i, float x0, float x1, float anchor, const std::string& what) {
+        const Span n = span_of(f, i);
+        check(close(n.x0, anchor + (x0 - anchor) / w) && close(n.x1, anchor + (x1 - anchor) / w),
+              what + " goes about " + std::to_string(anchor) + ", is " + std::to_string(n.x0) + ".." + std::to_string(n.x1));
+    };
+    auto f = record([&] {
+        g.quad(20, 60, 60, 100), g.quad(80, 60, 120, 100, false);             // by the score
+        g.quad(200, 400, 240, 440, false), g.quad(250, 400, 440, 440, true);  // the notice: its ball, its word
+    });
+    check(f && f->draws.size() == 4 && f->packets.size() >= 4 && f->packets[0].index == 0 && f->packets[1].index == 3 && f->packets[2].index == 1,
+          "a draw with a piece far below is two, in its place in the order");
+    if (f && f->draws.size() == 4) {
+        at(*f, 0, 20, 120, 0, "the ball by the score"), at(*f, 3, 200, 240, 320, "the notice's ball"), at(*f, 1, 250, 440, 320, "the notice's word");
+        check(f->draws[0].index_count == 12 && f->draws[3].index_count == 6, "each with its own triangles");
+    }
+    if (f) gx::recycle_frame(std::move(f));
+    f = record([&] { g.quad(20, 20, 200, 40), g.quad(440, 20, 620, 40, false); });
+    check(f && f->draws.size() == 3, "a draw with a bar at each side is two");
+    if (f && f->draws.size() == 3) at(*f, 0, 20, 200, 0, "the left bar"), at(*f, 2, 440, 620, 640, "the right bar");
+    if (f) gx::recycle_frame(std::move(f));
+    f = record([&] { g.quad(20, 20, 200, 40), g.quad(300, 20, 480, 40, false); });
+    check(f && f->draws.size() == 2, "a draw with pieces less than a quarter of the view apart stays one");
+    if (f) gx::recycle_frame(std::move(f));
+}
+
 void test_hud() {
     hud::set_widening_source([] { return g_test_widening; });
     hud::set_follows_world(nullptr);
@@ -423,6 +459,35 @@ void test_hud() {
               {{0, 320, "the wide line's first letter"}, {37, 320, "its last"}, {38, 320, "the next line"}, {66, 320, "the short last line"}}, 72);
         scene("a wide line on its own", hud::Place::edges, aspect, [&](Gx& g) { line(g, 38, 200), line(g, 6, 300); },
               {{0, kLeave, "its first letter"}, {38, 0, "a word far below"}}, 44);
+        // Two blanks in a text ("1 BANANA  LEFT"): one text still. Letters of another height so far off aren't.
+        scene("a text with two blanks", hud::Place::edges, aspect,
+              [](Gx& g) {
+                  for (int i = 0; i < 6; ++i) g.quad(float(100 + 32 * i), 400, float(125 + 32 * i), 425);  // 100 to 285
+                  for (int i = 0; i < 4; ++i) g.quad(float(353 + 32 * i), 400, float(378 + 32 * i), 425);  // 68 from it
+              },
+              {{0, 320, "its first letter"}, {6, 320, "the word after the blanks"}, {9, 320, "its last letter"}}, 10);
+        scene("letters of two sizes far apart", hud::Place::edges, aspect,
+              [](Gx& g) {
+                  for (int i = 0; i < 5; ++i) g.quad(float(20 + 32 * i), 400, float(45 + 32 * i), 425);  // 20 to 173
+                  for (int i = 0; i < 4; ++i) g.quad(float(241 + 32 * i), 404, float(262 + 32 * i), 425);
+              },
+              {{0, 0, "the first word"}, {5, 320, "the other"}}, 9);
+        // A text written letter by letter in a box about the middle: a full line, and the next one's first word.
+        scene("a text in its box", hud::Place::edges, aspect,
+              [](Gx& g) { g.quad(60, 380, 580, 460), g.quad(150, 385, 490, 405), g.quad(70, 410, 95, 430); },
+              {{0, 320, "the box"}, {1, 320, "the first line"}, {2, 320, "the second line's first word"}}, 3);
+        // An effect over the whole view in quarters, and a logo before one of them.
+        scene("quarters of a wide picture", hud::Place::edges, aspect,
+              [](Gx& g) {
+                  g.quad(-106.7f, 0, 320, 240), g.quad(320, 0, 746.7f, 240);
+                  g.quad(-106.7f, 240, 320, 480), g.quad(320, 240, 746.7f, 480), g.quad(16, 430, 152, 460);
+              },
+              {{0, kLeave, "a quarter"}, {3, kLeave, "another"}, {4, 0, "the logo"}}, 5);
+        // The first letter of a line, its cell higher than the box.
+        scene("a letter in a low box", hud::Place::edges, aspect,
+              [](Gx& g) { g.quad(87, 150, 553, 212), g.quad(92, 146, 114, 191); },
+              {{0, 320, "the box"}, {1, 320, "the letter"}}, 2);
+        test_parted(aspect);
         hud::set_own_places(false);
         hud::set_line_gap(0.03f);
         hud::set_together(true);

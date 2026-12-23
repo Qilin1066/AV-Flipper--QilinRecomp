@@ -30,11 +30,15 @@ struct Cameras {
         return qilin::rt::peek32(place());
     }
     // The select menus: monkeys that a camera draws, in wreaths that are flat. And Monkey Fight, whose
-    // four players' panels are a row from edge to edge.
+    // four players' panels are a row from edge to edge. And the name entry with its ranking, and the
+    // rankings the title shows: headings over columns.
     static bool together() {
-        constexpr uint32_t kMenus = 1, kFight = 0xBE;
+        constexpr uint32_t kMenus = 1, kTogether[] = {0x0B, 0x0C, 0x3F, 0x40, 0xBE};  // (the rankings, the name entry, the fight)
         static const build::Data submode("game_Submode");
-        return mode() == kMenus || qilin::rt::peek32(submode()) == kFight;
+        const uint32_t now = qilin::rt::peek32(submode());
+        for (const uint32_t s : kTogether)
+            if (now == s) return true;
+        return mode() == kMenus;
     }
     // In the main game the clock in the middle is no part of the score's line, nor in Monkey Shot the
     // letters of GO, which fall past it.

@@ -127,6 +127,8 @@ std::string reason(std::string text, const fs::path& input) {
     const std::string leaf = shown(input.filename());
     if (!path.empty() && path != leaf)
         for (size_t at = 0; (at = text.find(path, at)) != std::string::npos; at += leaf.size()) text.replace(at, path.size(), leaf);
+    // (The sentence after it says what a cut or damaged image needs: the reader's own question isn't repeated.)
+    if (constexpr std::string_view question = ": is it cut short?"; text.ends_with(question)) text.resize(text.size() - question.size());
     while (!text.empty() && (text.back() == '.' || text.back() == ' ')) text.pop_back();
     return text + ".";
 }
@@ -222,7 +224,7 @@ Identity identify(const fs::path& input, std::string_view want, std::span<const 
                 return true;
             },
             size_ec ? 0 : size);
-        if (!image) return answer(2, "This " + kind + " image can't be read: " + image.error() + ".");
+        if (!image) return answer(2, "This " + kind + " image can't be read: " + image.error() + "." + unfinished);
         header.emplace(image->header().begin(), image->header().end());
     } else if (starts(*start, 0, "CISO")) {
         header = read_bytes(input, kCisoHeader, disc::kBootSize);

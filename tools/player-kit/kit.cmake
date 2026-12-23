@@ -62,8 +62,10 @@ set(kit_libraries qilin_rt qilin_dol qilin_disc ${QILIN_DISC_LIBRARIES} qilin_ho
 set(kit_dir "${CMAKE_BINARY_DIR}/kit")
 set(kit_archive "${kit_dir}/libavf_kit.a")
 # How the lifted code is compiled: the guest's fused multiply-adds are explicit,
-# so ordinary multiplies and adds are never fused (as qilin_warnings).
-set(kit_cxxflags "-O2 -DNDEBUG -std=c++23 -w -ffp-contract=off -I$kit/include")
+# so ordinary multiplies and adds are never fused (as qilin_warnings). -g0: zig c++ (the Linux
+# downloads' compiler) writes debug information unless told not to, eight times the objects' size
+# (measured on one lifted file, 14 MB against 1.7 MB), in work/ and again in the cache.
+set(kit_cxxflags "-O2 -g0 -DNDEBUG -std=c++23 -w -ffp-contract=off -I$kit/include")
 if(QILIN_IOS)
     include(${CMAKE_SOURCE_DIR}/tools/player-kit/ios.cmake)  # avf_ios_kit; the rest is the desktops'
     return()

@@ -467,6 +467,8 @@ int main() {
         const auto test = avf::cabinet_from_pad({true, avf::kGcZ, 0, 0, 0, 100, 0, 0}), service = avf::cabinet_from_pad({true, avf::kGcZ, 0, 0, 0, -100, 0, 0});
         check(test.test && !test.service && !test.coin && service.service && !service.test && !service.coin,
               "Z with the C stick up is the test button, with it down the service button");
+        const auto leave = avf::cabinet_from_pad({true, avf::kGcZ | avf::kGcB, 0, 0, 0, 100, 0, 0}), b_alone = avf::cabinet_from_pad({true, avf::kGcB, 0, 0, 0, 100, 0, 0});
+        check(leave.test && leave.service && !leave.coin && !b_alone.test && !b_alone.service, "Z and B with it up are both at once, and B without Z neither");
         const auto both = avf::merge_cabinet(coin, from_pad);
         check(both.steering == 1.0f && both.coin && both.boost, "with a controller, the further of the two");
         const auto turned = avf::wire_cabinet(from_pad, {true, true, true});

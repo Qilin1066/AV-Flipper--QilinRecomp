@@ -39,6 +39,7 @@
 800D51C0	800DBAE4	replace	dolphin/card
 800DBAE4	800DBF90	drop	dolphin/hio (the development kit's link to a PC)
 800E4580	800E45BC	replace	dolphin/gx: GXLoadPosMtxImm (mtxtag.cpp: tagged matrix loads, for pictures between frames)
+80101150	8010119C	replace	MusyX: game_SoundTimeSpent (monkeyball_cameras.hpp)
 80106C20	80106D00	replace	MSL: __read_console (no debugger to read from)
 80109894	8010E0E8	drop	MetroTRK (debugger stub)
 8010E0E8	8010F860	drop	AmcExi2, OdemuExi2 (debugger link over EXI2) and their stubs

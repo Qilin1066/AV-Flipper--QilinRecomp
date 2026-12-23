@@ -51,8 +51,11 @@ contents="$app/Contents"
 kit="$contents/Resources/kit"
 launcher="Play $TITLE"
 
+# The oldest macOS it is for: what Xcode 16's command line tools need, and what README-macos.txt says.
+# Not left to CMake, which would make the programs for the building Mac's own macOS.
+oldest_macos=14.5
 # shellcheck disable=SC2086
-cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" \
+cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=$oldest_macos \
       -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON -DBUILD_TESTING=OFF ${CMAKE_EXTRA:-}
 # shellcheck disable=SC2046
 cmake --build "$build" --target qilin qilin_disc_tool qilin-dsp qilin_launcher avf_kit \
@@ -110,7 +113,7 @@ cat > "$contents/Info.plist" <<EOF
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.games</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>13.3</string>
+	<string>$oldest_macos</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
