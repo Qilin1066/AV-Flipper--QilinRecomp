@@ -318,7 +318,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2022]
+        # (An Intel Mac: Apple silicon runners are few, and the one there is goes to macos-arm64.)
+        os: [ubuntu-24.04, macos-15-intel, windows-2022]
     name: probe-${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
