@@ -17,6 +17,11 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -134,7 +139,7 @@ final class DeviceBuild {
         if (code != 0) throw new IOException(stage + " failed (" + code + "). See the build log.");
     }
 
-    static void appendLog(Context context, String text) throws IOException {
+    static synchronized void appendLog(Context context, String text) throws IOException {
         Files.write(log(context).toPath(), text.getBytes(StandardCharsets.UTF_8),
             StandardOpenOption.CREATE, StandardOpenOption.APPEND);
     }
@@ -202,6 +207,15 @@ final class DeviceBuild {
         }
     }
 
+    // How many compilers run at once: one per core, no more than fit in the memory Android can still
+    // give before it starts closing apps (this one among them).
+    private static int compilersAtOnce(Context context, int files) throws IOException {
+        ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
+        context.getSystemService(ActivityManager.class).getMemoryInfo(memory);
+        long fit = (memory.availMem - memory.threshold) / (DeviceRecipe.compileMemoryMb(context) << 20);
+        return (int) Math.max(1, Math.min(Math.min(fit, files), Runtime.getRuntime().availableProcessors()));
+    }
+
     // The generated code compiled and linked with the runtime into libmain.so in the stage folder:
     // the same steps for the game and for the self-test.
     private static Path compileAndLink(Context context, Path kit, Path stage, Path generated, String game,
@@ -215,21 +229,54 @@ final class DeviceBuild {
         if (sources.size() < 2) throw new IOException("The recompiler did not generate game code.");
         String clang = tool(context, "qilin_clang").getPath();
         Path include = kit.resolve("sysroot/usr/include");
-        List<String> objects = new ArrayList<>();
-        for (int i = 0; i < sources.size(); ++i) {
-            Path source = sources.get(i);
-            String object = stage.resolve("chunk-" + i + ".o").toString();
-            progress.accept("Compiling " + (i + 1) + " of " + sources.size() + " files…");
-            List<String> compile = new ArrayList<>(List.of(clang, "clang", "--target=" + PLATFORM,
-                "-std=c++23", "-O2", "-DNDEBUG", "-fPIC", "-ffp-contract=off", "-w", "-nostdinc",
-                "-isystem", include.resolve("c++/v1").toString(),
-                "-isystem", kit.resolve("clang/include").toString(),
-                "-isystem", include.resolve(TRIPLE).toString(), "-isystem", include.toString(),
-                "-I", kit.resolve("include").toString(), "-I", generated.toString()));
-            compile.addAll(DeviceRecipe.compilerFlags());
-            compile.addAll(List.of("-c", source.toString(), "-o", object));
-            run(context, stage, "Native compilation", compile);
-            objects.add(object);
+        // Several at a time, the largest first, as many as the cores and the free memory allow (one
+        // compiler's peak is game.txt's compile_memory_mb, as for the desktop launcher).
+        String[] objects = new String[sources.size()];
+        List<Integer> order = new ArrayList<>();
+        for (int i = 0; i < sources.size(); ++i) order.add(i);
+        order.sort(java.util.Comparator.comparingLong((Integer i) -> -sources.get(i).toFile().length()));
+        int jobs = compilersAtOnce(context, sources.size());
+        appendLog(context, "\nCompiling " + sources.size() + " files, " + jobs + " at a time\n");
+        progress.accept("Compiling 0 of " + sources.size() + " files…");
+        ExecutorService pool = Executors.newFixedThreadPool(jobs);
+        try {
+            ExecutorCompletionService<Void> compiles = new ExecutorCompletionService<>(pool);
+            for (int i : order) {
+                String object = stage.resolve("chunk-" + i + ".o").toString();
+                objects[i] = object;
+                List<String> compile = new ArrayList<>(List.of(clang, "clang", "--target=" + PLATFORM,
+                    "-std=c++23", "-O2", "-DNDEBUG", "-fPIC", "-ffp-contract=off", "-w", "-nostdinc",
+                    "-isystem", include.resolve("c++/v1").toString(),
+                    "-isystem", kit.resolve("clang/include").toString(),
+                    "-isystem", include.resolve(TRIPLE).toString(), "-isystem", include.toString(),
+                    "-I", kit.resolve("include").toString(), "-I", generated.toString()));
+                compile.addAll(DeviceRecipe.compilerFlags());
+                compile.addAll(List.of("-c", sources.get(i).toString(), "-o", object));
+                String name = sources.get(i).getFileName().toString();
+                // Each compiler's words in a file of its own, then in the build log: several write at once.
+                File output = stage.resolve("chunk-" + i + ".txt").toFile();
+                compiles.submit(() -> {
+                    int code = start(context, stage, "Compiling " + name, compile, output);
+                    String said = readText(output.toPath());
+                    if (!said.isEmpty()) appendLog(context, name + ": " + said + "\n");
+                    if (code != 0) throw new IOException("Compiling " + name + " failed (" + code + "). See the build log.");
+                    return null;
+                });
+            }
+            for (int done = 1; done <= sources.size(); ++done) {
+                try {
+                    compiles.take().get();
+                } catch (ExecutionException e) {
+                    if (e.getCause() instanceof IOException) throw (IOException) e.getCause();
+                    throw new IOException("Compiling the game failed: " + e.getCause(), e);
+                }
+                progress.accept("Compiling " + done + " of " + sources.size() + " files…");
+            }
+        } finally {
+            // (After a failure: the compilers still running are ended, start's InterruptedException,
+            // before the stage folder they write to is cleared.)
+            pool.shutdownNow();
+            pool.awaitTermination(10, TimeUnit.SECONDS);
         }
         progress.accept("Linking the game runtime…");
         Path abiLib = kit.resolve("sysroot/usr/lib").resolve(TRIPLE);
@@ -240,7 +287,7 @@ final class DeviceBuild {
         if (!X86_64) link.add("--fix-cortex-a53-843419");
         link.addAll(List.of("-z", "now", "-z", "relro", "-z", "max-page-size=16384", "-soname", "libmain.so",
             "-o", output.toString(), apiLib.resolve("crtbegin_so.o").toString()));
-        link.addAll(objects);
+        link.addAll(List.of(objects));
         link.addAll(List.of("--whole-archive", kit.resolve("games").resolve(game + ".a").toString(), kit.resolve("runtime.a").toString(),
             "--no-whole-archive", "-L" + apiLib, "-L" + abiLib,
             "-landroid", "-llog", "-lOpenSLES", "--start-group", "-l:libc++_static.a",

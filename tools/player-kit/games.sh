@@ -77,7 +77,7 @@ state_text() {
     if [ -n "$playable" ]; then
         printf 'Playable: %s. A game marked "in development" may stop, show errors or not start.' "$playable"
     else
-        printf 'None of the games is playable yet. A game you build may stop, show errors or not start.'
+        printf 'All of the games are in development. They start and play in scripted tests on Windows; nobody has played them by hand yet, and they have not been run on another system. A game may stop or show errors.'
     fi
     [ -z "$blocked" ] || printf " %s can't be built yet." "$blocked"
     printf '\n'
@@ -113,7 +113,11 @@ d
 # else from the same disc as it runs (run_args). Its data folder is
 # qilin/<game>: its settings (<game>.ini), saves and log are its own.
 #
-# compile_memory_mb: what one compiler needs at its peak for one lifted file.
+# compile_memory_mb: what one compiler needs at its peak for one lifted file. Measured on the
+# largest files of the four discs (2026-12-23): under 500 MB with the Windows download's compiler,
+# 900 MB with zig's for ARM64 (Super Monkey Ball 2's largest, 6 MB of C++).
+# build_space_mb: what a build needs free. Measured: 110 MB for Super Monkey Ball, 170 MB for
+# F-Zero GX, and the cache's 30 to 50 MB; Super Monkey Ball 2's C++ alone is 97 MB.
 write_game_txt() {
     kit_folder=$1
     suffix=$2
@@ -126,7 +130,7 @@ write_game_txt() {
         printf 'input=either\ninput_extensions=%s\ninput_inside=sys/main.dol\ninput_noun=disc\n' "$DISC_EXTENSIONS"
         printf 'input_hint=Choose your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia), or the folder you extracted the disc into (the one holding sys and files). It is read by this download on this computer; nothing is uploaded.\n'
         printf 'identify={qilin} identify {input} --json --build {game:build}\n'
-        printf 'compile_memory_mb=1500\nbuild_space_mb=3072\ncache_mb=2048\nrun_args={input}\n'
+        printf 'compile_memory_mb=1200\nbuild_space_mb=1024\ncache_mb=2048\nrun_args={input}\n'
         printf 'compiler=%s\n' "$3"
         if [ -n "${4:-}" ]; then printf 'compiler_args=%s\n' "$4"; fi
     } | game_txt_ends > "$kit_folder/game.txt"

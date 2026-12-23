@@ -27,7 +27,9 @@ Done and checked without a game (details in `docs/design.md`):
 
 F-Zero GX's runs log reads of the command processor's counters (CC000040 to CC00004E), which the runtime answers with 0 as "not modelled". What the game does with them hasn't been looked into.
 
-Not done: play by hand in any game, listening, the downloads, any system but Windows. `flipper_render_test` and `qilin_launcher_build_test` each failed once in a full CTest run on 22 December and passed when run again. Nobody has found out why.
+The Windows download was tried on 23 December 2026 as a player gets it (the launcher and the compiler it holds, nothing fetched): Super Monkey Ball and F-Zero GX build from their discs in 4 to 6 minutes with two compilers, and run off-screen. For Android, `DeviceBuild.java` run on a desktop JVM with the APK's compiler kit makes Super Monkey Ball's ARM64 library; it has not been loaded on a device.
+
+Not done: play by hand in any game, listening, a game started on Android, the other downloads, any system but Windows. `flipper_render_test` and `qilin_launcher_build_test` each failed once in a full CTest run on 22 December and passed when run again. Nobody has found out why.
 
 ## Rules
 

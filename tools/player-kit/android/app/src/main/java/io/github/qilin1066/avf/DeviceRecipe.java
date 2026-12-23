@@ -71,6 +71,16 @@ final class DeviceRecipe {
 
     static List<String> compilerFlags() { return List.of(); }
 
+    // What one compiler needs at its peak (game.txt's compile_memory_mb, the desktop launcher's too).
+    static long compileMemoryMb(Context context) throws IOException {
+        Map<String, String> any = descriptions(context).values().iterator().next();
+        try {
+            return Math.max(1, Long.parseLong(any.getOrDefault("compile_memory_mb", "1200")));
+        } catch (NumberFormatException e) {
+            throw new IOException("The app's description of the games is damaged. Reinstall the app.", e);
+        }
+    }
+
     private static Map<String, String> names(Context context, File disc) {
         Map<String, String> values = new LinkedHashMap<>();
         values.put("qilin", DeviceBuild.tool(context, "qilin_lift").getPath());
@@ -103,7 +113,7 @@ final class DeviceRecipe {
             if (reason == null) return game;
             reasons.add(reason);
         }
-        throw new IOException(String.join("\n\n", reasons));
+        throw new IOException(DiscCheck.together(reasons));
     }
 
     // The game's own check of its disc copy, again at each build.

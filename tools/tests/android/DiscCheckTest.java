@@ -21,6 +21,13 @@ public final class DiscCheckTest {
         check(DiscCheck.message("{\"message\": \"bad \\u12\"}") == null, "a bad escape says nothing");
         check(DiscCheck.message("{\"ok\": false, \"message\": \"\"}") == null, "an empty message says nothing");
         check(DiscCheck.message("error: \"message\": \"not JSON\"") == null, "only identify's object counts");
+        String other = "This is a disc (GALE01), another game.", forOne = " This download is for One (USA), disc GMBE8P revision 0.",
+            forTwo = " This download is for Two (USA), disc GM2E8P revision 0.";
+        check((other + "\n\nThis app is for:\nOne (USA), disc GMBE8P revision 0\nTwo (USA), disc GM2E8P revision 0")
+              .equals(DiscCheck.together(java.util.List.of(other + forOne, other + forTwo))), "another game: said once, then the app's games");
+        String revision = "This is One (USA), disc GMBE8P revision 1. This download is for revision 0 of that disc.";
+        check(revision.equals(DiscCheck.together(java.util.List.of(revision, other + forTwo))), "another revision of one of the games");
+        check("Not a disc.".equals(DiscCheck.together(java.util.List.of("Not a disc."))), "no disc at all");
         System.out.println("Disc check message: " + checks + " checks passed");
     }
 }

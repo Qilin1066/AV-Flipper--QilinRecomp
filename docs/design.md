@@ -145,4 +145,4 @@ Wider pictures, HUD placement and pictures between frames were written for Billy
 
 ## Releases
 
-There are none. `player-kit.yml`, `android-apk.yml` and `player-kit-android.yml` build the downloads when started by hand (the APK also on an `android/` branch), keep them as artifacts and have read-only access to the repository. Publishing on a tag, and signing the APK, are to be added when a game is playable. Billy Hatcher QilinRecomp's workflows of the same names have the jobs that were left out.
+There are none. `player-kit.yml`, `android-apk.yml` and `player-kit-android.yml` build the downloads when started by hand (the APK also on an `android/` branch), keep them as artifacts and have read-only access to the repository. Publishing on a tag, and signing the APK with a release key, are to be added when a game is playable. Until then the APK is signed with the throwaway debug key of the computer that built it: Android installs no unsigned app, and a build signed on another computer installs only after the first is uninstalled (its discs, games and saves go with it). Billy Hatcher QilinRecomp's workflows of the same names have the jobs that were left out.

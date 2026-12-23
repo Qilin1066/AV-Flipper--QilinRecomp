@@ -45,7 +45,7 @@ android {
         sourceSets.main.assets.srcDir rootProject.file("${deviceBuilder}/assets")
         sourceSets.main.jniLibs.srcDir rootProject.file("${deviceBuilder}/jniLibs")
         // The on-device builder's release key, the same for every release,
-        // from the environment CI sets from its secrets; without it the release APK is unsigned.
+        // from the environment CI sets from its secrets (without it: buildTypes.release, below).
         def keystore = System.getenv('QILIN_KEYSTORE')
         if (keystore) {
             signingConfigs {
@@ -67,6 +67,9 @@ android {
             minifyEnabled false
             if (deviceBuilder == null) signingConfig signingConfigs.debug
             else if (System.getenv('QILIN_KEYSTORE')) signingConfig signingConfigs.release
+            // No release key: a test build, signed with this computer's own debug key, as Android
+            // installs no unsigned app. (build-android-apk.sh refuses this for a release's version.)
+            else signingConfig signingConfigs.debug
         }
     }
     packaging {

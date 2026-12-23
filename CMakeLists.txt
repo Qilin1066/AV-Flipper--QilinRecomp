@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.25)
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET 16.0 CACHE STRING "oldest iOS the runtime runs on")
 endif()
-project(AVFlipperQilinRecomp VERSION 0.5.4 LANGUAGES C CXX)
+project(AVFlipperQilinRecomp VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -396,6 +396,15 @@ if(BUILD_TESTING)
         add_test(NAME qilin_crash_report_test_fault COMMAND qilin_crash_report_test fault)
         set_tests_properties(qilin_crash_report_test_fault PROPERTIES TIMEOUT 30
             PASS_REGULAR_EXPRESSION "crashed: (an access violation|a segmentation fault|a bus error)[^\n]*\n  .not on a guest thread: on the test's thread[^\n]*\n  build: the test's build 1.2.3 \\((Windows|Linux|macOS) (x86-64|ARM64)\\)")
+        # On Windows the report names the module the fault is in: the program, or a library of the system's.
+        if(WIN32)
+            add_test(NAME qilin_crash_report_test_module COMMAND qilin_crash_report_test fault)
+            set_tests_properties(qilin_crash_report_test_module PROPERTIES TIMEOUT 30
+                PASS_REGULAR_EXPRESSION "crashed: an access violation \\(writing address 0+\\) at [0-9A-Fa-fx]+ \\(qilin_crash_report_test.exe\\+0x[0-9A-F]+\\)")
+            add_test(NAME qilin_crash_report_test_library COMMAND qilin_crash_report_test library)
+            set_tests_properties(qilin_crash_report_test_library PROPERTIES TIMEOUT 30
+                PASS_REGULAR_EXPRESSION "crashed: an access violation \\(reading address 0+\\) at [0-9A-Fa-fx]+ \\(ntdll.dll\\+0x[0-9A-F]+\\)")
+        endif()
         add_test(NAME qilin_crash_report_test_overflow COMMAND qilin_crash_report_test overflow)
         set_tests_properties(qilin_crash_report_test_overflow PROPERTIES TIMEOUT 30
             PASS_REGULAR_EXPRESSION "crashed: (a stack overflow|a segmentation fault|a bus error)[^\n]*\n  .not on a guest thread: on the test's thread")

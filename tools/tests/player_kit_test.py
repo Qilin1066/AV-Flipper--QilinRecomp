@@ -79,7 +79,7 @@ class PlayerKit(unittest.TestCase):
             self.assertNotRegex(text, r"GEZ[EPJ]8P|Billy|reaches the start", name)
             if name.startswith("ios/"):
                 continue
-            self.assertEqual("None of the games is playable yet." in text, not playable, name)
+            self.assertEqual("All of the games are in development." in " ".join(text.split()), not playable, name)
             for game, (title, _, disc, _) in GAMES.items():
                 self.assertIn(disc, text, name)
                 self.assertIn(title + SHOWN[self.states[game]], text, name)

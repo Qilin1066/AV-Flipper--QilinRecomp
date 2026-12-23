@@ -2,9 +2,9 @@ AV-Flipper for Android — setup guide
 =======================================
 
 One app for four games: Super Monkey Ball, Super Monkey Ball 2, F-Zero GX and
-F-Zero AX. They are in development: none is playable yet, so a game you build
-may stop, show errors or not start. The app is experimental and hasn't been
-tested on a real device.
+F-Zero AX. They are in development: they play in tests on Windows, but a game
+may stop, show errors or not start here. The app is experimental and hasn't
+been tested on a real device.
 
 You need your own disc of each game: GMBE8P (Super Monkey Ball, USA), GM2E8P
 (Super Monkey Ball 2, USA), GFZE01 (F-Zero GX, USA) or GFZJ8P (F-Zero AX,
@@ -16,7 +16,9 @@ each game on the phone itself from your own disc image. Your phone needs
 Android 13+, ARM64 and a Vulkan 1.3 GPU driver, and free storage for a copy
 of the image plus the build's files (the app checks the room first).
 1. Download the APK on the phone and tap it to install (allow installs from
-   your browser or file manager if Android asks).
+   your browser or file manager if Android asks). If Android says the app
+   conflicts with the one installed, that one has another signature (a test
+   build's): uninstall it first. That deletes its discs, games and saves.
 2. Open AV-Flipper, tap Choose a disc image and pick your image: .iso, .gcm,
    .ciso, .gcz, .rvz or .wia, including bzip2-compressed RVZ and WIA.
    The app copies the image and tells which game it is.
@@ -65,15 +67,17 @@ If reporting a problem, include the log and say which step stopped.
 
 PLAYING ON YOUR PHONE
 Use touch controls or connect a controller. The touch controls are the
-GameCube controller as the PC games map it (F-Zero AX's arcade controls aren't
-settled yet): the stick at the bottom left;
-A, with B, X and Y around it, at the bottom right and Z above them; L and R
+GameCube controller as the PC games map it: the stick at the bottom left; A, with B, X and Y around it, at the bottom right and Z above them; L and R
 at the sides; Start at the top. Put a finger down anywhere else on the right
 half and drag it to move the C-stick. Several fingers work at
 once. Tap Settings in-game (or use Android's Back) for the touch-operated
 settings menu, which pauses the game and has Quit the game. Controls &
 setup help has the details. Switch off "Use touch controls" in the app's
 start screen to play with a controller only.
+F-Zero AX by touch: Z puts in a coin, Start starts, R accelerates, L brakes,
+A boosts, the C-stick is the paddles, and Y puts the licence card in or takes
+it out. At its first start it asks for the ends of the wheel and pedals: move
+the stick all the way each way, press R and L, then Start.
 The game's reset and restoring a save close the game for a moment and open
 it again.
 

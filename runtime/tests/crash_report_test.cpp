@@ -1,5 +1,6 @@
 // The crash handler writes a report (report.hpp), run by CTest once for each
-// kind and judged by what it prints: a bad access on a named host thread, and
+// kind and judged by what it prints: a bad access on a named host thread, on Windows one in a
+// library of the system's too (each with the module it is in), and
 // a stack overflow, which needs the handler's own stack (prepare_crash_stack), an abort(), and a
 // C++ exception nothing catches, which must be named with what it says; and one for want of
 // memory, which must say so, and only after asking for a while.
@@ -20,6 +21,16 @@
 #include "qilin/rt/file.hpp"
 #include "qilin/rt/report.hpp"
 #include "qilin/rt/system.hpp"
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 volatile bool g_stop = false;
@@ -44,7 +55,7 @@ int deeper(int n) {
 int main(int argc, char** argv) {
     namespace rt = qilin::rt;
     if (argc != 2) {
-        std::fprintf(stderr, "usage: qilin_crash_report_test overflow|fault|abort|exception|memory|log\n");
+        std::fprintf(stderr, "usage: qilin_crash_report_test overflow|fault|library|abort|exception|memory|log\n");
         return 2;
     }
     if (std::strcmp(argv[1], "log") == 0) {
@@ -87,7 +98,8 @@ int main(int argc, char** argv) {
     rt::install_crash_handler();
     rt::set_build("the test's build 1.2.3");  // (named in the report, the platform after it)
     const bool overflow = std::strcmp(argv[1], "overflow") == 0, aborting = std::strcmp(argv[1], "abort") == 0,
-               throwing = std::strcmp(argv[1], "exception") == 0, memory = std::strcmp(argv[1], "memory") == 0;
+               throwing = std::strcmp(argv[1], "exception") == 0, memory = std::strcmp(argv[1], "memory") == 0,
+               library = std::strcmp(argv[1], "library") == 0;
     if (memory) {
         // What `new` does when the system refuses: it calls the handler until that gives up. Some
         // memory in time is a request met; none for two seconds is bad_alloc, then at once.
@@ -110,13 +122,23 @@ int main(int argc, char** argv) {
         const auto t1 = std::chrono::steady_clock::now();
         if (!gave_up(1) || ms_since(t1) > 1000) return std::printf("FAIL it waited again just after\n"), 1;
     }
-    std::thread([overflow, aborting, throwing, memory] {
+    std::thread([overflow, aborting, throwing, memory, library] {
         rt::set_thread_role("the test's thread");
         rt::prepare_crash_stack();
         if (overflow) g_sum = deeper(0);
         else if (aborting) std::abort();
         else if (memory) throw std::bad_alloc();
         else if (throwing) throw std::runtime_error("what the test throws");
+#if defined(_WIN32)
+        else if (library) {  // the system's own code reads through null
+            using Compare = SIZE_T(NTAPI*)(const void*, const void*, SIZE_T);
+            const auto compare = reinterpret_cast<Compare>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlCompareMemory")));
+            const int here = 0;
+            if (compare) g_sum = static_cast<int>(compare(const_cast<const int*>(g_nowhere), &here, sizeof here));
+        }
+#else
+        else if (library) return;
+#endif
         else *g_nowhere = 1;
     }).join();
     std::printf("FAIL the fault was not taken\n");

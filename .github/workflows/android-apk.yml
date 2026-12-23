@@ -3,7 +3,8 @@ name: Android APK
 # The Android download: an APK that recompiles the player's own disc on the
 # phone (tools/player-kit/build-android-apk.sh). Started by hand, or by a push to an
 # android/ branch: it builds the APK and checks the on-device toolchain in an
-# emulator. It publishes nothing, and the APK is unsigned (docs/design.md, "Releases").
+# emulator. It publishes nothing, and the APK is a test build: signed with the runner's own
+# throwaway key, so it installs but nothing updates it (docs/design.md, "Releases").
 on:
   push:
     branches: ['android/**']

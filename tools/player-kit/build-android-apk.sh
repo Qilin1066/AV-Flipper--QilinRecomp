@@ -9,8 +9,8 @@
 #
 #   build-android-apk.sh <version> <output folder>
 #
-# Writes <PACKAGE>-<version>-android.apk (ARM64, release, signed when
-# QILIN_KEYSTORE is set) and <PACKAGE>-<version>-android-selftest.apk (x86_64,
+# Writes <PACKAGE>-<version>-android.apk (ARM64, release, signed:
+# QILIN_KEYSTORE below) and <PACKAGE>-<version>-android-selftest.apk (x86_64,
 # debug: CI's emulator check, LauncherActivity's qilin.selftest extra, which
 # runs without ARM translation; under it zig's static compiler doesn't start)
 # to the output folder.
@@ -21,7 +21,9 @@
 #   DEVICE_ZIG     zig 0.17.1's executable for aarch64 Linux (checked by package-android.py)
 #   DEVICE_ZIG_X86_64  the same for x86_64 Linux, for the self-test APK
 #   QILIN_KEYSTORE, QILIN_KEYSTORE_PASSWORD, QILIN_KEY_ALIAS, QILIN_KEY_PASSWORD
-#                  the release key (app/build.gradle); unset, the release APK is unsigned
+#                  the release key (app/build.gradle). Unset, the APK is a test build signed with
+#                  this computer's debug key: it installs, but no other computer's build (or a
+#                  release) installs over it. A release's version (X.Y.Z) needs the key.
 set -euo pipefail
 [ $# = 2 ] || { echo "usage: $0 <version> <output folder>" >&2; exit 2; }
 version=$1; out=$(mkdir -p "$2" && cd "$2" && pwd)
@@ -36,8 +38,10 @@ kit_targets="qilin qilin-dsp qilin_disc_tool avf_android_kit"
 for g in $GAMES; do kit_targets="$kit_targets ${g}_android_link_check"; done
 case $version in
     *[!0-9.]*|"") code=1 ;;  # a development build
-    *) IFS=. read -r major minor patch <<< "$version"
+    *.*.*) [ -n "${QILIN_KEYSTORE:-}" ] || { echo "$version is a release's version: it needs the release key (QILIN_KEYSTORE), or later releases can't update the app" >&2; exit 1; }
+       IFS=. read -r major minor patch <<< "$version"
        code=$(( major * 1000000 + minor * 1000 + ${patch:-0} )) ;;
+    *) code=1 ;;  # a commit whose name happens to be all digits
 esac
 
 stage=$(mktemp -d)
@@ -74,13 +78,9 @@ build_apk() {
 }
 
 build_apk arm64-v8a "$DEVICE_ZIG" assembleRelease
-release=$apks/release/app-release.apk
-[ -f "$release" ] || release=$apks/release/app-release-unsigned.apk
-cp "$release" "$out/$PACKAGE-$version-android.apk"
+cp "$apks/release/app-release.apk" "$out/$PACKAGE-$version-android.apk"
 build_apk x86_64 "$DEVICE_ZIG_X86_64" assembleDebug
 cp "$apks/debug/app-debug.apk" "$out/$PACKAGE-$version-android-selftest.apk"
 "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$out/$PACKAGE-$version-android.apk"
-if [ -n "${QILIN_KEYSTORE:-}" ]; then
-    "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$out/$PACKAGE-$version-android.apk"
-fi
+"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$out/$PACKAGE-$version-android.apk"
 ls -l "$out"

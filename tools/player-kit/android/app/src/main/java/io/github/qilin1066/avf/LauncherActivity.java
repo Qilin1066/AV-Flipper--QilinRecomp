@@ -140,9 +140,9 @@ public final class LauncherActivity extends Activity {
         help.setOnClickListener(v -> message("Controls and setup",
             (DeviceBuild.installed(this)
               ? "Disc images (ISO, GCM, CISO, GCZ, RVZ or WIA): Super Monkey Ball (USA, GMBE8P), Super Monkey Ball 2 (USA, GM2E8P), F-Zero GX (USA, GFZE01) and F-Zero AX (Japan, GFZJ8P). The app copies the image you choose, so it needs that much free space, and keeps it for its game with that game's build, settings and saves. Then tap the game's Build button, and keep the app open during the build: the screen stays on meanwhile.\n\n"
-              + "None of the games is known to be playable yet unless its name here has no \"in development\".\n\n"
+              + "The games are in development: they play in tests on Windows, and no real phone has been tried yet.\n\n"
               : "Game image: choose the disc image used to create this app (ISO, GCM, CISO, GCZ, RVZ or WIA).\n\n")
-            + "Touch controls: the stick is at the bottom left. A, B, X and Y sit as on a GameCube controller at the bottom right, with Z above them; L and R are at the sides and Start at the top. Drag anywhere else on the right half to move the C-stick. F-Zero AX's arcade controls aren't settled yet.\n\n"
+            + "Touch controls: the stick is at the bottom left. A, B, X and Y sit as on a GameCube controller at the bottom right, with Z above them; L and R are at the sides and Start at the top. Drag anywhere else on the right half to move the C-stick. In F-Zero AX, Z puts in a coin, Start starts, R accelerates, L brakes, A boosts and Y puts the licence card in or takes it out.\n\n"
             + "Tap Settings in-game for the touch-operated settings menu.\n\n"
             + "Switch off touch controls to use a controller. Settings stays available either way.\n\n"
             + "Android's Back opens and closes the settings menu (Quit the game is there). The game's reset and restoring a save close the game for a moment and open it again. Device testing is still needed."));

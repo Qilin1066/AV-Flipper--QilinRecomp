@@ -44,7 +44,7 @@ All four games run and play with the new runtime on Windows, in scripted runs wi
 | Recompiler: decoder, function discovery, lifter, modules, DSP microcode | written; tested against a reference; lifts all four discs whole |
 | Runtime: OS, disc, video, controllers, memory cards, sound, GX and the Vulkan renderer | from the author's GameCube recompilations, being adapted to each game's SDK |
 | F-Zero AX's arcade hardware | written from reading the game's code; the game runs on it; linked cabinets aren't there |
-| Downloads for Windows, Linux, macOS, iPad and Android | the Windows, Linux and Android ones build on GitHub, and the Android app passes its self-test in an emulator; no game has been run from any of them; the macOS and iPad one has not been built yet |
+| Downloads for Windows, Linux, macOS, iPad and Android | the Windows, Linux and Android ones build on GitHub. Windows: Super Monkey Ball and F-Zero GX were built from their discs with the download and run, without a window. Android: Super Monkey Ball builds for a phone with the app's own steps, run on a PC, and the app passes its self-test in an emulator; no game has been started on Android. Linux: no game has been built from the download. The macOS and iPad one has not been built yet |
 
 An earlier prototype ran each game's start-up code and stopped long before a title screen ([docs/probe.md](docs/probe.md)).
 

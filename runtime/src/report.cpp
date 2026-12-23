@@ -23,6 +23,8 @@
 #endif
 #include <windows.h>
 
+#include <psapi.h>
+
 #include <csignal>
 #include <cstdint>
 #else
@@ -132,6 +134,22 @@ bool describe_cpp_exception(const EXCEPTION_RECORD& r, char* text, size_t room) 
     return true;
 }
 #endif
+// Where the fault is: the module's file name and the place in it. The addresses change with every
+// start of the PC or the program, and a fault in one of the system's libraries (its heap, most of
+// all) is another matter than one in ours. Asked of the kernel, which needs no lock of the loader's
+// or the heap's, one of which the thread may hold. Empty if the address is in no module.
+void describe_place(const void* address, char* text, size_t room) {
+    if (room) text[0] = 0;
+    MEMORY_BASIC_INFORMATION m{};
+    if (!VirtualQuery(address, &m, sizeof m) || m.State != MEM_COMMIT || m.Type != MEM_IMAGE) return;
+    char path[MAX_PATH] = "";  // (a device's path)
+    const DWORD length = K32GetMappedFileNameA(GetCurrentProcess(), const_cast<void*>(address), path, sizeof path - 1);
+    if (!length || length >= sizeof path) return;
+    path[length] = 0;
+    const char* const slash = std::strrchr(path, '\\');
+    std::snprintf(text, room, " (%s+0x%llX)", slash ? slash + 1 : path,
+                  static_cast<unsigned long long>(static_cast<const char*>(address) - static_cast<const char*>(m.AllocationBase)));
+}
 LONG WINAPI on_exception(EXCEPTION_POINTERS* e) {
     const EXCEPTION_RECORD& r = *e->ExceptionRecord;
 #if defined(_MSC_VER) && defined(_WIN64)
@@ -152,12 +170,13 @@ LONG WINAPI on_exception(EXCEPTION_POINTERS* e) {
                        : r.ExceptionCode == EXCEPTION_INT_DIVIDE_BY_ZERO    ? "an integer division by zero"
                        : r.ExceptionCode == EXCEPTION_IN_PAGE_ERROR         ? "a page that couldn't be read in"
                                                                             : "an exception";
-    char what[160];
+    char place[MAX_PATH + 32], what[MAX_PATH + 192];
+    describe_place(r.ExceptionAddress, place, sizeof place);
     if (r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r.NumberParameters >= 2)
-        std::snprintf(what, sizeof what, "%s (%s address %p) at %p", kind, r.ExceptionInformation[0] == 1 ? "writing" : "reading",
-                      reinterpret_cast<void*>(r.ExceptionInformation[1]), r.ExceptionAddress);
+        std::snprintf(what, sizeof what, "%s (%s address %p) at %p%s", kind, r.ExceptionInformation[0] == 1 ? "writing" : "reading",
+                      reinterpret_cast<void*>(r.ExceptionInformation[1]), r.ExceptionAddress, place);
     else
-        std::snprintf(what, sizeof what, "%s (code %08lX) at %p", kind, static_cast<unsigned long>(r.ExceptionCode), r.ExceptionAddress);
+        std::snprintf(what, sizeof what, "%s (code %08lX) at %p%s", kind, static_cast<unsigned long>(r.ExceptionCode), r.ExceptionAddress, place);
     report_crash(what);
     std::_Exit(70);
 }

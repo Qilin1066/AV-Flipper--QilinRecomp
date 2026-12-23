@@ -7,6 +7,24 @@ package io.github.qilin1066.avf;
 final class DiscCheck {
     private DiscCheck() {}
 
+    private static final String FOR = " This download is for ";
+
+    // The answers of every game's check, for a disc that none of them takes, as one message. Each
+    // says what the disc is, then which one game it was compared with: what it is is said once, and
+    // the discs the app takes are named together. An answer about another revision of one of the
+    // app's discs is the one that matters: the others only say it is another game.
+    static String together(java.util.Collection<String> answers) {
+        java.util.LinkedHashSet<String> said = new java.util.LinkedHashSet<>(), wanted = new java.util.LinkedHashSet<>();
+        for (String answer : answers) {
+            if (answer.endsWith(" of that disc.")) return answer;
+            int at = answer.indexOf(FOR);
+            said.add(at < 0 ? answer : answer.substring(0, at));
+            if (at >= 0) wanted.add(answer.substring(at + FOR.length()).replaceFirst("\\.$", ""));
+        }
+        String text = String.join("\n\n", said);
+        return wanted.isEmpty() ? text : text + "\n\nThis app is for:\n" + String.join("\n", wanted);
+    }
+
     // The message of the last identify answer in `output` (the program's lines, other text
     // around them), or null if there is none.
     static String message(String output) {

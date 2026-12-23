@@ -313,6 +313,22 @@ jobs:
         run: cmake --build build --parallel 4
       - name: Test
         run: ctest --test-dir build --output-on-failure -E qilin_padtest
+      # The Windows download has this compiler make a player's game with -march=native, so with AVX2 on
+      # nearly every PC: an earlier runtime's lifted code lost stores that way (build-avf.ps1).
+      - name: Lifted code with AVX2, as the download compiles it
+        shell: pwsh
+        run: |
+          $bin = "$PWD/toolchain/llvm-mingw-$env:LLVM_MINGW-ucrt-x86_64/bin".Replace("\", "/")
+          $ninja = (Select-String -LiteralPath build/CMakeCache.txt -Pattern "^CMAKE_MAKE_PROGRAM:[A-Z]+=(.*)$").Matches[0].Groups[1].Value
+          cmake -S . -B build-avx2 -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninja" -DCMAKE_BUILD_TYPE=Release -DQILIN_VULKAN=OFF -DQILIN_NATIVE=OFF -DQILIN_WERROR=ON `
+            "-DCMAKE_C_COMPILER=$bin/x86_64-w64-mingw32-clang.exe" "-DCMAKE_CXX_COMPILER=$bin/x86_64-w64-mingw32-clang++.exe" `
+            "-DCMAKE_RC_COMPILER=$bin/x86_64-w64-mingw32-windres.exe" -DCMAKE_EXE_LINKER_FLAGS=-static `
+            -DCMAKE_C_FLAGS=-march=x86-64-v3 -DCMAKE_CXX_FLAGS=-march=x86-64-v3 `
+            "-DCMAKE_C_FLAGS_RELEASE=-O2 -DNDEBUG" "-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build-avx2 --parallel 4 --target qilin_seqtest qilin_difftest qilin_tests
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build-avx2 --output-on-failure --no-tests=error -R '^qilin_(seqtest|difftest|tests)$'
   # The hardware probe (docs/probe.md): the earlier register models and their tests, a side tool.
   probe:
     strategy:
