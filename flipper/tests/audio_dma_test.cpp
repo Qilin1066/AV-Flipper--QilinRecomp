@@ -23,6 +23,7 @@ namespace {
 std::vector<avf::MmioRange> ranges;
 unsigned interrupts = 0, counter_interrupts = 0;
 unsigned slow_answers = 0;   // so many of the next audio interrupts' handlers take 5 ms
+unsigned played_in_handler = 0;  // buffers played while such a handler ran, before it could name the next
 bool never_answers = false;  // the handler takes 2 ms and leaves its interrupt raised
 uint32_t counter_seen = 0;
 std::vector<int16_t> played;
@@ -56,8 +57,10 @@ bool call_interrupt_handler(qilin::rt::Cpu& c, uint32_t n) {
     ranges[0].write(c, 0xCC00500A, 0x18, 2);  // AID acknowledged, its enable kept
     if (slow_answers) {
         --slow_answers;
+        const size_t before = played.size();
         harness::now += harness::ms(5);
         for (auto& s : harness::sources) s.first();
+        played_in_handler += played.size() != before;
     }
     return true;
 }
@@ -132,6 +135,7 @@ int main(int argc, char** argv) {
     deliver(c);
     check(slow_answers == 0 && interrupts >= 107 && played.size() == recovered + (interrupts - 3) * 320,
           "a long catching up isn't taken for a stuck interrupt, and each buffer brings one interrupt");
+    check(played_in_handler == 0, "no buffer is played while the handler that names it still runs");
     if (stuck) {  // stops the program (the test expects that)
         never_answers = true;
         now = next_deadline();

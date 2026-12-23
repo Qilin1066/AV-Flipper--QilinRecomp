@@ -122,6 +122,7 @@ uint32_t g_rom_param = 0, g_rom_iram = 0, g_rom_length = 0;
 uint16_t g_control = 0;
 uint16_t g_answered = 0;  // the interrupts the game has acknowledged since service() last called a handler
 bool g_line_posted = false;
+bool g_aid_handler = false;  // the game's audio DMA interrupt handler is running
 uint16_t g_ar[16] = {};  // ARAM registers 0x5012..0x502A as written
 
 // Audio DMA.
@@ -167,7 +168,11 @@ void service(Cpu& c) {
         bool ran = false;
         for (uint16_t flag : {kAid, kAram, kDspFlag}) {
             g_answered = 0;
-            if ((a & flag) && call_interrupt_handler(c, os_interrupt_for(flag))) {
+            if (!(a & flag)) continue;
+            g_aid_handler = flag == kAid;
+            const bool handled = call_interrupt_handler(c, os_interrupt_for(flag));
+            g_aid_handler = false;
+            if (handled) {
                 ran = true;
                 unanswered = g_answered & flag ? 0 : unanswered + 1;
                 break;
@@ -696,10 +701,12 @@ void poll() {
     const uint64_t end = dma_end();
     if (now < end) return;
     // The game hasn't answered the last buffer's interrupt yet, with interrupts off while the host
-    // was held up: playing the next one now would play a buffer the game had no chance to fill (old
-    // sound again, a click). It is played once the game has answered, and the sound catches up. (Not
-    // when the game has the interrupt off or masked: it isn't listening. Nor in a stall, below.)
-    if ((active() & kAid) && !(interrupt_mask() & (0x80000000u >> os_interrupt_for(kAid))) && now - end < kTimerHz / 10) return;
+    // was held up, or its handler is still running (it acknowledges the interrupt first, and only then
+    // names the next buffer): playing the next one now would play a buffer the game had no chance to
+    // fill (old sound again, a click). It is played once the game has answered, and the sound catches up.
+    // (Not when the game has the interrupt off or masked: it isn't listening. Nor in a stall, below.)
+    const bool unanswered = (active() & kAid) && !(interrupt_mask() & (0x80000000u >> os_interrupt_for(kAid)));
+    if ((unanswered || g_aid_handler) && now - end < kTimerHz / 10) return;
     // More than 100 ms behind (a stall): the buffer that was due is old sound and isn't played, and
     // the next period starts now; but the source is still reloaded and the game still asked for the
     // buffer after it, at once (as Mario Kart: Double Dash!! QilinRecomp's).
