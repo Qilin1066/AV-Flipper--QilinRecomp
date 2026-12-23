@@ -405,6 +405,20 @@ void test_hud() {
               {{0, 320, "the word"}, {1, 320, "its number"}}, 2);
         scene("a box beside a word", hud::Place::edges, aspect, [](Gx& g) { g.quad(25, 196, 105, 271), g.quad(140, 194, 500, 254); },
               {{0, 0, "the box"}, {1, 320, "the word"}}, 2);
+        // A place of one's own (set_own_places): a box in the very middle, near a score; a word from side to side
+        // whose middle letter is there; a mark at the end of a bar.
+        const auto score = [](Gx& g) { g.quad(20, 21, 72, 72), g.quad(81, 33, 269, 63), g.quad(284, 18, 356, 77); };
+        scene("a score beside a box, joined", hud::Place::edges, aspect, score, {{0, 320, "the score"}, {2, 320, "the box"}}, 3);
+        hud::set_own_places(true);
+        scene("a score beside a box", hud::Place::edges, aspect, score, {{0, 0, "the score"}, {1, 0, "its other part"}, {2, 320, "the box"}}, 3);
+        scene("a word about the middle", hud::Place::edges, aspect,
+              [](Gx& g) {
+                  for (int i = 0; i < 5; ++i) g.quad(float(120 + 90 * i), 100, float(160 + 90 * i), 150);  // the third: 300 to 340
+              },
+              {{0, 320, "its first letter"}, {2, 320, "its middle one"}, {4, 320, "its last"}}, 5);
+        scene("a mark on a bar", hud::Place::edges, aspect, [](Gx& g) { g.quad(82, 404, 558, 419), g.quad(533, 370, 557, 407), g.quad(600, 404, 624, 419); },
+              {{0, 320, "the bar"}, {1, 320, "the mark"}, {2, 640, "a thing past its end"}}, 3);
+        hud::set_own_places(false);
         hud::set_line_gap(0.03f);
         hud::set_together(true);
         scene("parts kept together", hud::Place::edges, aspect, one_view, {{0, 320, "a part at the left"}, {1, 320, "a part at the right"}, {3, kLeave, "a full-screen fade"}}, 10);

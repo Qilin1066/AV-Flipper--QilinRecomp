@@ -1315,7 +1315,8 @@ int main(int argc, char** argv) {
         // A frame buffer the CPU wrote (the crash screen), copies having stopped: VI's, from memory.
         const bool cpu_xfb = vi_xfb && renderer->cpu_wrote_xfb(vi_xfb);
         main_doing("showing the picture (presenting to the display)");
-        const avf::held::Wait showing("the main thread", "the picture to be shown");
+        std::optional<avf::held::Wait> showing;
+        showing.emplace("the main thread", "the picture to be shown");
         if (newest && vi_xfb && !cpu_xfb) {
             const bool vsynced = display->sdl_window() && display->picture().vsync;
             uint64_t now = clock_ns(), seen = now;
@@ -1412,8 +1413,10 @@ int main(int argc, char** argv) {
                 }
             }
         }
+        showing.reset();
         if (!dump.empty() && ++shown % every == 0 && avf::frame_count() >= dump_from) {
             main_doing("saving a test's pictures (AVF_DUMP)");
+            const avf::held::Wait saving("the main thread", "a picture to be saved (AVF_DUMP)");
             const auto write = [&](const char* name, const std::vector<uint8_t>& px, double phase) {
                 const auto path = dump / name;
                 if (!rt::write_ppm(path, px, dump_w, dump_h, dump_w, dump_h))

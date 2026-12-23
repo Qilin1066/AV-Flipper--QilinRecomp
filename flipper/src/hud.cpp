@@ -73,6 +73,7 @@ constexpr float kTouches = 0.03f;  // of the view's width: draws this near each 
 std::atomic<float> g_line_gap{kTouches};  // set_line_gap
 std::atomic<float> g_line_heights{1e9f};  // set_line_heights
 std::atomic<bool> g_models_follow{false};  // set_models_follow
+std::atomic<bool> g_own_places{false};  // set_own_places
 std::atomic<bool> g_together{false};  // set_together
 std::atomic<bool> g_keeps_pictures{false};  // set_keeps_pictures
 std::atomic<bool> g_panes{false};  // set_panes
@@ -178,6 +179,7 @@ void set_screen_space(bool (*source)(const gx::Draw&)) { g_screen.store(source, 
 void set_line_gap(float share) { g_line_gap.store(share, std::memory_order_relaxed); }
 void set_models_follow(bool on) { g_models_follow.store(on, std::memory_order_relaxed); }
 void set_line_heights(float times) { g_line_heights.store(times, std::memory_order_relaxed); }
+void set_own_places(bool on) { g_own_places.store(on, std::memory_order_relaxed); }
 void set_together(bool on) { g_together.store(on, std::memory_order_relaxed); }
 void set_keeps_pictures(bool on) { g_keeps_pictures.store(on, std::memory_order_relaxed); }
 void set_panes(bool on) { g_panes.store(on, std::memory_order_relaxed); }
@@ -429,6 +431,47 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
             if (between > gap * (a.right - a.left)) continue;
             part[root(i)] = root(j);
         }
+    if (!together && g_own_places.load(std::memory_order_relaxed)) {
+        // What is drawn about the view's very middle (a word that falls past a score, a box beside it) has
+        // its place there, and a group that lies at one side without it keeps its own.
+        struct Group {
+            float x0 = 1e30f, x1 = -1e30f;  // without what is in the middle
+            uint32_t side = ~0u, middle = ~0u;  // the first of each
+        };
+        thread_local std::vector<Group> groups;
+        groups.assign(flats.size(), {});
+        const auto centred = [](const Flat& q) { return std::fabs((q.x0 + q.x1) - (q.left + q.right)) <= 0.01f * (q.right - q.left); };
+        for (uint32_t i = 0; i < flats.size(); ++i) part[i] = root(i);
+        for (uint32_t i = 0; i < flats.size(); ++i) {
+            Group& g = groups[part[i]];
+            if (centred(flats[i])) {
+                g.middle = std::min(g.middle, i);
+            } else {
+                g.side = std::min(g.side, i);
+                g.x0 = std::min(g.x0, flats[i].x0), g.x1 = std::max(g.x1, flats[i].x1);
+            }
+        }
+        for (uint32_t i = 0; i < flats.size(); ++i) {
+            const Flat& q = flats[i];
+            const Group& g = groups[part[i]];
+            float at = 0;
+            if (g.side == ~0u || g.middle == ~0u || !anchor_of(Place::edges, q.left, q.right, g.x0, g.x1, false, at) || (at != q.left && at != q.right)) continue;
+            part[i] = centred(q) ? g.middle : g.side;
+        }
+        // A mark standing on a long bar (a power meter's) goes with the bar, wherever along it.
+        const auto width = [](const Flat& q) { return q.x1 - q.x0; };
+        for (uint32_t i = 0; i < flats.size(); ++i) {
+            const Flat& bar = flats[i];
+            if (bar.follows || width(bar) < 8.0f * (bar.y1 - bar.y0)) continue;
+            for (uint32_t j = 0; j < flats.size(); ++j) {
+                const Flat& mark = flats[j];
+                const float at = 0.5f * (mark.x0 + mark.x1);
+                if (mark.follows || mark.left != bar.left || mark.right != bar.right || width(bar) < 8.0f * width(mark)) continue;
+                if (at < bar.x0 || at > bar.x1 || mark.y0 >= bar.y1 || mark.y1 <= bar.y0) continue;
+                part[root(j)] = root(i);
+            }
+        }
+    }
     thread_local std::vector<float> x0, x1, y0, y1;
     x0.assign(flats.size(), 1e30f), x1.assign(flats.size(), -1e30f);
     y0.assign(flats.size(), 1e30f), y1.assign(flats.size(), -1e30f);

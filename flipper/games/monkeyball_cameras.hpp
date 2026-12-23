@@ -283,6 +283,7 @@ struct MonkeyBallCameras {
         static std::vector<qilin::rt::Provided> at;  // (the running build's addresses)
         hud::set_flat_cameras(true);
         hud::set_keeps_pictures(true);
+        hud::set_own_places(true);
         hud::set_line_gap(0.12f);  // "FLOOR 1" and "STAGE 1", each letter a sprite, are one line, and "HOLE" and its "1"
         interp::set_scene_depth(400.0f);  // units: about a stage across, where the far plane is 20000
         return build::resolve_hooks(kHooks, at);
