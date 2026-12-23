@@ -37,6 +37,7 @@ uint8_t* aram_base() {
 void ai_line_up_clocks(qilin::rt::Cpu& c);  // (the test has one)
 }  // namespace avf
 #else
+#include "texture.hpp"
 #include "audio.hpp"  // uint8_t* aram_base() and kAramSize: the block is the audio layer's (the DSP's accelerator reads it)
 #endif
 
@@ -146,8 +147,16 @@ void ARStartDMA(Cpu& c) {
     const uint64_t given = gpu_given();
     const uint64_t ticks = uint64_t{length / 32} * 246 * kTimerHz / 486000000u;
     g_landing = {main, aram, length, given, time_base() + ticks, to_main && !gpu_has_read(given)};
+#ifndef AVF_DEVICES_STANDALONE
+    if (!to_main) gx::sent_over(a, length);
+    else if (static bool said = false; !said && gx::copy_on_its_way(a, length))
+        said = true, rt::log("ar: the game reads an EFB copy back from the audio RAM (%08X) before the GPU's picture of it came there", aram);
+#endif
     if (!to_main) std::memcpy(a, m, length);
     else if (!g_landing.pending) land();
+#ifndef AVF_DEVICES_STANDALONE
+    if (!to_main) gx::copy_sent(main, length, a, gpu_has_read, given);  // (an EFB copy's memory: texture.hpp)
+#endif
     before_next_frame(land_before_frame);
     g_in_flight = true;
     if (devices_log()) {

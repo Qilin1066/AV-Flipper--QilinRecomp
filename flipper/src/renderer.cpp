@@ -210,6 +210,12 @@ struct Slot {
     Buffer readback;
     std::vector<Readback> readbacks;
     size_t readbacks_handed = 0;                // those of `readbacks` submitted
+    // Copies on their way to the audio RAM (gx::Frame::fetches): read once the frame's fence has passed.
+    struct Fetch {
+        gx::CopyFetch what;
+        Buffer texels;
+    };
+    std::vector<Fetch> fetches;
     std::vector<VkCommandBuffer> parts;         // a frame's command buffers after `cmd`, where it was split
     unsigned parts_used = 0;
     int z_buffer = -1;     // the depth for the CPU this frame keeps (Impl::z_buffers), or -1
@@ -2855,6 +2861,41 @@ struct Renderer::Impl {
         host::transition(cmd, target.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         s.readbacks.push_back({at, c.dest & 0x1FFFFFFFu, c.dest_width, c.dest_height});
     }
+    // A copy the game sent on to the audio RAM (gx::Frame::fetches), at the console's resolution, into
+    // a buffer of its own. At the frame's end, outside any rendering.
+    void fetch(VkCommandBuffer cmd, Slot& s, const gx::CopyFetch& what) {
+        const auto it = textures.find(what.texture);
+        if (it == textures.end()) return gx::copy_fetched(what, nullptr);
+        const Image& from = it->second.image;
+        constexpr VkImageUsageFlags kUse = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        const Image small = obtain(what.width, what.height, 1, kUse);
+        host::transition(cmd, from.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        host::transition(cmd, small.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        VkImageBlit b{};
+        b.srcSubresource = b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        b.srcOffsets[1] = {int32_t(from.width), int32_t(from.height), 1};
+        b.dstOffsets[1] = {int32_t(what.width), int32_t(what.height), 1};
+        const bool same = from.width == what.width && from.height == what.height;
+        vkCmdBlitImage(cmd, from.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, small.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
+                       same ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+        host::transition(cmd, from.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        host::transition(cmd, small.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        s.fetches.push_back({what, Buffer::host_visible(gpu, VkDeviceSize(what.width) * what.height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT)});
+        VkBufferImageCopy r{};
+        r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        r.imageExtent = {what.width, what.height, 1};
+        vkCmdCopyImageToBuffer(cmd, small.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.fetches.back().texels.buffer, 1, &r);
+        VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};  // the buffer, for the host
+        mb.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+        mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        mb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+        mb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+        VkDependencyInfo d{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        d.memoryBarrierCount = 1;
+        d.pMemoryBarriers = &mb;
+        vkCmdPipelineBarrier2(cmd, &d);
+        s.garbage.push_back({small, kUse, 0});
+    }
     // The copies for the CPU recorded since the last of them were handed over go to the GPU
     // now, in a submission of their own that signals the next ticket (`cpu_timeline`): the
     // game's thread waits for that to read them (texture.hpp), not for the rest of the frame,
@@ -2997,6 +3038,14 @@ struct Renderer::Impl {
     void poll_readbacks() {
         uint64_t value = 0;
         if (cpu_timeline && vkGetSemaphoreCounterValue(gpu.device, cpu_timeline, &value) == VK_SUCCESS) gx::cpu_copies_reached(value);
+        for (Slot& s : slots) {  // and those for the audio RAM
+            if (s.fetches.empty() || vkGetFenceStatus(gpu.device, s.fence) != VK_SUCCESS) continue;
+            for (Slot::Fetch& each : s.fetches) {
+                gx::copy_fetched(each.what, static_cast<const uint8_t*>(each.texels.mapped));
+                each.texels.destroy(gpu);
+            }
+            s.fetches.clear();
+        }
     }
     static bool wait_ticket(void* context, uint64_t ticket, uint64_t timeout_ns) {
         const Impl& r = *static_cast<const Impl*>(context);
@@ -3563,6 +3612,7 @@ struct Renderer::Impl {
         if (f.z_at >= 0 && size_t(f.z_at) >= f.packets.size()) keep_z(cmd, s, f.keep_color, f.alpha_target);
         vkCmdEndRendering(cmd);
         efb_secondary = false;
+        for (const gx::CopyFetch& each : f.fetches) fetch(cmd, s, each);
         if (timestamps) {
             vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, timestamps, slot * 2 + 1);
             timed[slot] = true;

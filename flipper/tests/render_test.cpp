@@ -1153,6 +1153,80 @@ void empty_cpu_copy(Target& t, Stream& st) {
           "a 1x1 copy for the CPU at half scale writes nothing and isn't waited for");
 }
 
+// EFB copies sent on to the audio RAM (texture.hpp's copy_sent): the picture's bytes come over what
+// the transfer took from memory, at the console's resolution whatever the scale and widening; not
+// where that wasn't what the copy found there (the game wrote its own over it), nor where something
+// was sent after it. Each copy is 16x8, its left half one colour, its right half another.
+void copies_sent(Target& t, Stream& st) {
+    constexpr uint32_t kAt = 0x009A0000u;
+    static const auto ready = [](uint64_t) { return true; };
+    struct Case { uint32_t command, bytes; uint8_t left[2], right[2]; const char* what; };
+    // (FF8040 and 204060: I8's luma is 16 + 0.257 R + 0.504 G + 0.098 B.)
+    static constexpr Case kCases[] = {
+        {(1u << 15) | (1u << 4), 128, {0x98, 0x98}, {0x42, 0x42}, "I8"},
+        {4u << 4, 256, {0xFC, 0x08}, {0x22, 0x0C}, "RGB565"},
+    };
+    uint8_t kept[256];
+    const auto draw = [&](const Case& k, uint8_t memory, uint8_t before_sending) {
+        std::memset(guest(kAt), memory, 256);
+        stream_begin(st);
+        stream_quad(st, 0, 0, 640, 528, -0.3f, 0x204060FFu);
+        stream_quad(st, 0, 0, 108, 528, -0.2f, 0xFF8040FFu);
+        st.bp(0x49, 100u | (200u << 10)), st.bp(0x4A, 15u | (7u << 10)), st.bp(0x4B, kAt >> 5), st.bp(0x4D, k.bytes / 64);
+        st.bp(0x52, k.command);
+        st.end_frame();
+        st.send();
+        std::memset(guest(kAt), before_sending, 256);
+        std::memcpy(kept, guest(kAt), k.bytes);
+        gx::copy_sent(kAt, k.bytes, kept, ready, 0);
+    };
+    const auto next = [&] {  // a frame without a copy: the transfer is looked at as it ends
+        t.shown();
+        stream_begin(st);
+        stream_quad(st, 0, 0, 640, 528, -0.3f, 0x000000FFu);
+        st.end_frame();
+        st.send();
+    };
+    const auto all = [&](uint32_t bytes, uint8_t v) { return std::all_of(kept, kept + bytes, [&](uint8_t b) { return b == v; }); };
+    for (const unsigned scale : {1u, 2u}) {
+        t.renderer.request_scale(scale), t.renderer.request_widening(scale == 1 ? 1.0f : 1.5f);
+        for (const Case& k : kCases) {
+            draw(k, 0, 0), next();
+            const bool on_its_way = gx::copy_on_its_way(kept, k.bytes);
+            t.shown(), t.renderer.finish_copies();
+            // The tiles are 8x4 (I8) and 4x4 (RGB565): the first is of the left half, the row's last of the right.
+            const uint32_t last = k.bytes / 2 - 32;
+            const auto near2 = [&](const uint8_t* got, const uint8_t* want) { return std::abs(got[0] - want[0]) <= 1 && std::abs(got[1] - want[1]) <= (k.bytes == 128 ? 1 : 0); };
+            char text[200];
+            std::snprintf(text, sizeof text, "a 16x8 %s copy sent to the audio RAM comes there (%ux: %02X%02X %02X%02X)", k.what, scale, kept[0], kept[1], kept[last], kept[last + 1]);
+            check(on_its_way && !gx::copy_on_its_way(kept, k.bytes) && near2(kept, k.left) && near2(kept + last, k.right) &&
+                      near2(kept + k.bytes / 2, k.left) && near2(kept + k.bytes - 2, k.right),
+                  text);
+        }
+    }
+    t.renderer.request_scale(1), t.renderer.request_widening(1.0f);
+    draw(kCases[0], 0, 0x5A), next(), t.shown(), t.renderer.finish_copies();
+    check(all(128, 0x5A), "what the game wrote over the copy's memory is what it sent");
+    draw(kCases[0], 0, 0), next();
+    gx::sent_over(kept + 64, 32);
+    std::memset(kept, 0x77, sizeof kept);
+    t.shown(), t.renderer.finish_copies();
+    check(all(128, 0x77), "a copy whose place in the audio RAM was sent something else since doesn't come over it");
+    // Encoded and read as the texture it is: the same texels again.
+    bool same = true;
+    for (const uint32_t format : {0u, 1u, 2u, 3u, 4u, 5u, 6u}) {
+        uint8_t texels[16 * 8 * 4], bytes[16 * 8 * 4], back[16 * 8 * 4], again[16 * 8 * 4];
+        for (unsigned i = 0; i < 16 * 8; ++i) texels[4 * i] = uint8_t(i * 2), texels[4 * i + 1] = uint8_t(255 - i), texels[4 * i + 2] = uint8_t(i * 7), texels[4 * i + 3] = uint8_t(i * 37);
+        gx::encode_copy(format, texels, 16, 8, bytes);
+        gx::decode_texture(format, bytes, 16, 8, nullptr, 0, back);
+        gx::encode_copy(format, back, 16, 8, again);
+        const size_t n = format == 0 ? 64 : format <= 2 ? 128 : format <= 5 ? 256 : 512;
+        same = same && std::memcmp(bytes, again, n) == 0;
+        for (unsigned i = 0; i < 16 * 8; ++i) same = same && std::abs(back[4 * i] - texels[4 * i]) <= 17;
+    }
+    check(same, "a copy's bytes decode to its texels");
+}
+
 // The EFB's depth as the CPU peeks it (GXPeekZ, texture.hpp's peek_z): once the game has peeked,
 // a frame keeps its depth at its draw sync token (what was drawn after it isn't in it), and the
 // CPU reads it at console pixels whatever the scale and widening, in GX's 24 bits.
@@ -5369,6 +5443,7 @@ int main(int argc, char** argv) {
         z_on_time(t, st, false);
         z_on_time(t, st, true);
         empty_cpu_copy(t, st);
+        copies_sent(t, st);
         z_peeks(t, st);
         efb_window();
         color_peeks(t, st);

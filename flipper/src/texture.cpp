@@ -1801,6 +1801,102 @@ void cpu_copy_waits(uint64_t& waits, uint64_t& ns) {
     waits = g_cpu_waits, ns = g_cpu_wait_ns;
 }
 
+// ---- EFB copies the game sends on to the audio RAM (texture.hpp)
+namespace {
+struct Sent {
+    uint64_t serial;
+    uint32_t address, bytes;
+    uint8_t* kept;
+    bool (*ready)(uint64_t);
+    uint64_t given;
+    uint32_t format, width, height;  // the copy's, once found (width 0: not looked for yet)
+};
+std::mutex& g_sent_lock = *new std::mutex;  // (never destroyed, as g_cpu_lock)
+std::vector<Sent> g_sent;                   // oldest first
+uint64_t g_sent_serial = 0;
+std::atomic<bool> g_any_sent{false};
+constexpr size_t kMostSent = 64;  // (frames that are never drawn leave theirs behind: the oldest go)
+
+// The transfers told since the last frame: which took a copy's memory as the copy found it. (The decoder's thread, which g_copies is.)
+void look_for_sent(Frame& frame) {
+    if (!g_any_sent.load(std::memory_order_acquire)) return;
+    std::lock_guard l(g_sent_lock);
+    std::erase_if(g_sent, [&](Sent& s) {
+        if (s.width || !s.ready(s.given)) return false;
+        const auto it = g_copies.find(s.address);
+        if (it == g_copies.end()) return true;
+        const CopyEntry& c = it->second;
+        const uint32_t bytes = bits_bytes(c.bits, c.width, c.height);
+        if (!c.bits || !c.width || !c.height || c.stride != bits_bytes(c.bits, c.width, 1) || bytes > s.bytes || hash_bytes(s.kept, bytes) != c.ram) return true;
+        s.format = c.format, s.width = c.width, s.height = c.height, s.bytes = bytes;
+        frame.fetches.push_back({s.serial, c.id, c.width, c.height});
+        static bool said = false;
+        if (!said) said = true, rt::log("textures: the EFB copy at %08X (%ux%u, copy format %X), which the game sends to the audio RAM, is read back for it", s.address, c.width, c.height, c.format);
+        return false;
+    });
+    g_any_sent.store(!g_sent.empty(), std::memory_order_release);
+}
+bool overlaps(const Sent& s, const uint8_t* kept, uint32_t bytes) { return s.kept < kept + bytes && kept < s.kept + s.bytes; }
+}  // namespace
+
+void copy_sent(uint32_t address, uint32_t bytes, uint8_t* kept, bool (*ready)(uint64_t), uint64_t given) {
+    if (!g_any_gpu_copies.load(std::memory_order_acquire) || !bytes) return;
+    std::lock_guard l(g_sent_lock);
+    if (g_sent.size() >= kMostSent) g_sent.erase(g_sent.begin());
+    g_sent.push_back({++g_sent_serial, address & 0x03FFFFFFu, bytes, kept, ready, given, 0, 0, 0});
+    g_any_sent.store(true, std::memory_order_release);
+}
+void sent_over(const uint8_t* kept, uint32_t bytes) {
+    if (!g_any_sent.load(std::memory_order_acquire)) return;
+    std::lock_guard l(g_sent_lock);
+    std::erase_if(g_sent, [&](const Sent& s) { return overlaps(s, kept, bytes); });
+}
+bool copy_on_its_way(const uint8_t* kept, uint32_t bytes) {
+    if (!g_any_sent.load(std::memory_order_acquire)) return false;
+    std::lock_guard l(g_sent_lock);
+    return std::any_of(g_sent.begin(), g_sent.end(), [&](const Sent& s) { return s.width && overlaps(s, kept, bytes); });
+}
+void copy_fetched(const CopyFetch& fetch, const uint8_t* rgba) {
+    std::lock_guard l(g_sent_lock);
+    const auto it = std::find_if(g_sent.begin(), g_sent.end(), [&](const Sent& s) { return s.serial == fetch.serial; });
+    if (it == g_sent.end()) return;  // (written over since)
+    if (rgba) encode_copy(it->format, rgba, it->width, it->height, it->kept);
+    g_sent.erase(it);
+}
+void encode_copy(uint32_t format, const uint8_t* rgba, uint32_t width, uint32_t height, uint8_t* out) {
+    const uint32_t bits = copy_bits(format);
+    if (!bits) return;
+    const Tile tile = tile_of(bits);
+    const auto top = [](uint32_t byte, unsigned n) { return byte >> (8 - n); };
+    for (uint32_t ty = 0; ty < height; ty += tile.height)
+        for (uint32_t tx = 0; tx < width; tx += tile.width, out += tile.bytes)
+            for (uint32_t i = 0; i < tile.width * tile.height; ++i) {
+                // (Past the picture's edge, in its last tiles: its last texel again.)
+                const uint32_t x = std::min(tx + i % tile.width, width - 1), y = std::min(ty + i / tile.width, height - 1);
+                const uint8_t* const p = rgba + (size_t(y) * width + x) * 4;
+                const uint32_t r = p[0], g = p[1], b = p[2], a = p[3];
+                uint32_t v = 0;
+                switch (format & 0xFF) {
+                    case 0:  // I4: two texels a byte, the left one high
+                        if (i % 2 == 0) out[i / 2] = uint8_t(top(r, 4) << 4);
+                        else out[i / 2] = uint8_t(out[i / 2] | top(r, 4));
+                        continue;
+                    case 2: out[i] = uint8_t(top(a, 4) << 4 | top(r, 4)); continue;  // IA4
+                    case 4: v = top(r, 5) << 11 | top(g, 6) << 5 | top(b, 5); break;
+                    case 5:
+                        v = a >= 224 ? 0x8000u | top(r, 5) << 10 | top(g, 5) << 5 | top(b, 5)
+                                     : top(a, 3) << 12 | top(r, 4) << 8 | top(g, 4) << 4 | top(b, 4);
+                        break;
+                    case 6:
+                        out[2 * i] = p[3], out[2 * i + 1] = p[0], out[32 + 2 * i] = p[1], out[32 + 2 * i + 1] = p[2];
+                        continue;
+                    case 3: case 11: case 12: v = a << 8 | r; break;  // IA8, and the pairs of channels sampled as it
+                    default: out[i] = p[0]; continue;                 // the eight-bit ones, sampled as I8
+                }
+                out[2 * i] = uint8_t(v >> 8), out[2 * i + 1] = uint8_t(v);
+            }
+}
+
 // ---- the EFB's depth as the CPU peeks it (texture.hpp)
 //
 // A frame or two stale, on purpose: the console's game reads the Z the GPU has just drawn (it
@@ -1867,6 +1963,7 @@ void bound_cache(Frame& frame) {
 }
 
 void textures_end_frame(Frame& frame) {
+    look_for_sent(frame);
     packs_end_frame(frame);
     ++g_frame;
     if (!watching()) g_hashed.clear();

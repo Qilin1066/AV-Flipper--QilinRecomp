@@ -15,6 +15,7 @@ Nothing has been released. All four games run and play in scripted tests on Wind
 - The Android app compiles several files at once, as many as the phone's cores and free memory allow, and says once what a disc it can't use is.
 - The Android APK is always signed, so that it installs: with the release key, or as a test build with the building computer's own.
 - A wide picture and pictures between frames for all four games. The F-Zero games' own 16:9 picture is used from 16:9 on.
+- F-Zero GX's staff roll shows the pictures of a cup's races.
 - Sound at the console's true rates (48042.7 and 32028.5 Hz).
 - A slow host drive makes a load longer instead of stopping the game.
 - F-Zero AX's arcade hardware: coins, licence cards, the test menu and the rankings (`docs/triforce.md`).

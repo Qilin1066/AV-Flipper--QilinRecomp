@@ -79,6 +79,27 @@ unsigned copies_missed_by_cpu();
 // Waits that found a copy not yet in memory, and their time in all (for the log).
 void cpu_copy_waits(uint64_t& waits, uint64_t& ns);
 
+// ---- EFB copies the game sends on to the audio RAM
+//
+// A larger copy stays on the GPU, so what a transfer into the audio RAM takes from under it is
+// what the memory held before (F-Zero GX keeps a picture of each race of a cup there, for the
+// staff roll: black). Such a transfer is told here; if what it took is still what the copy found
+// under it, the copy is read back with the next frame and its bytes go over the ones taken, a few
+// frames later. Nothing waits for it.
+//
+// The game's thread: `bytes` from `address` (physical, MEM1) are now at `kept`, which lasts as long
+// as the program. The copies made before it are known once `ready(given)`.
+void copy_sent(uint32_t address, uint32_t bytes, uint8_t* kept, bool (*ready)(uint64_t), uint64_t given);
+// The game's thread: `bytes` at `kept` are about to be written: what was still to come there won't.
+void sent_over(const uint8_t* kept, uint32_t bytes);
+// Whether a copy known to be read back for a place in them hasn't come yet.
+bool copy_on_its_way(const uint8_t* kept, uint32_t bytes);
+// The renderer: the copy a CopyFetch asked for (width x height, 4 bytes a texel, as sampled; null: it
+// couldn't be read).
+void copy_fetched(const CopyFetch& fetch, const uint8_t* rgba);
+// A copy's bytes in memory, from its texels as sampled: `format` as Copy::format.
+void encode_copy(uint32_t format, const uint8_t* rgba, uint32_t width, uint32_t height, uint8_t* out);
+
 // ---- the EFB's depth as the CPU peeks it (GXPeekZ, gpu.cpp)
 //
 // The console's CPU reads the EFB's Z itself (is a light hidden by what is in front of it?). Here the renderer keeps a frame's depth where the CPU can read it, at the console's

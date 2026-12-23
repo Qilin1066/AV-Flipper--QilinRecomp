@@ -341,6 +341,14 @@ struct Copy {
     bool clamp_top, clamp_bottom;
 };
 
+// A texture copy the game sent on to the audio RAM (texture.hpp's copy_sent): read back at the
+// console's resolution at the frame's end.
+struct CopyFetch {
+    uint64_t serial;         // which request
+    int32_t texture;         // the copy's id
+    uint32_t width, height;  // in texels, at the console's resolution
+};
+
 // A texture decoded from guest memory, mip levels one after another.
 struct Texture {
     int32_t id;
@@ -523,6 +531,7 @@ struct Frame {
     std::vector<Compose> composes;
     std::vector<Packet> packets;
     std::vector<Texture> textures;  // new this frame
+    std::vector<CopyFetch> fetches; // copies read back at its end, before `released` go
     std::vector<int32_t> released;  // texture ids no longer used
     bool alpha_target = true;       // the EFB has alpha (RGBA6_Z24)
     bool captured = false;          // the frame AVF_DFF captured (main.cpp saves our picture of it)
@@ -539,7 +548,7 @@ struct Frame {
     void clear() {
         vertices.clear(), small.clear(), tiny.clear(), ground.clear(), lit.clear(), indices.clear(), states.clear(), draws.clear(), copies.clear(), composes.clear(), packets.clear();
         state_info.clear(), loads.clear(), views.clear();
-        textures.clear(), released.clear();
+        textures.clear(), fetches.clear(), released.clear();
         alpha_target = true;
         captured = false;
         foretold = confirming = false;
