@@ -5,6 +5,7 @@
 //   flat_mode()                     whether the game shows flat pictures now, which stay 4:3
 //   together()                      whether its flat parts must keep to each other now (hud.hpp)
 //   line_heights()                  hud::set_line_heights, with one view on the screen
+//   targets()                       whether it draws targets under the HUD's camera now (hud::set_models_follow)
 //   scene_camera()                  the camera game_SceneProjection uses
 //   own_camera(lr)                  whether game_Perspective's caller makes a camera of its own, 4:3
 //   hud_model(lr)                   whether game_DrawModel's caller draws a part of the HUD
@@ -101,6 +102,7 @@ struct MonkeyBallCameras {
             const bool split = peek_float(camera + G::kWidth) < 1.0f || peek_float(camera + G::kHeight) < 1.0f;
             hud::set_line_heights(split ? 2.0f : G::line_heights());
             hud::set_together(G::together());
+            hud::set_models_follow(G::targets());
         }
         widen(camera);
         qilin::rt::wrapped(place)(c);
@@ -281,7 +283,7 @@ struct MonkeyBallCameras {
         static std::vector<qilin::rt::Provided> at;  // (the running build's addresses)
         hud::set_flat_cameras(true);
         hud::set_keeps_pictures(true);
-        hud::set_line_gap(0.1f);  // "FLOOR 1" and "STAGE 1", each letter a sprite, are one line
+        hud::set_line_gap(0.12f);  // "FLOOR 1" and "STAGE 1", each letter a sprite, are one line, and "HOLE" and its "1"
         interp::set_scene_depth(400.0f);  // units: about a stage across, where the far plane is 20000
         return build::resolve_hooks(kHooks, at);
     }

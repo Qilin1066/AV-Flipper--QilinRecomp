@@ -5,6 +5,7 @@
 //   view_frustum(lr)   whether game_ViewFrustum's caller makes the culling planes of one
 //   layout_mode(lr)    whether game_PictureMode's caller lays the HUD out by it
 //   kModels            the matrix loads that draw a model, and the register that has it (interp.hpp)
+//   kSprites           those that draw a jet's sprites (interp::set_sprites)
 //   flat_scene(n)      whether scene n (game_Scene) is drawn for a 4:3 picture only
 //   detail(lr)         whether game_LensTangent's caller chooses a model's detail, or whether a small
 //                      thing is drawn, by its size on the screen
@@ -147,6 +148,7 @@ struct FZeroCameras {
         hud::set_panes(true);
         hud::set_keeps_pictures(true);
         mtxtag::set_sites(G::kModels);
+        interp::set_sprites(G::kSprites);
         interp::set_scene_depth(4000.0f);  // units: machines move some tens a frame, where the far plane is 90000
         return build::resolve_hooks(kHooks, at);
     }

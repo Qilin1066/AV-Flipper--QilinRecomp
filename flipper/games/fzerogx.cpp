@@ -12,6 +12,8 @@ struct Cameras {
         {0x81B5C6E0u, 31}, {0x81B5C86Cu, 31},                             // a model, if it is in view
         {0x81B5CD48u, 27, 8}, {0x81B5CE6Cu, 27, 8}, {0x81B5CFA0u, 27, 8},  // one put off to be sorted
     };
+    // The sprites of a machine's jets: a cross, a trail, a glow, a line (interp::set_sprites).
+    static constexpr uint32_t kSprites[] = {0x81BA5BE8u, 0x81BA5794u, 0x81B5E438u, 0x81B5EAB0u};
     // game_SetLens for a race view.
     static bool view_lens(uint32_t lr) {
         switch (lr) {

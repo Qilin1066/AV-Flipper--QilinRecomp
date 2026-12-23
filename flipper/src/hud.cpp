@@ -72,6 +72,7 @@ constexpr float kFills = 0.9f;     // of the view's width: not a part of the HUD
 constexpr float kTouches = 0.03f;  // of the view's width: draws this near each other are one thing
 std::atomic<float> g_line_gap{kTouches};  // set_line_gap
 std::atomic<float> g_line_heights{1e9f};  // set_line_heights
+std::atomic<bool> g_models_follow{false};  // set_models_follow
 std::atomic<bool> g_together{false};  // set_together
 std::atomic<bool> g_keeps_pictures{false};  // set_keeps_pictures
 std::atomic<bool> g_panes{false};  // set_panes
@@ -175,6 +176,7 @@ void set_shown_sink(void (*sink)(uint64_t, float)) { g_shown.store(sink, std::me
 void set_follows_world(bool (*source)(const gx::Frame&, const gx::Draw&)) { g_follows.store(source, std::memory_order_relaxed); }
 void set_screen_space(bool (*source)(const gx::Draw&)) { g_screen.store(source, std::memory_order_relaxed); }
 void set_line_gap(float share) { g_line_gap.store(share, std::memory_order_relaxed); }
+void set_models_follow(bool on) { g_models_follow.store(on, std::memory_order_relaxed); }
 void set_line_heights(float times) { g_line_heights.store(times, std::memory_order_relaxed); }
 void set_together(bool on) { g_together.store(on, std::memory_order_relaxed); }
 void set_keeps_pictures(bool on) { g_keeps_pictures.store(on, std::memory_order_relaxed); }
@@ -388,7 +390,7 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
         }
         if (copied) continue;
         const auto follows = g_follows.load(std::memory_order_relaxed);
-        fl.follows = follows && follows(f, d);
+        fl.follows = (follows && follows(f, d)) || (s.projection[3][3] != 1.0f && g_models_follow.load(std::memory_order_relaxed));
         flats.push_back(fl);
     }
     if (flats.empty()) return;
@@ -414,8 +416,17 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
             if (shared < 0.5f * std::min(ha, hb) || !(shared > 0) || std::max(ha, hb) > line_heights * std::min(ha, hb)) continue;
             // (Kept outside the view, waiting to be moved in: pulled in with what it doesn't touch, it would show.)
             const bool outside = a.x1 <= a.left || a.x0 >= a.right || b.x1 <= b.left || b.x0 >= b.right;
-            const float gap = outside ? std::min(line_gap, kTouches) : line_gap;
-            if (std::max(a.x0, b.x0) - std::min(a.x1, b.x1) > gap * (a.right - a.left)) continue;
+            const float between = std::max(a.x0, b.x0) - std::min(a.x1, b.x1);
+            // The game's own gap (set_line_gap) is for the letters of a word, each a sprite, and the words of
+            // a line: a space or so apart, and two letters (neither much wider than high) of like heights,
+            // or things with one top and one bottom ("HOLE", one picture, and its "1"). A number far along
+            // from its label, or a box beside a word, is another thing.
+            const auto letter = [](const Flat& q) { return q.x1 - q.x0 <= 1.5f * (q.y1 - q.y0); };
+            const float high = std::max(ha, hb);
+            const bool lined_up = std::max(std::fabs(a.y0 - b.y0), std::fabs(a.y1 - b.y1)) <= 0.1f * high;
+            const bool letters = between <= 2.0f * high && (lined_up || (letter(a) && letter(b) && high <= 1.5f * std::min(ha, hb)));
+            const float gap = outside || !letters ? std::min(line_gap, kTouches) : line_gap;
+            if (between > gap * (a.right - a.left)) continue;
             part[root(i)] = root(j);
         }
     thread_local std::vector<float> x0, x1, y0, y1;
@@ -521,7 +532,7 @@ float place(gx::Frame& f) {
         if (has_scene(f, w) || kept.drawn(f)) {
             shown = w;
             // (Stretched, only marks that follow the scene are placed, and the insets.)
-            if (p != Place::stretched || g_follows.load(std::memory_order_relaxed) || insets) squeeze(f, w, p, across, down);
+            if (p != Place::stretched || g_follows.load(std::memory_order_relaxed) || g_models_follow.load(std::memory_order_relaxed) || insets) squeeze(f, w, p, across, down);
         } else {
             narrow(f, w);
         }

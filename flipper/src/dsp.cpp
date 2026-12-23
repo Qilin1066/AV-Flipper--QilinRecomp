@@ -594,10 +594,15 @@ uint64_t g_stream_t0 = 0, g_stream_samples = 0;  // the samples of the stream's 
 
 bool dma_on() { return (g_dma_control & 0x8000) != 0; }
 
+// Now, for what the game asks or tells the stream: never past the end of the DMA buffer playing. Where
+// the DMA is behind, poll() has yet to say whether it catches up or the time is lost (a stall); a
+// stream made further would play on for that long before the next stop or start was heard.
+uint64_t stream_now() { return dma_on() ? std::min(time_base(), dma_end()) : time_base(); }
+
 // AVF_AUDIO_TRACE: what the game did to the stream, and where in the sound played.
 void trace_stream(const char* what, uint32_t a, uint32_t b = 0) {
     if (!g_trace) return;
-    const uint64_t now = time_base();
+    const uint64_t now = stream_now();
     dsp::trace::stream(what, a, b, g_stats.frames + (dma_on() && now > g_dma_t0 ? frames_in(now - g_dma_t0, g_dma_rate) : 0));
 }
 
@@ -793,7 +798,7 @@ void dsp_write16(Cpu& c, uint32_t off, uint16_t v) {
             g_control = static_cast<uint16_t>((g_control & 0x0200) | (v & 0x0150) | (g_control & kFlags & ~v));
             const uint16_t ucode = microcode_control_write(v) & kMicrocodeBits;
             if (v & kReset) {
-                stream_advance(time_base());
+                stream_advance(stream_now());
                 g_dma_control = 0;
             }
             g_control = static_cast<uint16_t>((g_control & ~kMicrocodeBits) | ucode);
@@ -804,7 +809,7 @@ void dsp_write16(Cpu& c, uint32_t off, uint16_t v) {
         case 0x32: g_dma_source = (g_dma_source & 0xFFFF0000u) | (v & 0xFFE0); return;
         case 0x36: {
             const bool was = dma_on();
-            stream_advance(time_base());
+            stream_advance(stream_now());
             g_dma_control = v;
             if (!was && dma_on()) {  // starts with the source as it is now; asks for the next at once
                 g_dma_current = g_dma_source;
@@ -877,7 +882,7 @@ void ai_write(Cpu& c, uint32_t a, uint32_t v, unsigned size) {
     switch (a & 0x1F) {
         case 0x00: {
             ai_check();  // (the time until now by the old settings)
-            stream_advance(time_base());
+            stream_advance(stream_now());
             if (g_trace && ((v ^ g_ai_control) & 0x42)) dsp::trace::event("AI control written (rates changed)", v);
             const uint32_t counter = ai_counter();
             if (((v ^ g_ai_control) & 3) && g_stream_used) trace_stream("clock (bit 0 runs, bit 1 48 kHz)", v & 3);
@@ -889,9 +894,9 @@ void ai_write(Cpu& c, uint32_t a, uint32_t v, unsigned size) {
             if (rate != g_dma_rate) {
                 g_dma_rate = rate;
                 rt::log("audio: DMA rate %u Hz", rate);
-                stream_align(time_base());
+                stream_align(stream_now());
             } else if (stream_rate != ai_stream_rate()) {
-                stream_clock_restart(time_base());
+                stream_clock_restart(stream_now());
                 g_stream_mixer.restart(ai_stream_rate(), g_dma_rate);
             }
             ai_check();
@@ -900,7 +905,7 @@ void ai_write(Cpu& c, uint32_t a, uint32_t v, unsigned size) {
         }
         case 0x04:
             if (v != g_ai_volume) trace_stream("volume (right, left)", v);
-            stream_advance(time_base());
+            stream_advance(stream_now());
             g_ai_volume = v;
             return;
         case 0x08:
@@ -1022,39 +1027,39 @@ void disc_stream_prepare(uint32_t disc_offset, uint32_t bytes) {
         stream_clock_restart(dma_on() ? g_dma_t0 : time_base());
         g_stream_mixer.restart(ai_stream_rate(), g_dma_rate);
     }
-    stream_advance(time_base());
+    stream_advance(stream_now());
     trace_stream(g_stream.playing() ? "next track (disc offset, bytes)" : "track (disc offset, bytes)", disc_offset, bytes);
     g_stream.prepare(disc_offset, bytes);
 }
 void disc_stream_expect(uint32_t disc_offset, uint32_t bytes) {
     if (!bytes || ((disc_offset | bytes) & (DiscStream::kBlock - 1))) return;  // (disc_stream_prepare says so)
-    stream_advance(time_base());
+    stream_advance(stream_now());
     g_stream.expect(disc_offset, bytes);
 }
 void disc_stream_stop_at_end() {
     trace_stream("stop at the end, of", g_stream.track_start());
-    stream_advance(time_base());
+    stream_advance(stream_now());
     g_stream.stop_at_end();
 }
 void disc_stream_cancel() {
-    stream_advance(time_base());
+    stream_advance(stream_now());
     trace_stream("cancel at", g_stream.address(), g_stream.playing());
     g_stream.cancel();
 }
 bool disc_stream_playing() {
-    stream_advance(time_base());
+    stream_advance(stream_now());
     return g_stream.playing();
 }
 uint32_t disc_stream_address() {
-    stream_advance(time_base());
+    stream_advance(stream_now());
     return g_stream.address();
 }
 uint32_t disc_stream_start() {
-    stream_advance(time_base());
+    stream_advance(stream_now());
     return g_stream.track_start();
 }
 uint32_t disc_stream_length() {
-    stream_advance(time_base());
+    stream_advance(stream_now());
     return g_stream.track_length();
 }
 bool disc_stream_ready() { return g_stream.bytes.ready(); }

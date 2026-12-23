@@ -279,11 +279,40 @@ constexpr float kJump = 1.0f / 128.0f;
 constexpr float kSpot = 1.0f / 32.0f;     // units: this near is the same spot (what taking the view off rounds by, and more)
 constexpr float kTurned = 0.5f;           // the likeness (Blender::pair) after a turn of 75 degrees
 constexpr float kStandsStill = 0.9999f;   // and after one of 1 degree
+std::span<const uint32_t> g_sprites;     // set_sprites
 std::atomic<float> g_scene_depth{0.0f};  // set_scene_depth: where a game's far plane says nothing of its scenes
 // The depth those shares are of, given a view's far plane (0: not known).
 float depth_of(float far_z) {
     const float scene = g_scene_depth.load(std::memory_order_relaxed);
     return scene > 0.0f && far_z > 0.0f ? scene : far_z;
+}
+
+// Each sprite's middle, by its load; empty where the game has said of none.
+void Blender::middles(const gx::Frame& f, std::vector<Middle>& out) {
+    out.clear();
+    if (g_sprites.empty()) return;
+    out.resize(f.loads.size());
+    const auto sprite = [&](uint32_t load) {
+        return load < f.loads.size() && std::any_of(g_sprites.begin(), g_sprites.end(), [&](uint32_t lr) { return f.loads[load].tag == ((lr & ~3u) | 2u); });
+    };
+    for (const gx::Draw& d : f.draws) {
+        if (d.state >= f.state_info.size()) continue;
+        const uint32_t load = f.state_info[d.state].load[0];
+        if (!sprite(load)) continue;
+        Middle& m = out[load];
+        const auto add = [&](const auto& vertices) {
+            for (uint32_t i = 0; i < d.index_count; ++i) {
+                const auto& v = vertices[d.direct ? d.first_index + i : f.indices[d.first_index + i]];
+                for (int k = 0; k < 3; ++k) m.at[k] += v.pos[k];
+            }
+            m.corners += d.index_count;
+        };
+        if (d.pipeline.small_vertices == gx::kLayoutGround) add(f.ground);
+        else if (d.pipeline.small_vertices == gx::kLayoutLit) add(f.lit);
+        else if (d.pipeline.small_vertices == gx::kLayoutTiny) add(f.tiny);
+        else if (d.pipeline.small_vertices) add(f.small);
+        else add(f.vertices);
+    }
 }
 
 bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
@@ -373,8 +402,9 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
     // one model standing still find themselves exactly. Nothing pairs beyond a jump (below).
     // Matrices drawn on the screen (mtxtag::on_screen: the game's 2D through the perspective)
     // are left as loaded.
-    const auto keys_of = [](const gx::Frame& f, std::vector<Key>& keys, std::vector<float>& models) {
+    const auto keys_of = [](const gx::Frame& f, std::vector<Key>& keys, std::vector<float>& models, std::vector<Middle>& mids) {
         keys.clear();
+        middles(f, mids);
         models.resize(12 * f.loads.size());
         for (size_t i = 0; i < f.loads.size(); ++i) {
             const gx::Load& l = f.loads[i];
@@ -382,7 +412,13 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
             keys.push_back({(uint64_t(l.tag) << 32) | l.id, l.slot, uint32_t(i)});
             float inverse[12];
             invert_rigid(f.views[l.view].m, inverse);
-            multiply(inverse, l.mv, models.data() + 12 * i);
+            float* m = models.data() + 12 * i;
+            multiply(inverse, l.mv, m);
+            if (mids.empty() || mids[i].corners == 0) continue;
+            Middle& mid = mids[i];  // (so far the corners' sum, in the sprite's own axes)
+            float at[3];
+            for (int r = 0; r < 3; ++r) at[r] = (m[4 * r] * mid.at[0] + m[4 * r + 1] * mid.at[1] + m[4 * r + 2] * mid.at[2]) / float(mid.corners);
+            for (int r = 0; r < 3; ++r) mid.at[r] = at[r];
         }
         std::sort(keys.begin(), keys.end(), [](const Key& a, const Key& b) {
             return a.key != b.key ? a.key < b.key : a.slot != b.slot ? a.slot < b.slot : a.index < b.index;
@@ -390,12 +426,12 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
     };
     // (The older frame was the newer one of the pair before, as a rule: its keys are those.)
     if (prev.serial == keyed_serial_ && cur_models_.size() == 12 * prev.loads.size()) {
-        std::swap(prev_keys_, cur_keys_), std::swap(prev_models_, cur_models_), std::swap(prev_still_, cur_still_);
+        std::swap(prev_keys_, cur_keys_), std::swap(prev_models_, cur_models_), std::swap(prev_still_, cur_still_), std::swap(prev_middles_, cur_middles_);
     } else {
-        keys_of(prev, prev_keys_, prev_models_);
+        keys_of(prev, prev_keys_, prev_models_, prev_middles_);
         prev_still_.clear();
     }
-    keys_of(cur, cur_keys_, cur_models_);
+    keys_of(cur, cur_keys_, cur_models_, cur_middles_);
     keyed_serial_ = cur.serial;
     prev_still_.resize(prev.loads.size(), 0);
     cur_still_.assign(loads, 0);
@@ -422,6 +458,12 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
         for (const int k : {0, 1, 2, 4, 5, 6, 8, 9, 10}) ab += a[k] * b[k], aa += a[k] * a[k], bb += b[k] * b[k];
         const float both = std::sqrt(aa * bb);
         return both > 0 ? ab / both : 1.0f;
+    };
+    const auto is_sprite = [&](uint32_t load) { return load < cur_middles_.size() && cur_middles_[load].corners != 0; };
+    const auto middles_apart2 = [&](uint32_t c, uint32_t p) {
+        float d = 0;
+        for (int k = 0; k < 3; ++k) d += (cur_middles_[c].at[k] - prev_middles_[p].at[k]) * (cur_middles_[c].at[k] - prev_middles_[p].at[k]);
+        return d;
     };
     // Which of a kind stand on one spot, as the first of them (its place among them).
     const auto spots = [&](const std::vector<Key>& keys, size_t first, size_t count, const auto& model, const auto& view, std::vector<uint32_t>& out) {
@@ -474,8 +516,10 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
                     // tick later is another copy. (One already turning, or not seen before, turns.)
                     const bool here = own <= kSpot * kSpot, mirrored = side * handedness(m0) < 0;
                     if (mirrored && !here) continue;
-                    const float like = mirrored ? -1.0f : likeness(m1, m0);
-                    const bool other = mirrored || (here && like < kTurned && prev_still_[pj]);
+                    // (Sprites about one point: by how far each is from there, which hardly changes in a tick
+                    // where the point goes along with them, further than one jet is from the next.)
+                    const float like = mirrored ? -1.0f : is_sprite(ci) ? 1.0f - middles_apart2(ci, pj) : likeness(m1, m0);
+                    const bool other = mirrored || (here && !is_sprite(ci) && like < kTurned && prev_still_[pj]);
                     // Those on one spot are all as far from another: then the most alike.
                     const float d = here ? 0.0f : apart2(cur_model(cur_keys_[c + cur_spot_[i]].index), prev_model(prev_keys_[p + prev_spot_[j]].index));
                     candidates_.push_back({d, like, uint32_t(i), uint32_t(j), other});
@@ -508,10 +552,18 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
                 const uint32_t pj = prev_keys_[p + match_[i]].index;
                 const float* m0 = prev_models_.data() + 12 * size_t(pj);
                 cur_still_[ci] = likeness(m1, m0) > kStandsStill;
-                from_parts(parts_of(m0), pr.from), from_parts(parts_of(m1), pr.to);
-                if (pr.from.rigid && pr.to.rigid) pr.arc = arc_of(pr.from.q, pr.to.q);
-                std::memcpy(pr.from.m, m0, sizeof pr.from.m);
+                float was[12];
+                std::memcpy(was, m0, sizeof was);
                 std::memcpy(pr.mv0, prev.loads[pj].mv, sizeof pr.mv0);
+                if (is_sprite(ci) && prev_middles_[pj].corners == cur_middles_[ci].corners) {
+                    // The newer frame's corners are drawn: moved to where the older one's middle was.
+                    // (Of another number of corners, a trail that grew: as the matrix was.)
+                    for (int k = 0; k < 3; ++k) was[4 * k + 3] += prev_middles_[pj].at[k] - cur_middles_[ci].at[k];
+                    multiply(prev.views[prev.loads[pj].view].m, was, pr.mv0);
+                }
+                from_parts(parts_of(was), pr.from), from_parts(parts_of(m1), pr.to);
+                if (pr.from.rigid && pr.to.rigid) pr.arc = arc_of(pr.from.q, pr.to.q);
+                std::memcpy(pr.from.m, was, sizeof pr.from.m);
                 pr.prev = pj;
                 pr.how = 1;
                 ++counts_.paired;
@@ -1074,6 +1126,7 @@ constexpr double kTickNs = 1e9 * 1.001 / 60.0;  // the game's tick: NTSC's 59.94
 // frame's loads paired at 120 Hz, the title and the stage's opening scenes looked at).
 bool supported() { return mtxtag::installed(); }
 void set_scene_depth(float depth) { g_scene_depth.store(depth, std::memory_order_relaxed); }
+void set_sprites(std::span<const uint32_t> callers) { g_sprites = callers; }
 void set_frame_rate(FrameRate rate, double present_hz) {
     g_rate.store(uint8_t(rate), std::memory_order_relaxed);
     g_display_hz.store(present_hz, std::memory_order_relaxed);

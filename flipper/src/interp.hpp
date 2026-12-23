@@ -108,6 +108,12 @@ double phase(uint64_t arrived_ns, uint64_t now_ns);
 // far beyond the scene in some games.
 void set_scene_depth(float depth);
 
+// The return addresses of the matrix loads under which a game draws sprites whose corners it makes
+// itself each frame, about a point that isn't the sprite's (F-Zero's jets: about one near the camera).
+// Such a sprite pairs and moves by the middle of its corners. From its hooks, before it starts; they
+// must last.
+void set_sprites(std::span<const uint32_t> callers);
+
 // Whether state `state` of `f` draws the 3D scene (FSR 3's, renderer.cpp): a perspective
 // projection (the HUD and menus are orthographic).
 bool scene_state(const gx::Frame& f, size_t state);
@@ -232,6 +238,12 @@ private:
     };
     std::vector<Key> prev_keys_, cur_keys_;
     std::vector<float> prev_models_, cur_models_;  // each keyed load's own matrix (the view taken off), twelve floats a load
+    struct Middle {  // a sprite's (set_sprites): the mean of its corners from its matrix's place, in the world
+        float at[3] = {};
+        uint32_t corners = 0;  // 0: not a sprite
+    };
+    static void middles(const gx::Frame& f, std::vector<Middle>& out);
+    std::vector<Middle> prev_middles_, cur_middles_;
     uint64_t keyed_serial_ = ~uint64_t{0};         // the frame cur_keys_ and cur_models_ are of (gx::Frame::serial)
     std::vector<uint8_t> prev_still_, cur_still_;  // each load: not turned by the tick that ended at its frame (0: turned, or not known)
     struct Candidate {

@@ -311,6 +311,52 @@ void rolling_balls() {
     for (int i = 0; i < 4; ++i) right = right && std::fabs(out[size_t(i)].posmtx[0][3] - (1.2f * float(3 - i) + 0.1f)) < 1e-5f;
     check(right, "four balls close together, the way about swapped between neighbours, keep their partners");
 }
+// Sprites whose corners the game makes about a point of its own (a machine's jets, about one near the
+// camera): each is half way between its own places, however that point moved.
+void sprites() {
+    static constexpr uint32_t kCallers[] = {0x80002000u};
+    struct Quad {
+        float x, y;
+        int corners;
+    };
+    const auto frame = [](gx::Frame& f, float point, std::initializer_list<Quad> quads) {
+        add_view(f);
+        for (const Quad& q : quads) {  // (x, y: the middle, in the world)
+            add_model(f, 0, point);
+            f.loads.back().tag = kCallers[0] | 2u;
+            gx::Draw d{};
+            d.state = uint32_t(f.states.size() - 1);
+            d.direct = true, d.first_index = uint32_t(f.vertices.size()), d.index_count = uint32_t(q.corners);
+            for (int i = 0; i < q.corners; ++i) {
+                gx::Vertex v{};
+                v.pos[0] = q.x - point + (i & 1 ? 0.1f : -0.1f), v.pos[1] = q.y + (i & 2 ? 0.1f : -0.1f);
+                f.vertices.push_back(v);
+            }
+            f.draws.push_back(d);
+        }
+    };
+    // Two jets half a unit apart, about a point that goes 1 along with them; the second drawn first now.
+    // And a trail that grew: as its matrix.
+    gx::Frame prev, cur;
+    frame(prev, 1.0f, {{3, 0, 4}, {3.5f, 0, 4}}), frame(cur, 2.0f, {{4.5f, 0.2f, 4}, {4, 0.2f, 4}});
+    prev.serial = 50, cur.serial = 51;
+    interp::set_sprites(kCallers);
+    interp::Blender b;
+    b.pair(prev, cur);
+    auto out = blended(b, cur, 0.5f, "sprites");
+    const auto middle = [&](size_t i, int axis, float own) { return out[i].posmtx[axis][3] + own; };
+    check(b.counts().paired == 2 && std::fabs(middle(1, 0, 2.0f) - 3.5f) < 1e-5f && std::fabs(middle(1, 1, 0.2f) - 0.1f) < 1e-5f, "a sprite is half way between its own places");
+    check(std::fabs(middle(0, 0, 2.5f) - 4.0f) < 1e-5f, "and each jet finds itself, whatever the order and however far both went");
+    out = blended(b, cur, 0.0f, "sprites at the older frame");
+    check(std::fabs(middle(0, 0, 2.5f) - 3.5f) < 1e-5f && std::fabs(middle(0, 1, 0.2f)) < 1e-5f, "at phase 0 it is where the older frame had it");
+    gx::Frame grown;
+    grown.serial = 60;
+    frame(grown, 2.0f, {{3, 0.5f, 8}});
+    b.pair(prev, grown);
+    out = blended(b, grown, 0.5f, "a trail that grew");
+    check(b.counts().paired == 1 && std::fabs(out[0].posmtx[0][3] - 1.5f) < 1e-5f, "one of another number of corners moves as its matrix does");
+    interp::set_sprites({});
+}
 }  // namespace
 
 int main() {
@@ -322,6 +368,7 @@ int main() {
     scene_depth();
     turned_copies();
     rolling_balls();
+    sprites();
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;
 }

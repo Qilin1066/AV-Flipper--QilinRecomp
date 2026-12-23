@@ -292,6 +292,17 @@ int main(int argc, char** argv) {
         bool even = played.size() >= stalled_at + 3 * 320;
         for (size_t i = stalled_at; i + 1 < played.size(); i += 2) even &= std::abs(played[i] - (100 + 4080)) <= 1 && std::abs(played[i + 1] - (200 + 4096)) <= 1;
         check(even, "the stream's sound has no hole after a stall");
+        // A stall in which the game asks where the stream is before the DMA's interrupt comes: what it
+        // tells the stream after that is heard in the next buffers, not a stall later.
+        now += ms(150);
+        (void)avf::disc_stream_address();
+        deliver(c);
+        ranges[1].write(c, 0xCC006C04, 0, 4);  // both volumes 0
+        advance(c, ms(15));
+        check(played.back() == 200 && played[played.size() - 2] == 100, "a volume set after a stall is heard at once");
+        ranges[1].write(c, 0xCC006C04, 0x80FF, 4);
+        advance(c, ms(15));
+        check(std::abs(played.back() - (200 + 4096)) <= 1, "and so is the next");
         advance(c, ms(570) - (played.size() - stalled_at) / 320 * ms(5));
         check(avf::disc_stream_start() == 0x8000, "the first track plays to its end");
         advance(c, ms(20));

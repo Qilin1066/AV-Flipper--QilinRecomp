@@ -1413,6 +1413,7 @@ int main(int argc, char** argv) {
             }
         }
         if (!dump.empty() && ++shown % every == 0 && avf::frame_count() >= dump_from) {
+            main_doing("saving a test's pictures (AVF_DUMP)");
             const auto write = [&](const char* name, const std::vector<uint8_t>& px, double phase) {
                 const auto path = dump / name;
                 if (!rt::write_ppm(path, px, dump_w, dump_h, dump_w, dump_h))

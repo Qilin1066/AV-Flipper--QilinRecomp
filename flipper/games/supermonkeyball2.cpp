@@ -36,10 +36,17 @@ struct Cameras {
         static const build::Data submode("game_Submode");
         return mode() == kMenus || qilin::rt::peek32(submode()) == kFight;
     }
-    // In the main game the clock in the middle is no part of the score's line.
+    // In the main game the clock in the middle is no part of the score's line, nor in Monkey Shot the
+    // letters of GO, which fall past it.
     static float line_heights() {
         constexpr uint32_t kMainGame = 2;
-        return mode() == kMainGame ? 2.0f : 1e9f;
+        return mode() == kMainGame || targets() ? 2.0f : 1e9f;
+    }
+    // Monkey Shot's enemies, missiles, sights and hits: models before the HUD's camera.
+    static bool targets() {
+        constexpr uint32_t kShot = 0xB0;
+        static const build::Data submode("game_Submode");
+        return qilin::rt::peek32(submode()) == kShot;
     }
     // The stage viewer's (mkb2.main_game.rel, from the pause menu), and Monkey Tennis's three, which it
     // keeps itself (mkb2.tennis.rel); return addresses, the lifter's.

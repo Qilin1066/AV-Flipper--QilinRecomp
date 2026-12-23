@@ -380,13 +380,31 @@ void test_hud() {
         scene("a notice beside a part, by heights", hud::Place::edges, aspect, notice, {{0, 0, "the part, on its own"}, {1, 320, "the notice"}}, 2);
         hud::set_line_heights(1e9f);
         // A word kept outside the view, nearer to a part than the line gap: it stays outside.
-        hud::set_line_gap(0.1f);
+        hud::set_line_gap(0.12f);
         scene("a word outside the view", hud::Place::edges, aspect,
               [](Gx& g) {
                   g.quad(-150, 200, -30, 240);  // 0
                   g.quad(30, 200, 330, 240);    // 1: 60 pixels from it, reaching the middle
               },
               {{0, 0, "the word"}, {1, 320, "the part"}}, 2);
+        // That gap is between letters: "FLOOR 1", each a sprite, is one line. A total far along from its
+        // label isn't (the label stays where it slid in), nor is a box beside a word in one picture.
+        scene("a line of letters", hud::Place::edges, aspect,
+              [](Gx& g) {
+                  g.quad(100, 220, 135, 260), g.quad(137, 220, 172, 260);  // 0, 1
+                  g.quad(230, 220, 260, 260), g.quad(262, 220, 312, 260);
+              },
+              {{0, 320, "its first letter"}, {2, 320, "the word after"}}, 4);
+        scene("a label and its total", hud::Place::edges, aspect,
+              [](Gx& g) {
+                  for (int i = 0; i < 11; ++i) g.quad(float(24 + 19 * i), 110, float(41 + 19 * i), 125);  // 24 to 231
+                  for (int i = 0; i < 4; ++i) g.quad(float(295 + 12 * i), 110, float(307 + 12 * i), 125);
+              },
+              {{0, 0, "the label"}, {10, 0, "its last letter"}, {11, 320, "the total"}}, 15);
+        scene("a word in one picture and its number", hud::Place::edges, aspect, [](Gx& g) { g.quad(106, 135, 391, 194), g.quad(463, 135, 534, 194); },
+              {{0, 320, "the word"}, {1, 320, "its number"}}, 2);
+        scene("a box beside a word", hud::Place::edges, aspect, [](Gx& g) { g.quad(25, 196, 105, 271), g.quad(140, 194, 500, 254); },
+              {{0, 0, "the box"}, {1, 320, "the word"}}, 2);
         hud::set_line_gap(0.03f);
         hud::set_together(true);
         scene("parts kept together", hud::Place::edges, aspect, one_view, {{0, 320, "a part at the left"}, {1, 320, "a part at the right"}, {3, kLeave, "a full-screen fade"}}, 10);
@@ -490,6 +508,18 @@ void test_flat_cameras() {
         hud::set_flat_cameras(true);
         scene("4:3 cameras are the HUD's", hud::Place::edges, aspect, parts,
               {{0, 0, "a 3D part at the left"}, {1, 320, "a 3D part in the middle"}, {2, 640, "a map in its own viewport", true}}, 3);
+        // Targets drawn so, one beside the score: about the middle, wherever they are, and no part of its line.
+        const auto targets = [](Gx& g) {
+            g.quad(30, 100, 200, 130);  // 0: the score
+            g.perspective(4.0f / 3.0f);
+            g.quad(-0.45f, 0.4f, -0.25f, 0.5f, true, -1);  // 1
+            g.quad(-0.9f, -0.5f, -0.7f, -0.3f, true, -1);  // 2
+        };
+        hud::set_models_follow(true);
+        for (const hud::Place place : {hud::Place::edges, hud::Place::stretched})
+            scene("targets under a 4:3 camera", place, aspect, targets,
+                  {{0, place == hud::Place::edges ? 0 : kLeave, "the score"}, {1, 320, "the target beside it"}, {2, 320, "a target at the left"}}, 3);
+        hud::set_models_follow(false);
         hud::set_flat_cameras(false);
         scene("4:3 cameras are cameras", hud::Place::edges, aspect, parts,
               {{0, kLeave, "a 3D part at the left"}, {2, kLeave, "a map in its own viewport"}}, 3);

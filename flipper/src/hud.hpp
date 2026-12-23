@@ -47,11 +47,16 @@ void set_own_shape(float over);
 // Whether what is drawn under the whole screen, but in one player's side of a split one, is placed in
 // that side: for a game that draws some of each player's marks so. Off unless a game asks.
 void set_panes(bool on);
-// How far apart the pieces of one line may be, as a share of the view's width (0.03 unless said).
+// How far apart the letters and words of one line may be, each a sprite, as a share of the view's width (0.03
+// unless said, and never over twice their height). Other pieces of a line are 0.03 apart at most.
 void set_line_gap(float share);
 // How many times taller than another a piece of one line may be (any, unless said): a notice over
 // the middle of a split screen crosses a player's line, and is no part of it.
 void set_line_heights(float times);
+// Whether what is drawn flat in perspective is a scene of its own now (the targets of a shooting game, which
+// it aims at on the 4:3 screen, and their marks): it all stays about the view's middle, whatever the
+// place, and only the orthographic parts are the HUD's.
+void set_models_follow(bool on);
 // Whether the flat parts must keep to each other now (a menu's, which its 3D characters stand in):
 // placed at the edges, they are kept in the middle.
 void set_together(bool on);

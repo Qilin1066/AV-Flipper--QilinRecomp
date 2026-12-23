@@ -24,6 +24,7 @@ struct Cameras {
     }
     static bool together() { return false; }
     static float line_heights() { return 1e9f; }  // any
+    static bool targets() { return false; }
     static bool own_camera(uint32_t) { return false; }
     // The wind's arrow in Monkey Target (mkbe.rel_mini_pilot.rel; the return address, the lifter's).
     static bool hud_model(uint32_t lr) { return lr == 0x81991A54u; }
