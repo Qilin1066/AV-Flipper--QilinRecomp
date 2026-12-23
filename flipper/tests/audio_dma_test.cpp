@@ -372,7 +372,7 @@ int main(int argc, char** argv) {
     // The streamed music's ring, as F-Zero's library keeps it: a look takes out the halves gone through, the
     // next tick fills one. How many halves are filled while they play, long after a gap in the music:
     {
-        const auto late_fills = [](bool guarded, int gap_from, int gap_ticks, bool look_twice) {
+        const auto late_fills = [](bool guarded, int gap_from, int gap_ticks, bool look_twice, uint32_t step = 512) {
             constexpr uint32_t ring = avf::music_ring::kSamples, half = avf::music_ring::kHalf;
             uint32_t place = 0, marker = 0, filled = ring, next = 0;  // `next`: the half to fill, by its first sample
             int late = 0;
@@ -383,7 +383,7 @@ int main(int argc, char** argv) {
                 filled -= std::min(filled, gone);
             };
             for (int tick = 0; tick < 400; ++tick) {
-                place = (place + 512) % ring;
+                place = (place + step) % ring;
                 look(place);
                 if (look_twice && tick == 103) look(place);  // (on the ring's start, the half before not filled again yet)
                 if (tick >= gap_from && tick < gap_from + gap_ticks) continue;
@@ -399,6 +399,10 @@ int main(int argc, char** argv) {
         bool wrong = false, right = true;
         for (int gap = 1; gap < 30; ++gap) wrong |= late_fills(false, 100, gap, false) > 20, right &= late_fills(true, 100, gap, false) == 0;
         check(wrong && right, "after a gap of any length the ring is filled behind the voice again");
+        // F-Zero AX's: the same library and ring, its 44.1 kHz tracks looked at once a frame (735 samples).
+        wrong = false, right = late_fills(true, 0, 0, false, 735) == 0;
+        for (int gap = 1; gap < 30; ++gap) wrong |= late_fills(false, 100, gap, false, 735) > 20, right &= late_fills(true, 100, gap, false, 735) == 0;
+        check(wrong && right, "and at the pace of F-Zero AX's tracks");
     }
     std::puts(failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;

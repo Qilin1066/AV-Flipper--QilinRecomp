@@ -58,6 +58,7 @@
 #include "qilin/host/paths.hpp"
 #include "qilin/path.hpp"
 #include "qilin/rt/file.hpp"
+#include "qilin/rt/report.hpp"
 #include "qilin/rt/system.hpp"
 #include "qilin/rt/thread.hpp"
 #include "shaders.inc"
@@ -967,13 +968,19 @@ struct Renderer::Impl {
     struct Job {
         bool uber;  // the ubershader's pipeline for key.k, or key specialised
         SpecKey key;
+        gx::ShapeWords words{};  // the shape's (specialised): here, so no worker takes the recorder's lock for them
     };
+    // The workers run below every other thread, so one can be put off the CPU while it holds
+    // spec_lock, for as long as busier threads want the cores (Windows lets such a thread wait for
+    // seconds). The drawing thread therefore never waits for that lock while it draws: it hands over
+    // and takes what it can when the lock is free (trade), and looks again at the next frame.
+    std::vector<Job> asks;  // for spec_urgent, and (uber) for the queue's end (main thread)
     std::deque<Job> spec_queue;                                     // to compile
     // Shapes a draw is waiting for (drawn by the ubershader meanwhile): the
     // workers take these before the rest of the queue, so what's on screen now
     // (a new effect, the first time) is specialised first, not after the
     // remembered ones queued at start. A job taken from either is done once.
-    std::deque<SpecKey> spec_urgent;
+    std::deque<Job> spec_urgent;
     std::set<SpecKey> spec_started;                                 // taken by a worker (under spec_lock)
     std::set<SpecKey> promoted;                                     // already sent to spec_urgent (main thread)
     std::vector<std::pair<SpecKey, VkPipeline>> spec_done;          // compiled, not yet taken
@@ -981,6 +988,23 @@ struct Renderer::Impl {
     std::set<PipelineKey> uber_requested;                           // queued or built (main thread)
     bool spec_quit = false;
     std::vector<std::thread> spec_workers;
+    // On a GPU without dynamic blend state (Gpu::dynamic_blend: most phones), each blend state is a
+    // pipeline of its own, and one new to every run so far has to be there before its draw. They are
+    // built by a thread for them alone, at the drawing thread's own level: a frame's are asked for
+    // before its first draw is recorded (foresee_blends), so several are built while the frame is
+    // recorded, and a draw whose pipeline isn't there yet waits for it, by name in the log. The
+    // low-priority workers meanwhile build those likely next (foretell).
+    std::thread blend_worker;
+    std::mutex blend_lock;  // (held for moments, by this thread and the drawing thread only)
+    std::condition_variable blend_wake, blend_ready;
+    std::deque<PipelineKey> blend_asked;
+    std::vector<std::pair<PipelineKey, VkPipeline>> blend_built;
+    bool blend_quit = false, blend_lost = false;  // (lost: the device, as it built one)
+    std::set<PipelineKey> blend_coming;    // asked for, not taken yet (main thread)
+    std::set<PipelineKey> blend_foretold;  // queued by foretell, no draw has used them (main thread)
+    size_t foretold_in_all = 0;
+    uint64_t blend_new = 0, blend_waits = 0;  // new to this run; draws that waited
+    double blend_wait_ms = 0;
     // The frame's vertices, indices, states and draw constants are written to its buffers on a thread of their own
     // (write_buffers) while this one records the frame's commands; every submission waits for them.
     std::thread writer;
@@ -1006,6 +1030,13 @@ struct Renderer::Impl {
     double stall_ms = 0;
     VkPipelineCache pipeline_cache = VK_NULL_HANDLE;
     std::filesystem::path cache_path;
+    // What the drawing thread and blend_worker build while the workers are busy (clears, copies,
+    // a new blend state's) has a cache of its own, in its own file: a driver may hold a lock inside
+    // a cache while it builds into it, or hands its bytes to the saver, and there too the workers'
+    // low priority would be the drawing thread's wait.
+    VkPipelineCache own_cache = VK_NULL_HANDLE;
+    std::filesystem::path own_cache_path;
+    static inline thread_local bool tl_shared_cache = false;  // this thread builds into pipeline_cache
     size_t cache_saved_at = 0;  // pipelines (both kinds) when the cache was last written
     uint64_t draws_specialized = 0, draws_total = 0;
     // This frame's compact vertices of each kind, zeros, and the ground and lit draws' constants, in the vertex buffer.
@@ -1145,6 +1176,7 @@ struct Renderer::Impl {
     }
 
     explicit Impl(host::Gpu& g, unsigned s) : gpu(g), scale(s), xscale(s) {}
+    bool lose_device = false;
     unsigned wanted_scale = 0;  // Renderer::request_scale: applied by the next render (0: none)
 
     void set_anisotropy(unsigned level) {
@@ -1420,7 +1452,9 @@ struct Renderer::Impl {
         si.pCommandBufferInfos = &cbi;
         if (ticket) si.signalSemaphoreInfoCount = 1, si.pSignalSemaphoreInfos = &signal;
         const held::Wait wait("the main thread", "the driver to take a frame (vkQueueSubmit2)");
-        check(vkQueueSubmit2(gpu.queue, 1, &si, fence), "vkQueueSubmit2");
+        VkResult r = vkQueueSubmit2(gpu.queue, 1, &si, fence);
+        if (lose_device) [[unlikely]] lose_device = false, r = VK_ERROR_DEVICE_LOST;  // (Renderer::lose_device)
+        check(r, "vkQueueSubmit2");
     }
 
     VkPipeline make_pipeline(VkShaderModule vs, VkShaderModule fs, VkPipelineLayout layout, bool vertices, VkPrimitiveTopology topology,
@@ -1563,7 +1597,7 @@ struct Renderer::Impl {
         pci.pDynamicState = &dy;
         pci.layout = layout;
         VkPipeline p;
-        check(vkCreateGraphicsPipelines(gpu.device, pipeline_cache, 1, &pci, nullptr, &p), "vkCreateGraphicsPipelines");
+        check(vkCreateGraphicsPipelines(gpu.device, tl_shared_cache ? pipeline_cache : own_cache, 1, &pci, nullptr, &p), "vkCreateGraphicsPipelines");
         return p;
     }
 
@@ -1598,6 +1632,21 @@ struct Renderer::Impl {
         return b;
     }
 
+    // Without dynamic blend state, the key whose pipeline draws what `k`'s does: states that differ
+    // only in what isn't used (the factors with blending off, under a logic op, or of channels not
+    // written; a blend that only copies the source) share one, so fewer are new.
+    static gx::PipelineKey same_picture(gx::PipelineKey k) {
+        const auto off = [&k] { k.blend = k.src = k.dst = k.src_alpha = k.dst_alpha = k.op = k.op_alpha = 0; };
+        if (k.write_mask == 0) k.logic = 0;
+        if (!k.blend || k.logic || k.write_mask == 0) return off(), k;
+        constexpr uint8_t kOne = VK_BLEND_FACTOR_ONE, kZero = VK_BLEND_FACTOR_ZERO, kAdd = VK_BLEND_OP_ADD;
+        const bool colour = (k.write_mask & 7) != 0, alpha = (k.write_mask & 8) != 0;
+        if (!colour) k.src = kOne, k.dst = kZero, k.op = kAdd;
+        if (!alpha) k.src_alpha = kOne, k.dst_alpha = kZero, k.op_alpha = kAdd;
+        if (k.src == kOne && k.dst == kZero && k.op == kAdd && k.src_alpha == kOne && k.dst_alpha == kZero && k.op_alpha == kAdd) off();
+        return k;
+    }
+
     // With dynamic blend state (Gpu::dynamic_blend), the part of a key that
     // still needs a pipeline of its own: the blend (and the logic op, where
     // it's dynamic too or only approximated by blending) is set per draw.
@@ -1605,7 +1654,7 @@ struct Renderer::Impl {
     // nearest the GPU comes: a vertex can't be moved without changing what's between).
     gx::PipelineKey base_key(gx::PipelineKey k) const {
         if (!gpu.depth_clamp) k.no_clip = 0;
-        if (!gpu.dynamic_blend) return k;
+        if (!gpu.dynamic_blend) return same_picture(k);
         k.blend = k.src = k.dst = k.src_alpha = k.dst_alpha = k.op = k.op_alpha = 0;
         k.write_mask = 0xF;
         if (!gpu.logic_op || gpu.dynamic_logic) k.logic = 0;
@@ -1724,7 +1773,7 @@ struct Renderer::Impl {
                 std::memcpy(w.data(), p + one, sizeof w);
                 std::memcpy(&flags, p + one + sizeof w, 4);
                 const SpecKey key{k, gx::intern_shape(w), flags, samples};
-                if (k.depth_out != 1 && requested.insert(key).second) spec.push_back({false, key});
+                if (k.depth_out != 1 && requested.insert(key).second) spec.push_back({false, key, w});
                 p += one + sizeof w + 4, n -= one + sizeof w + 4;
             } else {
                 return;  // damaged: keep what was read
@@ -1788,7 +1837,9 @@ struct Renderer::Impl {
         // one): a dozen or so, milliseconds each from the driver's cache after
         // the first run. The specialised ones go to the workers.
         const auto t0 = std::chrono::steady_clock::now();
+        tl_shared_cache = true;  // (the workers have nothing to do yet)
         for (const Job& j : uber) pipelines[{j.key.k, j.key.samples}] = build_gx(j.key.k, nullptr, 0, j.key.samples);
+        tl_shared_cache = false;
         if (!uber.empty())
             rt::log("pipelines: the ubershader's %llu built in %.0f ms before the first frame", static_cast<unsigned long long>(uber.size()),
                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
@@ -1847,22 +1898,20 @@ struct Renderer::Impl {
                 ++pipelines_version;
                 return specialized[key] = build_gx(k, &w, flags, samples);
             }
-            if (requested.insert(key).second) {
-                remember(false, raw, shape, flags);
-                std::lock_guard lock(spec_lock);
-                spec_urgent.push_back(key);  // new and on screen now: ahead of the queue
-                promoted.insert(key);
-                spec_wake.notify_one();
-            } else if (promoted.insert(key).second) {  // queued (remembered), not ready yet: needed now
-                std::lock_guard lock(spec_lock);
-                spec_urgent.push_back(key);
-                spec_wake.notify_one();
+            const bool is_new = requested.insert(key).second;
+            if (is_new) remember(false, raw, shape, flags);
+            if (promoted.insert(key).second) {  // new, or queued (remembered) and not ready yet: on screen now, so ahead of the queue
+                asks.push_back({false, key, gx::shape_words(shape)});
+                trade();
             }
         }
-        auto& p = pipelines[{k, samples}];
+        const PipelineKey uber{k, samples};
+        auto& p = pipelines[uber];
+        if (!blend_foretold.empty() && p && blend_foretold.erase(uber) && uber_requested.insert(uber).second) remember(true, raw, 0);
         if (!p) {
-            take_done();  // a worker may have just finished it
-            if (!p) {     // new to every run so far (or not reached yet): compile it here
+            trade();  // a worker may have just finished it
+            if (!p && blend_worker.joinable()) await_blend(uber, raw);
+            if (!p) {  // no thread for it (or the tests' own order): compile it here
                 const auto t0 = std::chrono::steady_clock::now();
                 p = build_gx(k, nullptr, 0, samples);
                 ++pipelines_version;
@@ -1876,9 +1925,131 @@ struct Renderer::Impl {
         return p;
     }
 
+    // ---- GPUs without dynamic blend state (blend_worker)
+    void compile_blends() {
+        rt::set_thread_role("the thread building a new blend state's pipeline");
+        host::throw_lost(true);
+        std::unique_lock lock(blend_lock);
+        for (;;) {
+            blend_wake.wait(lock, [this] { return blend_quit || !blend_asked.empty(); });
+            if (blend_quit) return;
+            const PipelineKey key = blend_asked.front();
+            blend_asked.pop_front();
+            lock.unlock();
+            VkPipeline p = VK_NULL_HANDLE;
+            bool lost = false;
+            try {
+                p = build_gx(key.k, nullptr, 0, key.samples);
+            } catch (const host::DeviceLost&) {
+                lost = true;  // (the drawing thread, waiting or at its next call, says it)
+            }
+            lock.lock();
+            if (lost) blend_lost = true;
+            else blend_built.push_back({key, p});
+            blend_ready.notify_all();
+            if (lost) return;
+        }
+    }
+    void ask_blend(const PipelineKey& key, const gx::PipelineKey& raw) {
+        if (!blend_coming.insert(key).second) return;
+        blend_foretold.erase(key);  // (a worker may be at it already, at its low priority: whichever is first)
+        if (uber_requested.insert(key).second) remember(true, raw, 0);
+        ++blend_new;
+        {
+            std::lock_guard lock(blend_lock);
+            blend_asked.push_back(key);
+        }
+        blend_wake.notify_one();
+        foretell(key);
+    }
+    void take_blends(std::vector<std::pair<PipelineKey, VkPipeline>>& built) {
+        for (auto& [k, made] : built) {
+            blend_coming.erase(k);
+            install(k, made);
+        }
+        built.clear();
+    }
+    void await_blend(const PipelineKey& key, const gx::PipelineKey& raw) {
+        ask_blend(key, raw);
+        const held::Wait wait("the main thread", "a new blend state's pipeline (this GPU can't set blending per draw)");
+        const auto t0 = std::chrono::steady_clock::now();
+        std::vector<std::pair<PipelineKey, VkPipeline>> built;
+        bool lost = false;
+        while (!lost && blend_coming.contains(key)) {
+            {
+                std::unique_lock lock(blend_lock);
+                blend_ready.wait(lock, [this] { return blend_lost || !blend_built.empty(); });
+                built.swap(blend_built);
+                lost = blend_lost;
+            }
+            take_blends(built);
+        }
+        if (lost && !pipelines[key]) check(VK_ERROR_DEVICE_LOST, "vkCreateGraphicsPipelines");
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        ++blend_waits, blend_wait_ms += ms;
+        if (blend_waits <= 64) rt::log("pipelines: a draw waited %.0f ms for a new blend state's pipeline (this GPU can't set blending per draw)", ms);
+    }
+    // Before a frame's draws are recorded: what they need that isn't there is asked for, all at once.
+    void foresee_blends(const gx::Frame& f) {
+        if (!blend_worker.joinable()) return;
+        {
+            std::vector<std::pair<PipelineKey, VkPipeline>> built;
+            {
+                std::lock_guard lock(blend_lock);
+                built.swap(blend_built);
+            }
+            take_blends(built);
+        }
+        gx::PipelineKey last{};
+        bool first = true;
+        for (const gx::Draw& d : f.draws) {
+            const DrawBlend db = draw_blend(f, d);
+            if (!first && same_bytes(db.key, last)) continue;
+            first = false, last = db.key;
+            const PipelineKey key{base_key(db.key), samples};
+            if (const auto it = pipelines.find(key); it != pipelines.end() && it->second) continue;
+            if (specialize_on && key.k.depth_out != 1 && specialized.contains({key.k, d.shape, out_flags(db.flags, out_of(d.shape)), samples})) continue;
+            ask_blend(key, db.key);
+        }
+    }
+    // Those likely next, once `key` is needed: its blend state with the vertices, primitives and
+    // depth output of the others in use, and theirs with its own. At the end of the workers' queue,
+    // kForetold in all, so a phone isn't kept busy with what may never be drawn.
+    static constexpr size_t kForetold = 64;
+    void foretell(const PipelineKey& key) {
+        const auto mix = [](const gx::PipelineKey& blend, const gx::PipelineKey& rest) {
+            gx::PipelineKey k = blend;
+            k.topology = rest.topology, k.depth_out = rest.depth_out, k.small_vertices = rest.small_vertices, k.no_clip = rest.no_clip;
+            return k;
+        };
+        std::vector<PipelineKey> likely;
+        for (const auto& [other, p] : pipelines)
+            if (other.samples == key.samples) likely.push_back({mix(key.k, other.k), samples}), likely.push_back({mix(other.k, key.k), samples});
+        for (const PipelineKey& k : likely) {
+            if (foretold_in_all >= kForetold) return;
+            if (pipelines.contains(k) || blend_coming.contains(k) || !blend_foretold.insert(k).second) continue;
+            ++foretold_in_all;
+            asks.push_back({true, {k.k, 0, 0, k.samples}});
+        }
+    }
+    // A pipeline of the ubershader's that a thread has built, unless another was first.
+    void install(const PipelineKey& k, VkPipeline made) {
+        VkPipeline& mine = pipelines[k];
+        if (mine) vkDestroyPipeline(gpu.device, made, nullptr);
+        else mine = made, ++pipelines_version;
+    }
+
     // A worker: compiles queued pipelines, in order.
     void compile_specialized() {
         set_this_thread_priority(Priority::background);  // the ubershaders cover it meanwhile
+        tl_shared_cache = true;
+        host::throw_lost(true);
+        try {
+            compile_queued();
+        } catch (const host::DeviceLost&) {  // (the drawing thread says it, at its next call)
+        }
+    }
+    void compile_queued() {
         for (;;) {
             Job job;
             {
@@ -1888,7 +2059,7 @@ struct Renderer::Impl {
                     spec_wake.wait(lock, [&] { return spec_quit || !spec_queue.empty() || !spec_urgent.empty(); });
                     if (spec_quit) return;
                     if (!spec_urgent.empty()) {
-                        job = {false, spec_urgent.front()};
+                        job = spec_urgent.front();
                         spec_urgent.pop_front();
                     } else {
                         job = spec_queue.front();
@@ -1902,8 +2073,7 @@ struct Renderer::Impl {
             if (job.uber) {
                 p = build_gx(job.key.k, nullptr, 0, job.key.samples);
             } else {
-                const gx::ShapeWords w = gx::shape_words(job.key.shape);
-                p = build_gx(job.key.k, &w, job.key.flags, job.key.samples);
+                p = build_gx(job.key.k, &job.words, job.key.flags, job.key.samples);
             }
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             std::lock_guard lock(spec_lock);
@@ -1917,45 +2087,60 @@ struct Renderer::Impl {
         }
     }
 
-    // Main thread: take what the workers finished.
-    void take_done() {
-        std::lock_guard lock(spec_lock);
-        if (!spec_done.empty() || !uber_done.empty()) ++pipelines_version;
-        for (auto& [k, p] : spec_done) specialized[k] = p;
-        spec_done.clear();
-        for (auto& [k, p] : uber_done) {
-            VkPipeline& mine = pipelines[k];
-            if (mine) vkDestroyPipeline(gpu.device, p, nullptr);  // the drawing thread got there first
-            else mine = p;
+    // Main thread: hand the workers what was asked for, take what they finished. False, and
+    // nothing done, while one of them holds the lock (`asks`' comment); `wait`: not while drawing.
+    bool trade(bool wait = false) {
+        std::vector<std::pair<SpecKey, VkPipeline>> spec;
+        std::vector<std::pair<PipelineKey, VkPipeline>> uber;
+        bool asked = false;
+        {
+            std::unique_lock lock(spec_lock, std::defer_lock);
+            if (wait) lock.lock();
+            else if (!lock.try_lock()) return false;
+            spec.swap(spec_done), uber.swap(uber_done);
+            for (const Job& j : asks) (j.uber ? spec_queue : spec_urgent).push_back(j);
+            asked = !asks.empty();
+            said_ms = spec_ms, said_count = spec_count;
         }
-        uber_done.clear();
+        asks.clear();
+        if (asked) spec_wake.notify_all();
+        if (!spec.empty()) ++pipelines_version;
+        for (auto& [k, p] : spec) specialized[k] = p;
+        for (auto& [k, p] : uber) install(k, p);
+        return true;
     }
+    double said_ms = 0;  // spec_ms and spec_count as last seen (main thread)
+    uint64_t said_count = 0;
 
     // Main thread, each frame: take what the workers finished; now and then
     // have the cache and the new keys written, so the next run starts with
     // them compiled.
     void collect_specialized() {
-        take_done();
-        const size_t have = specialized.size() + pipelines.size();
+        trade();
+        const size_t have = specialized.size() + pipelines.size() + copy_pipelines.size() + clear_pipelines.size() + palette_pipelines.size();
         const auto now = std::chrono::steady_clock::now();
         if (!cache_path.empty() && !saves_off.load(std::memory_order_relaxed) && (have > cache_saved_at || !keys_new.empty() || save_retry.load(std::memory_order_relaxed)) && now - last_save > std::chrono::seconds(20)) {
-            last_save = now;
-            cache_saved_at = have;
-            std::lock_guard lock(spec_lock);
-            keys_to_write.insert(keys_to_write.end(), keys_new.begin(), keys_new.end());
-            keys_new.clear();
-            save_wanted = true;
-            save_wake.notify_all();
+            if (std::unique_lock lock(spec_lock, std::try_to_lock); lock.owns_lock()) {  // (else at the next frame)
+                last_save = now;
+                cache_saved_at = have;
+                keys_to_write.insert(keys_to_write.end(), keys_new.begin(), keys_new.end());
+                keys_new.clear();
+                save_wanted = true;
+                save_wake.notify_all();
+            }
         }
         if (frames % 600 == 0 && draws_total) {
             std::set<uint32_t> shapes;  // (the pipelines a shape has: its outputs' flags and blend keys)
             for (const auto& [k, p] : specialized) shapes.insert(k.shape);
             rt::log("pipelines: %llu specialised for %zu shapes (%.0f ms each to compile), %llu compiling; %.0f%% of draws specialised "
                     "(last 600 frames); %llu compiled on the drawing thread (%.0f ms in all)",
-                    static_cast<unsigned long long>(specialized.size()), shapes.size(), spec_count ? spec_ms / double(spec_count) : 0.0,
+                    static_cast<unsigned long long>(specialized.size()), shapes.size(), said_count ? said_ms / double(said_count) : 0.0,
                     static_cast<unsigned long long>(requested.size() - specialized.size()),
                     100.0 * double(draws_specialized) / double(draws_total), static_cast<unsigned long long>(stalls), stall_ms);
         }
+        if (frames % 600 == 0 && blend_new)
+            rt::log("pipelines: %llu blend states new to this run, built beside the drawing (this GPU can't set blending per draw): %llu draws waited (%.0f ms in all)",
+                    static_cast<unsigned long long>(blend_new), static_cast<unsigned long long>(blend_waits), blend_wait_ms);
         if (frames % 600 == 0) draws_specialized = draws_total = 0;
     }
 
@@ -1992,14 +2177,38 @@ struct Renderer::Impl {
     std::pair<bool, bool> save_now(const std::vector<uint8_t>& keys) {
         const bool keys_written = keys.empty() || keys_path.empty() ||
             host::cache_file::append(keys_path, {reinterpret_cast<const char*>(keys.data()), keys.size()});
-        if (cache_path.empty()) return {keys_written, true};
+        const auto save = [this](VkPipelineCache cache, const std::filesystem::path& path) {
+            if (path.empty()) return true;
+            std::vector<char> data;
+            if (!host::pipeline_cache_bytes(data, [&](size_t* size, void* bytes) { return vkGetPipelineCacheData(gpu.device, cache, size, bytes); }))
+                return false;
+            return data.empty() || host::cache_file::write(path, {data.data(), data.size()});  // (nothing in it yet: the file there is kept)
+        };
+        const bool own = save(own_cache, own_cache_path);
+        return {keys_written, save(pipeline_cache, cache_path) && own};
+    }
+    // A pipeline cache as `path` has it (none there, or another device's or driver's: empty).
+    VkPipelineCache load_cache(const std::filesystem::path& path) {
         std::vector<char> data;
-        if (!host::pipeline_cache_bytes(data, [&](size_t* size, void* bytes) {
-                return vkGetPipelineCacheData(gpu.device, pipeline_cache, size, bytes);
-            }))
-            return {keys_written, false};
-        if (data.empty()) return {keys_written, true};  // (nothing in it yet: the file there is kept)
-        return {keys_written, host::cache_file::write(cache_path, {data.data(), data.size()})};
+        if (FILE* f = path.empty() ? nullptr : rt::open_file(path, "rb")) {
+            char buf[65536];
+            for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) data.insert(data.end(), buf, buf + n);
+            std::fclose(f);
+        }
+        if (!data.empty() && !gpu.pipeline_cache_fits(data.data(), data.size())) {
+            rt::log("render: the saved pipelines (%s) are another GPU's or driver's, or damaged: starting without them", qilin::utf8_path(path.filename()).c_str());
+            data.clear();
+        }
+        VkPipelineCacheCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+        ci.initialDataSize = data.size();
+        ci.pInitialData = data.empty() ? nullptr : data.data();
+        VkPipelineCache cache = VK_NULL_HANDLE;
+        if (vkCreatePipelineCache(gpu.device, &ci, nullptr, &cache) != VK_SUCCESS) {
+            ci.initialDataSize = 0;  // a damaged file: start empty
+            ci.pInitialData = nullptr;
+            check(vkCreatePipelineCache(gpu.device, &ci, nullptr, &cache), "vkCreatePipelineCache");
+        }
+        return cache;
     }
 
     // The pipeline cache, from disk if there (the driver checks it's its own
@@ -2007,27 +2216,12 @@ struct Renderer::Impl {
     void start_specialization() {
         if (const char* u = std::getenv("AVF_UBERSHADER"); u && *u && *u != '0') specialize = Specialize::kOff;
         if (const char* s = std::getenv("AVF_SPECIALIZE_SYNC"); s && *s && *s != '0') specialize = Specialize::kSync;
-        std::vector<char> data;
         if (specialize != Specialize::kOff) {
             cache_path = host::user_folder() / "pipelines.bin";
-            if (FILE* f = rt::open_file(cache_path, "rb")) {
-                char buf[65536];
-                for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) data.insert(data.end(), buf, buf + n);
-                std::fclose(f);
-            }
+            own_cache_path = host::user_folder() / "pipelines-own.bin";
         }
-        if (!data.empty() && !gpu.pipeline_cache_fits(data.data(), data.size())) {
-            rt::log("render: the saved pipelines are another GPU's or driver's, or damaged: starting without them");
-            data.clear();
-        }
-        VkPipelineCacheCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-        ci.initialDataSize = data.size();
-        ci.pInitialData = data.empty() ? nullptr : data.data();
-        if (vkCreatePipelineCache(gpu.device, &ci, nullptr, &pipeline_cache) != VK_SUCCESS) {
-            ci.initialDataSize = 0;  // a damaged file: start empty
-            ci.pInitialData = nullptr;
-            check(vkCreatePipelineCache(gpu.device, &ci, nullptr, &pipeline_cache), "vkCreatePipelineCache");
-        }
+        pipeline_cache = load_cache(cache_path);
+        own_cache = load_cache(own_cache_path);
         if (specialize == Specialize::kAsync) {
             // Leave a core each for the game and the drawing thread; at most 8.
             const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
@@ -2039,6 +2233,11 @@ struct Renderer::Impl {
                 for (unsigned i = 0; i < n; ++i) spec_workers.push_back(rt::start_thread([this] { compile_specialized(); }));
             } catch (const std::system_error& e) {
                 rt::log("render: %zu of %u threads to compile pipelines (%s)", spec_workers.size(), n, e.what());
+            }
+            if (!gpu.dynamic_blend) try {
+                blend_worker = rt::start_thread([this] { compile_blends(); });
+            } catch (const std::system_error& e) {
+                rt::log("render: no thread to build new blend states' pipelines (%s): they are built as they are first drawn", e.what());
             }
         }
         try {
@@ -2056,8 +2255,16 @@ struct Renderer::Impl {
             keys_new.clear();
         }
         spec_wake.notify_all();
+        {
+            std::lock_guard lock(blend_lock);
+            blend_quit = true;
+        }
+        blend_wake.notify_all();
         for (std::thread& t : spec_workers) t.join();
-        take_done();
+        if (blend_worker.joinable()) blend_worker.join();
+        asks.clear();
+        trade(true);
+        take_blends(blend_built);
         {
             std::lock_guard lock(spec_lock);
             save_quit = true;  // final snapshot follows the compile workers
@@ -2066,6 +2273,7 @@ struct Renderer::Impl {
         if (saver.joinable()) saver.join();  // writes the cache and the keys a last time
         for (auto& [k, p] : specialized) vkDestroyPipeline(gpu.device, p, nullptr);
         vkDestroyPipelineCache(gpu.device, pipeline_cache, nullptr);
+        vkDestroyPipelineCache(gpu.device, own_cache, nullptr);
     }
     VkPipeline clear_pipeline(unsigned mask, bool depth) {  // (into the EFB: its samples)
         auto& p = clear_pipelines[mask | (depth ? 16u : 0u) | samples << 8];
@@ -3213,7 +3421,7 @@ struct Renderer::Impl {
     void requeue_pipelines() {
         ++pipelines_version;
         if (specialize != Specialize::kAsync) return;  // (made as draws need them)
-        take_done();
+        trade(true);
         std::vector<gx::PipelineKey> uber;
         for (const PipelineKey& k : uber_requested)
             if (k.samples != samples) uber.push_back(k.k);
@@ -3232,7 +3440,7 @@ struct Renderer::Impl {
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), spec.size());
         {
             std::lock_guard lock(spec_lock);
-            for (const SpecKey& k : spec) spec_queue.push_back({false, k});
+            for (const SpecKey& k : spec) spec_queue.push_back({false, k, gx::shape_words(k.shape)});
         }
         spec_wake.notify_all();
     }
@@ -3327,6 +3535,7 @@ struct Renderer::Impl {
             vkCmdResetQueryPool(cmd, timestamps, slot * 2, 2);
             vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, timestamps, slot * 2);
         }
+        foresee_blends(f);
         upload(cmd, s, f.textures);
         barrier(cmd);
 
@@ -3691,7 +3900,12 @@ struct Renderer::Impl {
         if (const gx::RealCopy r = gx::real_copy(); f->foretold && !f->copies.empty() && r.serial == f->serial)
             take_copy(f->copies.back(), r.copy), real_taken = r.serial;
         keep_replay = true;
-        render(*f);
+        try {
+            render(*f);
+        } catch (const host::DeviceLost&) {
+            finish_writing();  // (its thread reads the frame, which goes with this call)
+            throw;
+        }
         keep_replay = false;
         if (held_prev) gx::recycle_frame(std::move(held_prev));
         held_prev = std::move(held);
@@ -3885,6 +4099,7 @@ struct Renderer::Impl {
         for (Slot* each : {&slots[0], &slots[1], &slots[2], &between[0], &between[1]}) {
             Slot& s = *each;
             for (Spare& g : s.garbage) g.image.destroy(gpu);
+            for (Slot::Fetch& fetch : s.fetches) fetch.texels.destroy(gpu);  // (left only when the device was lost)
             s.vertices.destroy(gpu);
             s.indices.destroy(gpu);
             s.states.destroy(gpu);
@@ -3948,6 +4163,10 @@ struct Renderer::Impl {
     }
 };
 
+void Renderer::lose_device() { impl_->lose_device = true; }
+Renderer::BlendStates Renderer::blend_states() const {
+    return {impl_->blend_new, impl_->blend_waits, impl_->foretold_in_all, impl_->stalls};
+}
 void Renderer::set_specialization(bool on) { impl_->specialize_on = on; }
 Renderer::Renderer(host::Gpu& gpu, unsigned scale, unsigned anisotropy, unsigned msaa) : impl_(std::make_unique<Impl>(gpu, scale)) {
     impl_->wanted_samples = msaa;  // (create keeps what the device has of it)
@@ -3999,7 +4218,12 @@ void Renderer::finish_copies() {
 }
 void Renderer::render(gx::Frame& frame) {
     const uint64_t t0 = gx::now_ns();
-    impl_->render(frame);
+    try {
+        impl_->render(frame);
+    } catch (const host::DeviceLost&) {
+        impl_->finish_writing();  // (its thread reads the frame, which the caller lets go)
+        throw;
+    }
     gx::RecorderStats& st = gx::recorder_stats();
     st.render_ns.fetch_add(gx::now_ns() - t0, std::memory_order_relaxed);
     st.rendered.fetch_add(1, std::memory_order_relaxed);

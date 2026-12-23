@@ -21,6 +21,14 @@ namespace qilin::host {
 [[noreturn]] void die(const char* format, ...);
 void check(VkResult r, const char* what);  // dies with the call's name and the error, by name
 const char* result_name(VkResult r);       // "VK_ERROR_DEVICE_LOST", or "an unknown result"
+// VK_ERROR_DEVICE_LOST (the driver stopped or reset the GPU) as check throws it on a thread that
+// asked for that with throw_lost(true): its caller makes the device again (main.cpp) or ends its
+// work (the renderer's threads). On any other thread a lost device stops the program as every
+// error does. throw_lost gives back what the thread had asked for before.
+struct DeviceLost {
+    const char* call;
+};
+bool throw_lost(bool on);
 // Where die's message goes instead of only stderr: the program's own fatal
 // path (its log), which doesn't return. Unset, die writes to stderr and exits.
 void set_fatal_handler(void (*handler)(const char* message));
@@ -111,6 +119,8 @@ struct Gpu {
     bool dynamic_blend = false, dynamic_logic = false;
     // Anisotropic texture filtering: the most the device allows, or 1 without it.
     float max_anisotropy = 1.0f;
+    // QILIN_PLAIN_GPU=1 (tests): every optional feature above off, whatever the device has, as on
+    // the plainest GPU the renderer draws with (the presents' own two stay).
     // Every device here that could draw (the settings menu offers them).
     std::vector<std::string> usable;
 
@@ -151,6 +161,7 @@ struct Buffer {
     VkDeviceMemory memory = VK_NULL_HANDLE;
     void* mapped = nullptr;
     VkDeviceSize size = 0;
+    // Mapped, coherent; with TRANSFER_DST (read back by the CPU) in cached memory where there is such.
     static Buffer host_visible(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags usage);
     void destroy(const Gpu& gpu);
 };

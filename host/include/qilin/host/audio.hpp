@@ -16,7 +16,8 @@
 //   sound device for a dropout under load) the queue is left longer by that
 //   much once both run again, and at 0.5% that takes minutes to play off: heard
 //   as sound that lags the picture. Past the cap, the oldest sound is dropped
-//   down to the target: the time is already lost, and the lag isn't kept.
+//   down to the target (crossfaded into what plays on): the time is already
+//   lost, and the lag isn't kept.
 // - Run dry, it plays nothing until the target's worth has gathered again,
 //   one gap rather than many small ones.
 #pragma once
@@ -45,11 +46,24 @@ public:
 
     size_t size() const { return (data_.size() - head_) / 2; }
     bool playing() const { return playing_; }
-    void set_limits(size_t target_frames, size_t cap_frames) {
+    // Returns true if sound was trimmed (the queue was over the new cap).
+    bool set_limits(size_t target_frames, size_t cap_frames) {
         target_ = std::max(size_t{1}, target_frames);
         cap_ = std::max(cap_frames, target_);
-        if (const size_t queued = size(); queued > cap_) head_ += (queued - target_) * 2;
+        const size_t queued = size();
+        if (queued <= cap_) return false;
+        keep_next(nullptr, 0, queued - target_);
+        head_ += (queued - target_) * 2;
+        blend_head();
+        return true;
     }
+    // A drop of the oldest sound (over the cap, or a trim to a shorter one) goes from what would have
+    // played next into what plays now over `frames` (AudioOut: 5 ms), the two crossfaded at equal
+    // power. (It jumped from one place in the music to another, which the 2 ms bridge of the edges
+    // only turned from a click into a thump.) 0: no crossfade, the jump is the caller's to bridge.
+    void set_crossfade(size_t frames) { fade_ = frames; }
+    // The last drop was crossfaded (no jump is left in the samples).
+    bool crossfaded() const { return crossfaded_; }
 
     // Add sound. Over the cap, the oldest goes, down to the target: returns how many frames that was.
     size_t push(const int16_t* lr, size_t frames) {
@@ -58,10 +72,12 @@ public:
         size_t dropped = 0;
         if (frames > cap_ || before > cap_ - frames) {
             dropped = before + frames - target_;
+            keep_next(lr, frames, dropped);
             if (frames >= target_) {
                 // A large batch never allocates more than the retained target.
                 data_.assign(lr + (frames - target_) * 2, lr + frames * 2);
                 head_ = 0;
+                blend_head();
                 return dropped;
             }
             head_ += dropped * 2;
@@ -71,6 +87,7 @@ public:
             head_ = 0;
         }
         data_.insert(data_.end(), lr, lr + frames * 2);
+        if (dropped) blend_head();
         return dropped;
     }
 
@@ -93,11 +110,70 @@ public:
 
     void clear() { data_.clear(), head_ = 0, playing_ = false; }
 
+    // The sound queued, made again at another rate (the game's audio DMA went from 32 to 48 kHz or
+    // back): the same time's worth at the same pitch, by a cubic through each four samples (Catmull-
+    // Rom). It was dropped, a gap of the whole queue at every change; played as it was at the new
+    // rate, it would have come out half as high again or two thirds as low. Playing or not, as it was.
+    void resample(unsigned from, unsigned to) {
+        const size_t n = size();
+        if (!n || !from || !to || from == to) return;
+        const size_t m = std::max<size_t>(1, static_cast<size_t>((uint64_t(n) * to + from / 2) / from));
+        std::vector<int16_t> out(m * 2);
+        const int16_t* in = data_.data() + head_;
+        const auto at = [&](std::ptrdiff_t i, unsigned c) {
+            return float(in[2 * size_t(std::clamp<std::ptrdiff_t>(i, 0, std::ptrdiff_t(n) - 1)) + c]);
+        };
+        const double step = double(from) / double(to);
+        for (size_t j = 0; j < m; ++j) {
+            const double x = double(j) * step;
+            const auto i = static_cast<std::ptrdiff_t>(x);
+            const float t = float(x - double(i));
+            for (unsigned c = 0; c < 2; ++c) {
+                const float p0 = at(i - 1, c), p1 = at(i, c), p2 = at(i + 1, c), p3 = at(i + 2, c);
+                const float v = p1 + 0.5f * t * (p2 - p0 + t * (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3 + t * (3.0f * (p1 - p2) + p3 - p0)));
+                out[2 * j + c] = static_cast<int16_t>(std::lround(std::clamp(v, -32768.0f, 32767.0f)));
+            }
+        }
+        data_.swap(out);
+        head_ = 0;
+    }
+
 private:
+    // Before a drop of `dropped` frames: the frames that would have played next (the queue's, then
+    // the batch `lr` being pushed), as many as the crossfade takes and the sound kept after it has.
+    void keep_next(const int16_t* lr, size_t frames, size_t dropped) {
+        crossfaded_ = false;
+        const size_t available = size() + frames;
+        fading_ = std::min({fade_, available - std::min(available, dropped), available});
+        next_.resize(fading_ * 2);
+        const size_t queued = size();
+        for (size_t j = 0; j < fading_; ++j)
+            for (unsigned c = 0; c < 2; ++c) next_[2 * j + c] = j < queued ? data_[head_ + 2 * j + c] : lr[2 * (j - queued) + c];
+    }
+    // After it: the kept frames' first ones faded in from those, which fade out (cos/sin: equal power,
+    // for two pieces of music that don't line up; a linear crossfade dips 3 dB in the middle).
+    void blend_head() {
+        if (!fading_) return;
+        constexpr double quarter_turn = 1.57079632679489661923;
+        for (size_t j = 0; j < fading_; ++j) {
+            const double t = (double(j) + 0.5) / double(fading_) * quarter_turn;
+            const float in = float(std::sin(t)), out = float(std::cos(t));
+            for (unsigned c = 0; c < 2; ++c) {
+                int16_t& s = data_[head_ + 2 * j + c];
+                s = static_cast<int16_t>(std::lround(std::clamp(float(s) * in + float(next_[2 * j + c]) * out, -32768.0f, 32767.0f)));
+            }
+        }
+        crossfaded_ = true;
+        fading_ = 0;
+    }
+
     std::vector<int16_t> data_;
     size_t head_ = 0;  // index of the oldest sample
     size_t target_, cap_;
     bool playing_ = false;
+    size_t fade_ = 0, fading_ = 0;  // the crossfade's length; frames kept in next_ for the drop under way
+    std::vector<int16_t> next_;
+    bool crossfaded_ = false;
 };
 
 // A gap (the queue ran dry, or starts again) or a trim of the queue is a jump in the samples: a
@@ -105,35 +181,61 @@ private:
 // Silence is input too, so that the surround decoder's delay lines and SDL's resampler move on
 // through a gap instead of keeping old sound until playing resumes. (From Mario Kart: Double
 // Dash!! QilinRecomp.)
+//
+// Where the sound itself is there, its edges are faded rather than bridged: the queue running dry
+// in the middle of a callback fades out the last 2 ms it has (it stopped mid-waveform and held its
+// last value down to nothing: a tick, at every hitch of the game), and sound starting after silence
+// fades in over 2 ms (it started at full level under a falling offset, its first waveform's edge
+// intact: a tick on loud music).
 class AudioTransitions {
 public:
     void set_rate(unsigned rate) {
         ramp_ = std::max(1u, rate / 500);
-        remaining_ = 0;
+        remaining_ = rising_ = 0;
         last_[0] = last_[1] = 0;
         sounding_ = false;
     }
+    // The rate changed under sound that goes on (its queue made again at the new rate): the ramp's
+    // length follows, the place and the last samples stay. (set_rate started again from silence,
+    // so every change of rate ramped the sound down to nothing and up again: a 2 ms dip.) A ramp
+    // under way keeps how far it has come (its frames left scaled to the new length: kept as they
+    // were, the level stepped).
+    void retime(unsigned rate) {
+        const unsigned ramp = std::max(1u, rate / 500);
+        const auto scaled = [&](unsigned left) { return static_cast<unsigned>((uint64_t(left) * ramp + ramp_ / 2) / ramp_); };
+        remaining_ = std::min(scaled(remaining_), ramp);
+        rising_ = std::min(scaled(rising_), ramp);
+        ramp_ = ramp;
+    }
     // `data` has room for `frames` stereo pairs, of which the first `valid` hold sound: the rest
-    // become silence, with a short ramp down to it.
+    // become silence, the sound before it faded out.
     void process(int16_t* data, size_t valid, size_t frames, bool discontinuity = false) {
+        // The sound ends in this callback: its last frames (up to the ramp's length) fade out.
+        const size_t tail = valid < frames ? std::min(valid, size_t(ramp_)) : 0, tail_from = valid - tail;
         for (size_t i = 0; i < frames; ++i) {
             const bool sounding = i < valid;
             const int16_t raw[2] = {sounding ? data[2 * i] : int16_t{0}, sounding ? data[2 * i + 1] : int16_t{0}};
+            if (sounding && !sounding_) rising_ = ramp_;  // (a start after silence)
+            float gain = rising_ ? float(ramp_ - rising_) / float(ramp_) : 1.0f;
+            if (i >= tail_from && sounding) gain *= float(valid - i) / float(tail + 1);
+            // What is left of a jump (a trim; the end when there was nothing to fade; a start before
+            // the last ramp down was over) is bridged from the last sample out.
             if ((i == 0 && discontinuity) || sounding != sounding_) {
-                for (unsigned c = 0; c < 2; ++c) offset_[c] = float(last_[c]) - raw[c];
+                for (unsigned c = 0; c < 2; ++c) offset_[c] = float(last_[c]) - float(raw[c]) * gain;
                 remaining_ = ramp_;
             }
             sounding_ = sounding;
             for (unsigned c = 0; c < 2; ++c) {
-                const float v = raw[c] + (remaining_ ? offset_[c] * float(remaining_) / float(ramp_) : 0);
+                const float v = float(raw[c]) * gain + (remaining_ ? offset_[c] * float(remaining_) / float(ramp_) : 0.0f);
                 data[2 * i + c] = last_[c] = static_cast<int16_t>(std::clamp(v, -32768.0f, 32767.0f));
             }
             if (remaining_) --remaining_;
+            if (rising_) --rising_;
         }
     }
 
 private:
-    unsigned ramp_ = 64, remaining_ = 0;
+    unsigned ramp_ = 64, remaining_ = 0, rising_ = 0;
     int16_t last_[2] = {};
     float offset_[2] = {};
     bool sounding_ = false;
@@ -170,8 +272,9 @@ enum class SoundOutput : uint8_t { stereo, surround, device };
 // them: what is the same in both is the centre's, what is opposite is the
 // rear's. This is the passive decoder a receiver of the time had: left and
 // right as they are, the centre their sum, the rear their difference (band
-// limited to 7 kHz and 10 ms late, as the specification asks, so that front
-// sounds leaking into it are heard from the front), both 3 dB down; nothing
+// limited to 100 Hz - 7 kHz, each edge a second-order Butterworth filter, and
+// 10 ms late, as the specification asks, so that front sounds leaking into it
+// are heard from the front), both 3 dB down; nothing
 // in the LFE channel (bass is the speakers' own to manage). Frames in:
 // left, right. Frames out: front left, front right, centre, LFE, rear left,
 // rear right (SDL's order for six channels).
@@ -180,19 +283,46 @@ public:
     void set_rate(unsigned rate) {
         rate_ = rate ? rate : 32000;
         delay_.assign(std::max<size_t>(1, size_t(rate_) / 100), 0.0f);  // 10 ms (a sample at least: none below 100 Hz read past an empty line)
-        at_ = 0, low_ = 0.0f;
-        // One pole at 7 kHz.
-        const double x = 2.0 * 3.14159265358979323846 * 7000.0 / double(rate_);
-        k_ = float(x / (x + 1.0));
+        at_ = 0;
+        // The band's edges at 12 dB an octave, 3 dB down at 100 Hz and 7 kHz exactly: one pole each
+        // let through a quarter of the sound an octave outside the band (the bass of a wide stereo
+        // mix, which isn't the rear's, and the hiss and sibilance the specification keeps out of
+        // it). An edge at or past Nyquist has nothing to take away and is left out.
+        high_pass_ = Biquad::butterworth(100.0, rate_, true);
+        low_pass_ = Biquad::butterworth(7000.0, rate_, false);
     }
+    // The same, under sound that goes on: the rear's 10 ms of delay made again at the new rate (in
+    // order, oldest first) and the filters' state kept, so the rear doesn't fall silent for 10 ms
+    // and start again with a click at every change of rate (set_rate empties both).
+    void change_rate(unsigned rate) {
+        if (!rate || rate == rate_ || delay_.empty()) return set_rate(rate);
+        std::vector<float> ordered(delay_.size());
+        for (size_t i = 0; i < ordered.size(); ++i) ordered[i] = delay_[(at_ + i) % delay_.size()];
+        rate_ = rate;
+        delay_.assign(std::max<size_t>(1, size_t(rate_) / 100), 0.0f);
+        for (size_t j = 0; j < delay_.size(); ++j) {
+            const double x = delay_.size() > 1 ? double(j) * double(ordered.size() - 1) / double(delay_.size() - 1) : 0.0;
+            const auto i = static_cast<size_t>(x);
+            const double t = x - double(i);
+            delay_[j] = float(ordered[i] + (i + 1 < ordered.size() ? (ordered[i + 1] - ordered[i]) * t : 0.0));
+        }
+        at_ = 0;
+        const Biquad high = high_pass_, low = low_pass_;
+        high_pass_ = Biquad::butterworth(100.0, rate_, true);
+        low_pass_ = Biquad::butterworth(7000.0, rate_, false);
+        high_pass_.z1 = high.z1, high_pass_.z2 = high.z2, low_pass_.z1 = low.z1, low_pass_.z2 = low.z2;
+    }
+    unsigned rate() const { return rate_; }
+    size_t delay_frames() const { return delay_.size(); }
     void decode(const int16_t* lr, size_t frames, int16_t* out) {
         if (delay_.empty()) set_rate(rate_);
         constexpr float half_power = 0.70710678f;
         for (size_t i = 0; i < frames; ++i) {
             const float l = lr[2 * i], r = lr[2 * i + 1];
-            low_ += k_ * ((l - r) * half_power - low_);
+            const float difference = (l - r) * half_power;
+            const float band = low_pass_.run(high_pass_.run(difference));
             const float rear = delay_[at_];
-            delay_[at_] = low_;
+            delay_[at_] = band;
             at_ = (at_ + 1) % delay_.size();
             int16_t* o = out + 6 * i;
             o[0] = lr[2 * i], o[1] = lr[2 * i + 1];
@@ -204,11 +334,38 @@ public:
     }
 
 private:
+    // A second-order section (transposed direct form II), its state flushed to zero once it has
+    // decayed out of hearing: in the silence after a sound it would otherwise sink into the
+    // denormal floats, a hundred times slower each on x86, on the device's thread.
+    struct Biquad {
+        float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f, z1 = 0.0f, z2 = 0.0f;
+        // A Butterworth low or high pass at `hz` (Q of 1/sqrt 2, the bilinear transform's); one
+        // that passes everything where the edge isn't below Nyquist.
+        static Biquad butterworth(double hz, unsigned rate, bool high) {
+            constexpr double pi = 3.14159265358979323846;
+            const double w = 2.0 * pi * hz / double(rate);
+            Biquad f;
+            if (!(w < pi)) return f;
+            const double c = std::cos(w), alpha = std::sin(w) * 0.70710678118654752, a0 = 1.0 + alpha;
+            const double edge = high ? (1.0 + c) / 2.0 : (1.0 - c) / 2.0;
+            f.b0 = float(edge / a0), f.b1 = float((high ? -2.0 : 2.0) * edge / a0), f.b2 = f.b0;
+            f.a1 = float(-2.0 * c / a0), f.a2 = float((1.0 - alpha) / a0);
+            return f;
+        }
+        float run(float x) {
+            const float y = b0 * x + z1;
+            z1 = b1 * x - a1 * y + z2;
+            z2 = b2 * x - a2 * y;
+            if (std::fabs(z1) < 1e-15f) z1 = 0.0f;
+            if (std::fabs(z2) < 1e-15f) z2 = 0.0f;
+            return y;
+        }
+    };
     static int16_t clip(float v) { return static_cast<int16_t>(std::clamp(v, -32768.0f, 32767.0f)); }
     unsigned rate_ = 32000;
     std::vector<float> delay_;
     size_t at_ = 0;
-    float low_ = 0.0f, k_ = 0.0f;
+    Biquad high_pass_, low_pass_;
 };
 
 class AudioOut {
@@ -216,6 +373,8 @@ public:
     // The sound queued ahead of the device, the latency it adds (settings: [sound] latency): 40 ms
     // unless asked otherwise, never under what the device can be kept fed with (audio_limits).
     static constexpr unsigned kDefaultLatencyMs = 40, kLeastLatencyMs = 10, kMostLatencyMs = 200;
+    // A drop of queued sound (over the cap, or a trim to a shorter one) crossfades this long (AudioQueue).
+    static constexpr double kCrossfadeMs = 5.0;
     struct Options {
         std::string device;  // by its name; empty, or one that isn't there: the system's default
         SoundOutput output = SoundOutput::stereo;
@@ -245,7 +404,9 @@ public:
     // For the main thread, every pass (cheap: it looks twice a second): a
     // device that stopped asking for sound for a second (unplugged, lost) is
     // left for the system's default; with no device at all, again every 3 s
-    // until one is there. Returns what changed, for the log (empty: nothing).
+    // until one is there; the settings' device, plugged in again while the
+    // default stood in for it, is gone back to. Returns what changed, for the
+    // log (empty: nothing).
     std::string keep_playing();
     // Tests: the device stops asking for sound, as an unplugged one does.
     void stop_device_for_test();
@@ -286,8 +447,12 @@ private:
     bool open(bool fallback);
     void set_target();
     std::string follow_device_period();
+    std::string return_to_chosen(uint64_t now);
     void set_device_period(double period_ms);
-    void close();
+    // `fade`: a device still playing is faded out first (fade_out), not cut off in the middle of a
+    // waveform (a click when going back to the settings' device, and at the end).
+    void close(bool fade = false);
+    void fade_out();
 
     Options options_;
     // Taken before the stream's lock by push and set_volume, and by
@@ -306,6 +471,10 @@ private:
     // event (audio.cpp's removal_watch).
     std::atomic<uint32_t> stream_device_{0};
     uint64_t feeds_seen_ = 0, checked_ns_ = 0, retry_ns_ = 0;  // keep_playing's own
+    // The system's default plays while the settings name a device (not connected at open, or
+    // unplugged since): keep_playing looks for it every few seconds and goes back to it.
+    bool on_fallback_ = false;
+    uint64_t chosen_look_ns_ = 0, chosen_wait_ns_ = 3'000'000'000;
     unsigned silent_ = 0;
     bool paused_ = false;  // set_paused's (the main thread's, as keep_playing)
     unsigned rate_ = 0, channels_ = 2;
@@ -318,6 +487,10 @@ private:
     float gain_ = 1.0f;
     AudioQueue queue_{0, 0};
     AudioGain gain_ramp_;  // gain_ on the samples (feed)
+    // The fade at a pause and before a playing device is closed (feed; 0 while paused), and whether
+    // feed has brought it to silence (fade_out waits for that, then a period for it to be heard).
+    AudioGain pause_ramp_;
+    std::atomic<bool> pause_faded_{false};
     AudioTransitions transitions_;
     bool discontinuity_ = false;  // under the stream lock: a producer trimmed the queue
     std::vector<int16_t> feeding_;  // the device thread's own

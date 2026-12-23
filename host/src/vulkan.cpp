@@ -76,13 +76,22 @@ const char* result_name(VkResult r) {
     }
 }
 
+thread_local bool tl_throw_lost = false;
+bool throw_lost(bool on) {
+    const bool was = tl_throw_lost;
+    tl_throw_lost = on;
+    return was;
+}
+
 void check(VkResult r, const char* what) {
     if (r == VK_SUCCESS) return;
+    if (r == VK_ERROR_DEVICE_LOST && tl_throw_lost) throw DeviceLost{what};
     // What a player can do about the commonest: a driver that stopped is the driver's (or the
     // GPU's) failure, not something a restart of this program alone prevents next time.
     const char* hint = r == VK_ERROR_DEVICE_LOST
                            ? ": the graphics driver stopped or reset the GPU (a driver crash or timeout, the GPU removed, or "
-                             "the PC woken from sleep with a driver that loses its devices). Start the game again; if it "
+                             "the PC woken from sleep with a driver that loses its devices). What the game had saved is "
+                             "safe. Start the game again; if it "
                              "happens again, update the graphics driver"
                        : r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY
                            ? ": out of memory (a lower render resolution in the settings, F1, needs less)"
@@ -246,7 +255,10 @@ Gpu Gpu::create(std::span<const char* const> instance_extensions, bool want_swap
         for (uint32_t i = 0; i < qn && family < 0; ++i) {
             if (!(qs[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) continue;
             VkBool32 present = VK_TRUE;
-            if (surface) vkGetPhysicalDeviceSurfaceSupportKHR(pd, i, surface, &present);
+            // (A failed question leaves the answer unknown: taken as "presents" from its first value,
+            // a device that couldn't show the window was chosen, and the game stopped at its
+            // swapchain instead of using the GPU that can.)
+            if (surface && vkGetPhysicalDeviceSurfaceSupportKHR(pd, i, surface, &present) != VK_SUCCESS) present = VK_FALSE;
             if (present) family = static_cast<int>(i);
         }
         if (family < 0) {
@@ -293,6 +305,8 @@ Gpu Gpu::create(std::span<const char* const> instance_extensions, bool want_swap
     // Optional features: on where the device has them.
     VkPhysicalDeviceFeatures have{};
     vkGetPhysicalDeviceFeatures(g.physical, &have);
+    const bool plain = [] { const char* e = std::getenv("QILIN_PLAIN_GPU"); return e && *e && *e != '0'; }();
+    if (plain) have = {};  // (tests: Gpu's comment)
     VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &f12};
     f2.features.dualSrcBlend = have.dualSrcBlend;
     g.dual_src_blend = have.dualSrcBlend;
@@ -322,7 +336,7 @@ Gpu Gpu::create(std::span<const char* const> instance_extensions, bool want_swap
     VkPhysicalDeviceExtendedDynamicState2FeaturesEXT feds2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT};
     {
         const char* off = std::getenv("QILIN_NO_DYNAMIC_BLEND");
-        if (!(off && *off && *off != '0') && has_extension(g.physical, VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME)) {
+        if (!plain && !(off && *off && *off != '0') && has_extension(g.physical, VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME)) {
             const bool has2 = has_extension(g.physical, VK_EXT_EXTENDED_DYNAMIC_STATE_2_EXTENSION_NAME);
             feds3.pNext = has2 ? &feds2 : nullptr;
             VkPhysicalDeviceFeatures2 q{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &feds3};
@@ -434,7 +448,18 @@ Buffer Buffer::host_visible(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlag
     vkGetBufferMemoryRequirements(gpu.device, b.buffer, &req);
     VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     mai.allocationSize = req.size;
-    mai.memoryTypeIndex = gpu.memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    // What the GPU writes for the CPU to read (TRANSFER_DST: the copies the game reads back, the
+    // picture for a capture or a test) in cached memory where the device has it coherent too: reading
+    // the write-combined kind the first visible type mostly is goes a word at a time past the CPU's
+    // caches, many times slower (a 1080p picture's 8 MB, or each frame's copies). Writes are as fast.
+    constexpr VkMemoryPropertyFlags kVisible = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    mai.memoryTypeIndex = UINT32_MAX;
+    if (usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT)
+        for (uint32_t i = 0; i < gpu.memory.memoryTypeCount && mai.memoryTypeIndex == UINT32_MAX; ++i)
+            if ((req.memoryTypeBits & (1u << i)) &&
+                (gpu.memory.memoryTypes[i].propertyFlags & (kVisible | VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) == (kVisible | VK_MEMORY_PROPERTY_HOST_CACHED_BIT))
+                mai.memoryTypeIndex = i;
+    if (mai.memoryTypeIndex == UINT32_MAX) mai.memoryTypeIndex = gpu.memory_type(req.memoryTypeBits, kVisible);
     check(vkAllocateMemory(gpu.device, &mai, nullptr, &b.memory), "vkAllocateMemory");
     check(vkBindBufferMemory(gpu.device, b.buffer, b.memory, 0), "vkBindBufferMemory");
     check(vkMapMemory(gpu.device, b.memory, 0, VK_WHOLE_SIZE, 0, &b.mapped), "vkMapMemory");

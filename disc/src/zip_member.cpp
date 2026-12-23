@@ -286,6 +286,7 @@ ZipMember& ZipMember::operator=(ZipMember&&) noexcept = default;
 ZipMember::~ZipMember() = default;
 const std::string& ZipMember::name() const { return impl_->entry.name; }
 uint64_t ZipMember::size() const { return impl_->entry.unpacked; }
+uint32_t ZipMember::crc32() const { return impl_->entry.crc; }
 Result<void> ZipMember::read(uint64_t offset, std::span<uint8_t> out) const { return impl_->read(offset, out); }
 
 }  // namespace qilin::compressed

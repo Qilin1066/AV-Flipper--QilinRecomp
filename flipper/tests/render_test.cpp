@@ -3464,7 +3464,8 @@ void widened(Target& t, Stream& st) {
         const auto at2 = [&](unsigned x, unsigned y, unsigned sub = 0) { return px.data() + (size_t(y * ys + ys / 2) * w + x * xs + sub) * 4; };
         int line = 0;
         for (unsigned c = 495 * xs; c < 506 * xs; ++c) line += px[(size_t(100 * ys) * w + c) * 4 + 1] > 128;
-        check(line == int(ys), std::string(k.name) + ": a one-pixel line is " + std::to_string(line) + " columns wide (" + std::to_string(ys) + ")");
+        const unsigned wide = t.gpu.wide_lines ? ys : 1;  // (without wide lines, the GPU's one width)
+        check(line == int(wide), std::string(k.name) + ": a one-pixel line is " + std::to_string(line) + " columns wide (" + std::to_string(wide) + ")");
         // The copy's edge was at column 101, 37 texels into it: red up to 336, blue from 337, in every column of each.
         // Multisampled, the last column before the edge may hold up to half blue: GX's pixel centre
         // (7/12 of a pixel: recorder.cpp's pixel_center) moves the edge a twelfth of a console pixel
@@ -5202,6 +5203,11 @@ int gp_fifo() {
     // it is given to the CP, the token's first, and never the ones of the frame being written.
     const auto pe = [&](unsigned off, uint32_t v) { range(0xCC001000u).write(c, 0xCC001000u + off, v, 2); };
     const auto token = [&] { return range(0xCC001000u).read(c, 0xCC00100Eu, 2); };
+    // The CP's running counters read a steady 0; the PE's poke settings keep what is written.
+    for (uint32_t at = 0xCC000040u; at <= 0xCC00004Eu; at += 2) check(range(0xCC000000u).read(c, at, 2) == 0, "the CP's counters read 0");
+    check(range(0xCC001000u).read(c, 0xCC001002u, 2) == 0, "the PE's poke settings are 0 at first");
+    pe(0x02, 0x0018);
+    check(range(0xCC001000u).read(c, 0xCC001002u, 2) == 0x0018, "... and keep what is written");
     const auto later = [] { avf::g_time += 1'000'000, avf::g_poll_pe(); };  // (past the GPU's latency; the GPU thread idle)
     const auto finished_frame = [&](Fifo& f, uint32_t number) {
         f = fifo(f.base, f.base);
@@ -5299,8 +5305,81 @@ int no_threads(host::Gpu& gpu) {
     const std::vector<uint8_t> without = picture(1000);
     const int asked = 1000 - rt::g_refuse_threads.load();
     const std::vector<uint8_t> with = picture(0);
-    check(asked == 3, "no threads: the compilers', the saver's and the writer's were asked for and refused (" + std::to_string(asked) + ")");
+    check(asked == (gpu.dynamic_blend ? 3 : 4), "no threads: the compilers', the saver's and the writer's (and the new blend states') were asked for and refused (" + std::to_string(asked) + ")");
     check(near(at(without, 84, 54), 154, 25, 96) && without == with, "no threads: the frame is drawn all the same");
+    return g_failures ? 1 : 0;
+}
+
+// Blend states new to the run (in none of the seeds) on a device without dynamic blend state:
+// the same picture as with the pipelines made in the drawing thread's own order, and none of them
+// made there. Then a lost device: thrown to the caller, the renderer destroyed, and a new one
+// drawing the same.
+int blend_states(host::Gpu& gpu) {
+    // (Nothing remembered from a run before: a folder of its own, empty.)
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / ("qilin-blend-states-" + std::to_string(gx::now_ns()));
+#if defined(_WIN32)
+    _putenv_s("AVF_SAVE_DIR", folder.string().c_str());
+#else
+    setenv("AVF_SAVE_DIR", folder.string().c_str(), 1);
+#endif
+    host::Gpu plain = gpu;
+    plain.dynamic_blend = false;
+    avf::Renderer::BlendStates counts{};
+    const auto scene = [](Gx& g) {
+        g.setup();
+        quad(g, 0, 0, 640, 480, -0.5f, 40, 90, 160);
+        for (unsigned i = 0; i < 24; ++i) {
+            // BP 0x41: blending, both writes, a pair of factors, and subtraction for the last.
+            const uint32_t src = i % 8, dst = (i * 5 + 3) % 8, sub = i >= 20 ? 1u << 11 : 0u;
+            g.BP(0x41, 1u | 3u << 3 | dst << 5 | src << 8 | sub);
+            const float x = float(i % 6) * 100, y = float(i / 6) * 110;
+            quad(g, x, y, x + 90, y + 100, -0.4f, uint8_t(200 - i * 5), uint8_t(60 + i * 7), uint8_t(i * 10));
+        }
+    };
+    // The renderer gone, its textures are too. As main.cpp: the frame being recorded then has the
+    // old ones and isn't drawn.
+    const auto renderer_gone = [](Gx& g) {
+        gx::textures_lost();
+        gx::record_copy(g.regs(), 1u << 14);
+        while (auto f = gx::next_frame(0)) {
+            check(f->textures_age != gx::textures_age(), "a frame with the textures of the renderer before says so");
+            gx::recycle_frame(std::move(f));
+        }
+    };
+    const auto picture = [&](host::Gpu& on, bool lose) {
+        Target t(on);
+        Gx g;
+        scene(g);
+        if (lose) {
+            t.renderer.lose_device();
+            const bool before = host::throw_lost(true);
+            bool thrown = false;
+            try {
+                t.finish(g, false);
+            } catch (const host::DeviceLost&) {
+                thrown = true;
+            }
+            host::throw_lost(before);
+            check(thrown, "a lost device is thrown to a caller that asked for it");
+            renderer_gone(g);
+            return std::vector<uint8_t>{};
+        }
+        auto px = t.finish(g, false);
+        counts = t.renderer.blend_states();
+        renderer_gone(g);
+        return px;
+    };
+    const std::vector<uint8_t> beside = picture(plain, false);
+    std::printf("blend states: %llu asked for, %llu draws waited, %llu foretold, %llu built by the drawing thread\n",
+                static_cast<unsigned long long>(counts.asked), static_cast<unsigned long long>(counts.waited),
+                static_cast<unsigned long long>(counts.foretold), static_cast<unsigned long long>(counts.built_here));
+    check(counts.asked >= 8 && counts.built_here == 0, "new blend states' pipelines are built beside the drawing, none by its thread");
+    const std::vector<uint8_t> dynamic = picture(gpu, false);
+    check(beside == dynamic, "... and the picture is the device's own way's");
+    picture(gpu, true);
+    check(picture(gpu, false) == dynamic, "a renderer made after a lost device draws the same");
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
     return g_failures ? 1 : 0;
 }
 
@@ -5398,6 +5477,11 @@ int main(int argc, char** argv) {
     }
     if (argc >= 2 && std::strcmp(argv[1], "--no-threads-test") == 0) {
         const int code = no_threads(gpu);
+        gpu.destroy();
+        return code;
+    }
+    if (argc >= 2 && std::strcmp(argv[1], "--blend-states-test") == 0) {
+        const int code = blend_states(gpu);
         gpu.destroy();
         return code;
     }

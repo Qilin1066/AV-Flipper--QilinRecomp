@@ -111,6 +111,27 @@ Bytes build() {
     return image;
 }
 
+// The disc as a GCZ image whose blocks are stored as they are, but for one that says it is
+// compressed and doesn't decompress: an image damaged in the middle.
+Bytes damaged_gcz(const Bytes& image, uint32_t damaged_at) {
+    constexpr uint32_t kBlock = 0x4000;
+    const uint32_t count = static_cast<uint32_t>((image.size() + kBlock - 1) / kBlock);
+    Bytes out;
+    const auto le = [&](uint64_t v, int n) {
+        for (int i = 0; i < n; ++i) out.push_back(uint8_t(v >> (8 * i)));
+    };
+    le(0xB10BC001u, 4), le(0, 4), le(uint64_t{count} * kBlock, 8), le(image.size(), 8), le(kBlock, 4), le(count, 4);
+    for (uint32_t i = 0; i < count; ++i) le(uint64_t{i} * kBlock | (i == damaged_at / kBlock ? 0 : uint64_t{1} << 63), 8);
+    for (uint32_t i = 0; i < count; ++i) {  // each block's Adler-32 (a last block cut short is padded with zeros below)
+        uint32_t s1 = 1, s2 = 0;
+        for (size_t at = size_t{i} * kBlock; at < size_t{i + 1} * kBlock; ++at) s1 = (s1 + (at < image.size() ? image[at] : 0)) % 65521, s2 = (s2 + s1) % 65521;
+        le(s2 << 16 | s1, 4);
+    }
+    out.insert(out.end(), image.begin(), image.end());
+    out.resize(out.size() + (uint64_t{count} * kBlock - image.size()));
+    return out;
+}
+
 bool holds(uint32_t guest, uint32_t disc_offset, uint32_t n) {
     for (uint32_t i = 0; i < n; ++i)
         if (*rt::guest_ptr(guest + i) != byte_at(disc_offset + i)) return false;
@@ -416,6 +437,39 @@ int main() {
     check(dvd("DVDReadAbsAsyncPrio", block, buffer, 0x20, 0, cb, 2) == 1 && (advance(cpu, ms(500)), callbacks.size()) == 1 &&
               callbacks[0].a0 == 0x20 && std::memcmp(rt::guest_ptr(buffer), "GTSE01", 6) == 0,
           "DVDReadAbsAsyncPrio reads from the start of the disc");
+
+    // A damaged image: a read of the bad part ends as the drive's fatal error, and so does all after it.
+    // (The reader thread tries it for 6 s first. The drive's state is asked 30 times and more, as F-Zero GX's
+    // message does: else the runtime stops the game after 10 s, and this test with it.)
+    qilin::set_running_build(*qilin::region_for("GFZE01", 0));
+    disc.reset();
+    {
+        const Bytes image = damaged_gcz(build(), kBig + 0x10000);
+        std::ofstream(path, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(image.data()), static_cast<std::streamsize>(image.size()));
+    }
+    auto hurt = qilin::disc::Disc::open(path);
+    check(hurt.has_value(), "an image damaged in the middle opens");
+    if (hurt) {
+        disc.emplace(std::move(*hurt));
+        callbacks.clear();
+        dvd("DVDReadAsyncPrio", file2, buffer, 0x20, 0, cb, 2);
+        advance(cpu, ms(500));
+        check(callbacks.size() == 1 && callbacks[0].a0 == 0x20 && dvd("DVDGetDriveStatus") == 0, "what isn't damaged reads as ever");
+        callbacks.clear();
+        dvd("DVDReadAsyncPrio", file2, buffer, 0x20, 0x10000, cb, 2);
+        dvd("DVDReadAsyncPrio", file1, buffer2, 0x20, 0, cb + 4, 2);
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (callbacks.empty() && std::chrono::steady_clock::now() < until) advance(cpu, ms(1));
+        check(!callbacks.empty() && callbacks[0].fn == cb && callbacks[0].a0 == 0xFFFFFFFFu && rt::peek32(file2 + 0x0C) == 0xFFFFFFFFu &&
+                  dvd("DVDGetDriveStatus") == 0xFFFFFFFFu,
+              "the damaged part: result -1, state -1, and the drive's state -1");
+        advance(cpu, ms(1));
+        check(callbacks.size() == 2 && callbacks[1].fn == cb + 4 && callbacks[1].a0 == 0xFFFFFFFFu && dvd("DVDReadPrio", file1, buffer, 0x20, 0, 2) == 0xFFFFFFFFu,
+              "the read waiting behind it and the next one fail too");
+        for (int i = 0; i < 40; ++i) dvd("DVDGetDriveStatus");
+        advance(cpu, ms(20'000));
+        check(dvd("DVDGetDriveStatus") == 0xFFFFFFFFu, "a game that shows its own message isn't stopped");
+    }
 
     disc.reset();
     std::error_code ec;

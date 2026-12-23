@@ -880,6 +880,10 @@ int64_t g_looked_ns = 0;  // steady clock, when the last look at the timers ende
 uint64_t time_base() {
     return g_epoch + static_cast<uint64_t>(g_clock.read(host_ns)) * 81u / 2000u;  // 40.5 MHz
 }
+uint64_t calendar_lag_ticks() {
+    const int64_t host = host_ns(), guest = g_clock.read([host] { return host; });
+    return host > guest ? static_cast<uint64_t>(host - guest) * 81u / 2000u : 0;
+}
 
 void set_clock_speed(double speed) {
     g_speed = std::clamp(speed, 1.0, 16.0);  // (never slower: the clock must not go back)

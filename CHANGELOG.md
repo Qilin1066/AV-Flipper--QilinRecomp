@@ -18,8 +18,16 @@ Nothing has been released. All four games run and play in scripted tests on Wind
 - F-Zero GX's staff roll shows the pictures of a cup's races.
 - Music that a busy PC interrupted goes on as it should, in all four games: it could stop for good in the Super Monkey Balls and stutter to its end in the F-Zeros.
 - The launcher of the family's other projects as it is now (28): five languages, a read-only folder explained, no cut titles.
+- Memory cards in the settings menu: the saves on each card listed, copied out to a `.gci` file, brought in (`.gci`, `.gcs`, `.sav`) or deleted, and card B put in or taken out while the game runs.
+- F12 saves a picture of the game (`screenshots`), and the window comes back at the size it was left.
+- Controllers: back paddles, Share and the touchpad can be assigned; quick taps between two reads count; two controllers of one kind are told apart.
+- The sound follows a change of the Windows volume or of the device's rate, and fades instead of clicking when it is interrupted.
+- The Android app can stop the copy of a disc image, and says what to do when the phone is full or the file can't be read.
+- A report of a crash names the game's own address it happened at.
 - Sound at the console's true rates (48042.7 and 32028.5 Hz).
 - A slow host drive makes a load longer instead of stopping the game.
+- A graphics driver that stops while you play no longer ends the game: the window closes for a moment, everything is made again and the game goes on. If it happens three times in two minutes, a message says so; saves stay safe.
+- On phones and other GPUs that can't set blending per draw, a new effect's pipeline is built beside the drawing instead of in it.
 - F-Zero AX's arcade hardware: coins, licence cards, the test menu and the rankings (`docs/triforce.md`).
 - F-Zero GX's main module, which is on the disc in a scrambled file, is made by running the game's own loader out of your disc (`recomp/src/module_loader.cpp`).
 - Each game's description: its SDK functions, its REL modules and its plan (`recomp/src/builds*`, `data/`).

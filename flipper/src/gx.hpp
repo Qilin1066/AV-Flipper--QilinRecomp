@@ -543,6 +543,7 @@ struct Frame {
     // before its copy to the frame buffer, whose clear would lose it. -1: not kept.
     int32_t z_at = -1;
     bool keep_color = false;  // ... and the EFB's colour at the same place (texture.hpp's peek_color)
+    uint32_t textures_age = 0;  // the textures it draws with are of this textures_age() (texture.hpp)
     // Empty again, keeping the vectors' capacity (recycle_frame). A new
     // member must be reset here too.
     void clear() {
@@ -555,6 +556,7 @@ struct Frame {
         serial = 0;
         z_at = -1;
         keep_color = false;
+        textures_age = 0;
     }
 };
 // For a fatal error met while decoding (a texture, array or list outside memory): where the

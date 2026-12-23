@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <map>
 #include <print>
@@ -15,12 +16,22 @@
 #include <tuple>
 #include <vector>
 
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <sys/stat.h>
 #endif
 
 #include "compressed_disc_test.hpp"
+#include "file.hpp"
 #include "qilin/disc/disc.hpp"
+#include "qilin/disc/image_check.hpp"
 
 using namespace qilin::disc;
 namespace fs = std::filesystem;
@@ -587,6 +598,12 @@ void test_malformed(const fs::path& dir, const Bytes& good, const Node& root, co
     REFUSED(bad, "is 5 bytes, not the 33");
     folder_with([&] { fs::remove_all(bad / "files" / "Course" / "Deep"); });
     REFUSED(bad, "zero.dat");
+    folder_with([&] { fs::remove_all(bad / "files"); });
+    REFUSED(bad, "no files folder");
+    folder_with([&] { fs::remove_all(bad / "files"), write(bad / "files", Bytes(4)); });
+    REFUSED(bad, "is a file, not the folder");
+    folder_with([&] { fs::remove_all(bad / "files" / "Course" / "Deep"), write(bad / "files" / "Course" / "Deep", Bytes(4)); });
+    REFUSED(bad, "lists it as a folder");
     folder_with([&] { fst_with([&](Bytes& fst) { put32(fst, at("b.bin") + 4, 0x4000); }); });
     REFUSED(bad, "overlap on the disc");
     folder_with([&] { fst_with([&](Bytes& fst) { put32(fst, at("a.bin") + 4, 0x100); }); });  // inside boot.bin
@@ -662,6 +679,18 @@ void test_malformed(const fs::path& dir, const Bytes& good, const Node& root, co
         const fs::path fresh = dir / "partial extraction";
         const auto extracted = disc ? extract(*disc, fresh) : Result<void>{};
         CHECK(!extracted && extracted.error().contains("main.dol") && !fs::exists(fresh));
+        // Nor the parents it made for a folder given deeper (only those: dir itself stays).
+        const fs::path nested = dir / "new parent" / "deeper" / "partial extraction";
+        const auto in_nested = disc ? extract(*disc, nested) : Result<void>{};
+        CHECK(!in_nested && !fs::exists(dir / "new parent") && fs::is_directory(dir));
+        // A main.dol already there is kept when the new copy fails.
+        const fs::path kept = dir / "kept main.dol";
+        write(kept, Bytes(5, 7));
+        const auto over = disc ? write_dol(*disc, kept) : Result<void>{};
+        CHECK(!over && fs::file_size(kept) == 5);
+        // Nor is the folder's own main.dol written over (it was cut to nothing as the copy began).
+        const auto own = disc ? write_dol(*disc, bad / "sys" / "main.dol") : Result<void>{};
+        CHECK(!own && own.error().contains("somewhere else") && fs::file_size(bad / "sys" / "main.dol") == 0x20);
         const fs::path given = dir / "given empty folder";
         fs::create_directory(given);
         const auto into = disc ? extract(*disc, given) : Result<void>{};
@@ -674,6 +703,14 @@ void test_malformed(const fs::path& dir, const Bytes& good, const Node& root, co
         const auto disc = Disc::open(iso);
         if (!disc) std::println(stderr, "held open: {}", disc.error());
         CHECK(writer && disc && reads(*disc, good, 0x4000, 100));
+    }
+    // main.dol written over the image it comes from is refused, and the image is left whole.
+    {
+        with([](Bytes&) {});
+        const auto disc = Disc::open(iso);
+        const auto size = fs::file_size(iso);
+        const auto r = disc ? write_dol(*disc, iso) : Result<void>{};
+        CHECK(disc && !r && r.error().contains("own image") && fs::file_size(iso) == size && reads(*disc, good, 0x4000, 100));
     }
     // A compressed image of a disc too short for its header says the disc's size, not the file's.
     {
@@ -815,6 +852,96 @@ void test_zip(const fs::path& dir, const Bytes& image, const Disc& iso) {
 
 }  // namespace
 
+// The whole-image check: a byte changed, or an end missing, in each kind of image that can show it.
+void test_image_check(const fs::path& dir, const Bytes& disc) {
+    namespace t = qilin::compressed::testing;
+    const auto hex_of = [](std::string_view text) {
+        std::string out;
+        for (const uint8_t b : sha1(std::span(reinterpret_cast<const uint8_t*>(text.data()), text.size()))) out += std::format("{:02x}", b);
+        return out;
+    };
+    CHECK(hex_of("") == "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+    CHECK(hex_of("abc") == "a9993e364706816aba3e25717850c26c9cd0d89d");
+    CHECK(hex_of("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") == "84983e441c3bd26ebaae4aa1f95129e5e54670f1");
+
+    // `why` empty: nothing is wrong.
+    const auto expect = [&](const char* name, const Bytes& bytes, std::string_view why) {
+        write(dir / name, bytes);
+        uint64_t last = 0, all = 0;
+        const auto r = check_image(dir / name, [&](uint64_t done, uint64_t total) { CHECK(done >= last); last = done; all = total; });
+        std::string problems = r ? "" : r.error();
+        if (r)
+            for (const std::string& p : r->problems) problems += p + "\n";
+        const bool right = why.empty() ? r && r->problems.empty() && last == all && !r->checked.empty() : problems.contains(why);
+        CHECK(right);
+        if (!right) std::println(stderr, "{}: {}", name, problems);
+    };
+    // The writers leave the hashes, checksums and file size empty: filled in here.
+    const auto seal = [](Bytes image) {
+        const auto put_hash = [&](size_t at, size_t from, size_t size) {
+            const auto h = sha1(std::span(image).subspan(from, size));
+            std::ranges::copy(h, image.begin() + static_cast<ptrdiff_t>(at));
+        };
+        put_hash(0x10, 0x48, get32(image, 0xC));
+        put32(image, 0x2C, 0), put32(image, 0x30, static_cast<uint32_t>(image.size()));
+        put_hash(0x34, 0, 0x34);
+        return image;
+    };
+    t::Source source;
+    source.iso = disc;
+    const Bytes rvz = seal(t::write_wia(source, {true, t::kZstd, 0x8000}));
+    expect("whole.rvz", rvz, "");
+    expect("whole.wia", seal(t::write_wia(source, {false, t::kLzma, 0x200000})), "");
+    Bytes hurt = rvz;
+    hurt[0x48 + 0x20] ^= 1;  // (the disc's title, in the image's own copy of its header)
+    expect("header.rvz", hurt, "second header is damaged");
+    hurt = rvz;
+    hurt.push_back(0);
+    expect("longer.rvz", hurt, "longer than it should be");
+    // A chunk that no longer unpacks: a Zstandard frame loses its magic number (the last two are the tables).
+    hurt = rvz;
+    const uint8_t magic[] = {0x28, 0xB5, 0x2F, 0xFD};
+    std::vector<size_t> frames;
+    for (auto at = hurt.begin(); (at = std::search(at, hurt.end(), std::begin(magic), std::end(magic))) != hurt.end(); ++at)
+        frames.push_back(static_cast<size_t>(at - hurt.begin()));
+    CHECK(frames.size() >= 3);
+    if (frames.size() >= 3) hurt[frames[frames.size() - 3]] ^= 0xFF;
+    expect("chunk.rvz", hurt, "can't be read, ");
+
+    // GCZ: one block's stored checksum, then the block.
+    Bytes gcz = t::write_gcz(disc, 0x4000);
+    const auto le = [&](size_t at, int bytes) {
+        uint64_t v = 0;
+        for (int i = bytes; i-- > 0;) v = v << 8 | gcz[at + static_cast<size_t>(i)];
+        return v;
+    };
+    const size_t count = static_cast<size_t>(le(28, 4)), data = 32 + count * 12;
+    const uint64_t kStored = 1ull << 63;
+    for (size_t i = 0; i < count; ++i) {
+        const uint64_t pointer = le(32 + 8 * i, 8), start = pointer & ~kStored;
+        const uint64_t end = pointer & kStored ? start + std::min<uint64_t>(0x4000, disc.size() - i * 0x4000)
+                             : i + 1 < count   ? le(40 + 8 * i, 8) & ~kStored
+                                               : le(8, 8);
+        uint32_t a = 1, b = 0;
+        for (uint64_t p = start; p < end; ++p) a = (a + gcz[data + static_cast<size_t>(p)]) % 65521, b = (b + a) % 65521;
+        for (size_t k = 0; k < 4; ++k) gcz[32 + 8 * count + 4 * i + k] = static_cast<uint8_t>((b << 16 | a) >> (8 * k));
+    }
+    expect("whole.gcz", gcz, "");
+    gcz.back() ^= 1;
+    expect("hurt.gcz", gcz, "don't match their checksums");
+
+    // An ISO shows only that it ends too soon; in a .zip, any change.
+    expect("whole.iso", disc, "");
+    expect("short.iso", Bytes(disc.begin(), disc.begin() + static_cast<ptrdiff_t>(disc.size() / 2)), "cut short");
+    Bytes zip = write_zip({{"a.iso", disc}});
+    expect("whole.zip", zip, "");
+    zip[200 + disc.size() / 2] ^= 1;
+    expect("hurt-stored.zip", zip, "CRC-32");
+    zip = write_zip({{"a.iso", disc, true}});
+    zip[zip.size() - 200] ^= 0x10;
+    expect("hurt-deflated.zip", zip, "damaged");
+}
+
 int main() {
     // A name with a space and letters outside ASCII: paths must survive both. Its own to this run:
     // two letters (676 names) let runs at once, as parallel test runs of the sister projects are,
@@ -859,6 +986,25 @@ int main() {
         const auto pipe = Disc::open(dir / "pipe.iso");
         CHECK(!pipe && pipe.error().find("a pipe or a device") != std::string::npos);
         fs::remove(dir / "pipe.iso");
+    }
+#else
+    // The same on Windows: a named pipe given as the disc (\\.\pipe\...) is refused at once by
+    // File::open, whose reads would wait for the pipe's writer for ever. Several instances, so
+    // each open (Disc::open's look at the path, then File::open) has one to connect to.
+    {
+        const std::wstring name = L"\\\\.\\pipe\\qilin-disc-test-" + std::to_wstring(GetCurrentProcessId());
+        HANDLE servers[4];
+        for (HANDLE& server : servers)
+            server = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_OUTBOUND, PIPE_TYPE_BYTE | PIPE_WAIT, PIPE_UNLIMITED_INSTANCES, 4096, 4096, 0,
+                                      nullptr);
+        CHECK(servers[0] != INVALID_HANDLE_VALUE);
+        if (servers[0] != INVALID_HANDLE_VALUE) {
+            const auto file = File::open(fs::path(name));
+            CHECK(!file && file.error().contains("a pipe or a device"));
+            CHECK(!Disc::open(fs::path(name)));
+        }
+        for (const HANDLE server : servers)
+            if (server != INVALID_HANDLE_VALUE) CloseHandle(server);
     }
 #endif
 
@@ -919,6 +1065,20 @@ int main() {
                 CHECK(disc && disc->format() == Format::gcz);
                 if (disc) check_same(*disc, *iso, image);
             }
+            // An image that can't be read any more (cut short since it was opened, as a failing
+            // drive or a copy still being written gives) says why, the system's reason too.
+            {
+                write(dir / "shrinks.gcz", packed[0].second);
+                const auto disc = Disc::open(dir / "shrinks.gcz");
+                CHECK(disc.has_value());
+                std::error_code cut;  // (Windows may refuse to shorten a file that is open)
+                if (disc) fs::resize_file(dir / "shrinks.gcz", 0x60, cut);  // (its header and tables only)
+                if (disc && !cut) {
+                    Bytes last(0x100);
+                    const auto r = disc->read(image.size() - 0x100, last);
+                    CHECK(!r && r.error().contains("shrinks.gcz") && r.error().contains("past the end of the file"));
+                }
+            }
             // A Wii disc in one is refused, as a Wii ISO is.
             write(dir / "wii.rvz", t::write_wia(t::wii_sample(), {true, t::kZstd, 0x8000}));
             const auto wii = Disc::open(dir / "wii.rvz");
@@ -926,6 +1086,7 @@ int main() {
         }
 
         test_zip(dir, image, *iso);
+        test_image_check(dir, image);
 
         // Extracted from each, the folder is the one written here; and a disc moved is still a disc.
         const auto original = contents(dir / "folder");

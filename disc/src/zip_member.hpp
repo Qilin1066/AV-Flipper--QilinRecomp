@@ -35,6 +35,7 @@ public:
 
     const std::string& name() const;  // as the archive has it
     uint64_t size() const;            // unpacked
+    uint32_t crc32() const;           // of the unpacked file, as the archive's directory gives it
     // All of `out` from `offset` of the unpacked file.
     Result<void> read(uint64_t offset, std::span<uint8_t> out) const;
 

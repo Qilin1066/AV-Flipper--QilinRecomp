@@ -4,6 +4,7 @@
 // means a second fault inside the handler just ends it.
 #include "qilin/rt/report.hpp"
 
+#include <cstdint>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -27,6 +28,7 @@
 
 #include <csignal>
 #include <cstdint>
+#include <cstring>
 #else
 #include <csignal>
 #endif
@@ -35,6 +37,8 @@
 #endif
 
 namespace qilin::rt {
+
+bool guest_address_of(const void* host, uint32_t& guest);  // (system.cpp)
 
 namespace {
 // Memory the system refuses is asked for again for up to two seconds before `new` throws: a loaded
@@ -78,6 +82,16 @@ void describe_memory(char* text, size_t room) {
     }
 #endif
     std::snprintf(text, room, "; the system refused memory (asked again %u times)", g_memory_waits.load(std::memory_order_relaxed));
+}
+
+// A fault's address as the guest's, where it is one: lifted code that follows a bad pointer of
+// the game's faults inside the guest's reservation, and the host address alone (the reservation's
+// base plus it, different every run) didn't say which guest address was touched.
+void name_guest_address(char* what, size_t size, const void* address) {
+    uint32_t guest = 0;
+    if (!address || !guest_address_of(address, guest)) return;
+    const size_t used = std::strlen(what);
+    if (used + 1 < size) std::snprintf(what + used, size - used, ": guest address %08X, where nothing is mapped", guest);
 }
 
 [[noreturn]] void on_terminate() {
@@ -170,13 +184,17 @@ LONG WINAPI on_exception(EXCEPTION_POINTERS* e) {
                        : r.ExceptionCode == EXCEPTION_INT_DIVIDE_BY_ZERO    ? "an integer division by zero"
                        : r.ExceptionCode == EXCEPTION_IN_PAGE_ERROR         ? "a page that couldn't be read in"
                                                                             : "an exception";
-    char place[MAX_PATH + 32], what[MAX_PATH + 192];
+    char place[MAX_PATH + 32], what[MAX_PATH + 256];
     describe_place(r.ExceptionAddress, place, sizeof place);
+    // (The first parameter: 0 a read, 1 a write, 8 code run from memory that may not run it, DEP's.)
+    const ULONG_PTR access = r.NumberParameters >= 1 ? r.ExceptionInformation[0] : 0;
     if (r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r.NumberParameters >= 2)
-        std::snprintf(what, sizeof what, "%s (%s address %p) at %p%s", kind, r.ExceptionInformation[0] == 1 ? "writing" : "reading",
+        std::snprintf(what, sizeof what, "%s (%s address %p) at %p%s", kind, access == 1 ? "writing" : access == 8 ? "running code at" : "reading",
                       reinterpret_cast<void*>(r.ExceptionInformation[1]), r.ExceptionAddress, place);
     else
         std::snprintf(what, sizeof what, "%s (code %08lX) at %p%s", kind, static_cast<unsigned long>(r.ExceptionCode), r.ExceptionAddress, place);
+    if (r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r.NumberParameters >= 2 && access != 8)
+        name_guest_address(what, sizeof what, reinterpret_cast<void*>(r.ExceptionInformation[1]));
     report_crash(what);
     std::_Exit(70);
 }
@@ -200,8 +218,9 @@ void on_signal(int sig, siginfo_t* info, void*) {
                        : sig == SIGILL ? "an illegal instruction"
                        : sig == SIGFPE ? "an arithmetic fault"
                                        : "an abort";
-    char what[128];
+    char what[192];
     std::snprintf(what, sizeof what, "%s (address %p)", kind, info ? info->si_addr : nullptr);
+    if (info && (sig == SIGSEGV || sig == SIGBUS)) name_guest_address(what, sizeof what, info->si_addr);
     report_crash(what);
     std::_Exit(70);
 }

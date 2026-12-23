@@ -89,6 +89,40 @@ bool write_ppm(const std::filesystem::path& path, std::span<const uint8_t> rgba,
     return write_file_atomically(path, image);
 }
 
+bool remove_file(const std::filesystem::path& path, std::error_code& ec) {
+    ec.clear();
+#if defined(_WIN32)
+    for (int tries = 0;; ++tries) {
+        if (DeleteFileW(path.c_str())) return true;
+        const DWORD error = GetLastError();
+        if (tries == 100 || (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION)) {
+            ec = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND
+                     ? std::make_error_code(std::errc::no_such_file_or_directory)
+                     : std::error_code(static_cast<int>(error), std::system_category());
+            return false;
+        }
+        const DWORD attributes = GetFileAttributesW(path.c_str());
+        if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY))) {
+            ec.assign(static_cast<int>(error), std::system_category());
+            return false;
+        }
+        Sleep(10);
+    }
+#else
+    if (::unlink(path.c_str()) != 0) {
+        ec.assign(errno, std::generic_category());
+        return false;
+    }
+    const std::filesystem::path folder = path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
+    const int fd = open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd >= 0) {
+        (void)sync_descriptor(fd);
+        close(fd);
+    }
+    return true;
+#endif
+}
+
 bool read_file(const std::filesystem::path& path, std::string& bytes) {
     // A deleter of our own: decltype(&std::fclose) drops glibc's attributes (GCC's -Wignored-attributes).
     struct Close {
@@ -137,6 +171,17 @@ bool write_file_atomically(const std::filesystem::path& path, std::string_view b
         ec = std::error_code(errno ? errno : EIO, std::generic_category());
     errno = 0;
     if (std::fclose(out) != 0 && !ec) ec = std::error_code(errno ? errno : EIO, std::generic_category());
+#if !defined(_WIN32)
+    // The file keeps the permissions it had: the copy swapped in is made with the defaults (the
+    // umask's), so a settings file a player had made private (0600) was readable by all again
+    // after the next save. (On Windows the copy has the folder's, which a file there has anyway.)
+    if (!ec) {
+        std::error_code status_error;
+        const auto status = std::filesystem::status(path, status_error);
+        if (!status_error && std::filesystem::is_regular_file(status))
+            std::filesystem::permissions(tmp, status.permissions(), std::filesystem::perm_options::replace, status_error);
+    }
+#endif
     if (!ec) rename_file(tmp, path, ec);
     if (ec) {
         std::error_code ignored;

@@ -684,11 +684,16 @@ int main(int argc, char** argv) {
     unsigned renderer_scale = 1;
     // What the system's sound mixer and the like call the game (before SDL starts its video or sound).
     SDL_SetHint(SDL_HINT_APP_NAME, avf::game().window_title);
-    if (!headless) {
+    // What was compiled since the last save, kept for next time (before_exit, from any thread).
+    static std::atomic<avf::Renderer*> pipelines_of{nullptr};
+    // The window, the device and what draws with it: at the start, and again after the device was
+    // lost (below), when `again`.
+    const auto start_drawing = [&](bool again) {
         qilin::host::Gpu::prefer(settings.gpu);
         qilin::host::Display::Options o;
         o.title = avf::game().window_title;
         o.headless = offscreen;
+        if (!offscreen && settings.window_w && settings.window_h) o.width = settings.window_w, o.height = settings.window_h;  // as last left
         if (offscreen) o.width = 1280, o.height = 960;  // what AVF_DUMP saves: the picture as shown (4:3, the game's frame filling it), 960 lines
         o.fullscreen = settings.fullscreen;
         o.monitor = settings.monitor;
@@ -702,17 +707,21 @@ int main(int argc, char** argv) {
                 rt::log("display: %dx%d at %.2f Hz%s", m->w, m->h, double(m->refresh_rate), settings.variable_refresh ? " (variable refresh)" : "");
             menu = std::make_unique<avf::Menu>(*display, settings, data);
             if (menu->ok()) {
-                menu->set_starting(true);
+                menu->set_starting(!again);
                 menu->tick();
                 display->present_again();  // Give the window a picture before the renderer and audio initialise.
             }
+        } else if (offscreen && std::getenv("AVF_MENU")) {  // a scripted menu, drawn into the offscreen picture (menu.hpp)
+            menu = std::make_unique<avf::Menu>(*display, settings, data);
+            if (!menu->ok()) menu.reset();
         }
         // The render resolution: auto is the smallest whole multiple whose 480 picture lines fill the
         // window as it is now (full screen: the screen). The renderer keeps it for the run.
         int window_w = 0, window_h = 0;
         if (auto* w = static_cast<SDL_Window*>(display->sdl_window())) SDL_GetWindowSizeInPixels(w, &window_w, &window_h);
         else window_w = int(o.width), window_h = int(o.height);  // offscreen: its picture's (2x for 960 lines, not the 3x of no size)
-        unsigned scale = avf::render_scale(settings, window_h);
+        unsigned scale = avf::render_scale(settings, window_h, window_w,
+                                           avf::aspect_ratio(settings, window_h > 0 ? float(window_w) / float(window_h) : 4.0f / 3.0f));
         if (settings.scale == 0) rt::log("render resolution auto: %ux for a window %d pixels high", scale, window_h);
         if (avf::enhance::aspect_supported()) {
             aspect = avf::aspect_ratio(settings, window_h > 0 ? float(window_w) / float(window_h) : 4.0f / 3.0f);
@@ -728,14 +737,15 @@ int main(int argc, char** argv) {
         if (scale_override) scale = static_cast<unsigned>(std::clamp(*scale_override, 1, 8));
         rt::log("initialising the renderer on %s", display->device_name().c_str());
         renderer = std::make_unique<avf::Renderer>(display->gpu(), scale, settings.anisotropy, settings.msaa);
-        static avf::Renderer* saving = nullptr;  // what was compiled since the last save, kept for next time
-        saving = renderer.get();
-        static void (*before)() = nullptr;  // (an arcade game's, set above)
-        before = avf::g_before_exit;
-        avf::g_before_exit = [] {
-            if (before) before();
-            saving->save_now();
-        };
+        pipelines_of = renderer.get();
+        if (!again) {
+            static void (*before)() = nullptr;  // (an arcade game's, set above)
+            before = avf::g_before_exit;
+            avf::g_before_exit = [] {
+                if (before) before();
+                if (avf::Renderer* r = pipelines_of) r->save_now();
+            };
+        }
         avf::gx::set_rendering(true);
         scale = renderer->scale();  // (lower than asked where the GPU can't make an EFB that large)
         rt::log("drawing with %s, the EFB at %ux%s%s", display->device_name().c_str(), scale,
@@ -750,8 +760,9 @@ int main(int argc, char** argv) {
                 menu->notify(text);
             }
         }
-        apply_texture_packs();
-    }
+        if (!again) apply_texture_packs();
+    };
+    if (!headless) start_drawing(false);
     std::unique_ptr<qilin::host::AudioOut> audio;
     // (AVF_AUDIO=1: sound without a window too, to test its queue; SDL_AUDIO_DRIVER=dummy plays to nowhere.)
     if ((!headless && !offscreen) || std::getenv("AVF_AUDIO")) {
@@ -886,6 +897,21 @@ int main(int argc, char** argv) {
     // (the menu closed, frames shown) until the card has been quiet a moment, a few seconds at most.
     std::optional<std::chrono::steady_clock::time_point> quit_by;
     constexpr uint64_t kCardQuietNs = 500'000'000;
+    // The window's size into the settings, where it is a plain window (not full screen, maximised or
+    // minimised: those aren't its own size): true if it changed.
+    const auto remember_window_size = [&] {
+#if defined(QILIN_IOS) || defined(QILIN_ANDROID)
+        return false;  // (the whole screen, always)
+#else
+        auto* w = display ? static_cast<SDL_Window*>(display->sdl_window()) : nullptr;
+        if (!w || (SDL_GetWindowFlags(w) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED))) return false;
+        int ww = 0, wh = 0;
+        if (!SDL_GetWindowSize(w, &ww, &wh) || ww < 160 || wh < 120 || ww > 16384 || wh > 16384) return false;
+        if (unsigned(ww) == settings.window_w && unsigned(wh) == settings.window_h) return false;
+        settings.window_w = unsigned(ww), settings.window_h = unsigned(wh);
+        return true;
+#endif
+    };
     const auto leave = [&](const char* why) {
         if (!quit_by && avf::card_saving(kCardQuietNs)) {
             rt::log("%s while the game is saving: it finishes first", why);
@@ -896,6 +922,9 @@ int main(int argc, char** argv) {
         if (quit_by && avf::card_saving(kCardQuietNs) && std::chrono::steady_clock::now() < *quit_by) return;
         if (quit_by) rt::log(avf::card_saving(kCardQuietNs) ? "the save didn't finish in time: leaving anyway" : "the save is done");
         else rt::log("%s", why);
+        // The window's size kept for the next start.
+        if (remember_window_size() && !(menu && menu->is_open()) && !avf::save_settings(data, settings))
+            rt::log("the settings can't be saved");
         // The menu's changes saved, as its own Close saves them: the menu's Quit and the window
         // closed with the menu open lost them.
         if (menu && menu->is_open()) menu->close_now();
@@ -908,12 +937,88 @@ int main(int argc, char** argv) {
     }();
     std::vector<uint8_t> rgba;
     if (display) start_watchdog();
+    // The device lost while the game runs (the driver stopped or reset the GPU: a driver's fault or
+    // update, a graphics card overheating, the PC woken from sleep). Any call that draws throws
+    // host::DeviceLost on this thread, which ends the loop's pass; here the game is parked at its
+    // next retrace, a save under way let finish first, everything that drew made again on a new
+    // device, and the game goes on. Its textures are decoded again; pictures it had copied from the
+    // EFB before are gone until it copies them again. Lost again and again (kLosses in two minutes),
+    // or no device to be had: the player is told, and the program ends.
+    constexpr size_t kLosses = 3;
+    std::vector<std::chrono::steady_clock::time_point> losses;
+    uint32_t drawing_again_at = 0;  // the retrace it went on at
+    const bool windowed = display && display->sdl_window();
+    const auto draw_again = [&](const char* call) {
+        const auto now = std::chrono::steady_clock::now();
+        std::erase_if(losses, [now](auto t) { return now - t > std::chrono::minutes(2); });
+        losses.push_back(now);
+        rt::log("%s: VK_ERROR_DEVICE_LOST: the graphics driver stopped or reset the GPU (%zu in the last two minutes)", call, losses.size());
+        main_doing("starting to draw again after the graphics device was lost");
+        qilin::host::throw_lost(false);  // (no second one is caught while what is left of the first is cleared)
+        avf::gx::set_rendering(false);   // the game's frames are dropped, so nothing of it waits here
+        waiting_frame.reset();
+        const auto drop_frames = [] { while (auto f = avf::gx::next_frame(0)) avf::gx::recycle_frame(std::move(f)); };
+        if (menu && menu->is_open()) menu->close_now();
+        const auto pass_until = [&](std::chrono::seconds most, const auto& done) {
+            const auto end = std::chrono::steady_clock::now() + most;
+            while (!done() && std::chrono::steady_clock::now() < end) {
+                drop_frames();
+                g_main_passes.fetch_add(1, std::memory_order_relaxed);
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        };
+        pass_until(std::chrono::seconds(5), [] { return !avf::card_saving(kCardQuietNs); });
+        avf::request_background_pause(true);
+        if (audio) audio->set_paused(true);
+        pass_until(std::chrono::seconds(2), [] { return avf::game_parked(); });
+        drop_frames();
+        remember_window_size();  // (the window made again as large; saved with the settings as ever)
+        pipelines_of = nullptr;  // (its pipelines stay as last saved: the driver that lost them isn't asked for more)
+        menu.reset();
+        renderer.reset();
+        display.reset();
+        static const std::string told = std::string("The graphics driver stopped, and ") + avf::game().title +
+                                        " can't go on drawing. Your saves are safe: start the game again. If it keeps happening, update the graphics "
+                                        "driver, or lower the render resolution in the settings.";
+        if (losses.size() >= kLosses) {
+            rt::log("the graphics device was lost %zu times in two minutes: the game ends here (saves are kept)", losses.size());
+            avf::before_exit();
+            std::fflush(nullptr);
+            if (windowed) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, avf::game().title, told.c_str(), nullptr);
+            std::_Exit(1);
+        }
+#if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)  // (these show every fatal error already)
+        // No device, or one lost as it is made: the end, by rt::fatal; the player sees why.
+        if (windowed) rt::on_fatal([](const char*) { SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, avf::game().title, told.c_str(), nullptr); });
+#endif
+        std::this_thread::sleep_for(std::chrono::seconds(1));  // (a driver starting again needs a moment)
+        start_drawing(true);
+        avf::gx::textures_lost();  // (after it, so that no frame bringing the textures anew is dropped before frames are taken again)
+#if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
+        rt::on_fatal(nullptr);
+#endif
+        look_up_controls();
+        xfb_frame.clear();
+        newest_xfb = 0, newest_foretold = vi_pending = was_between = was_unlimited = false;
+        arrived_ns = next_present_ns = 0;
+        drawing_again_at = avf::frame_count();
+        if (audio) audio->set_paused(false);
+        avf::request_background_pause(false);
+        if (menu) menu->notify("The graphics driver stopped and was started again. The game goes on where it was.");
+        rt::log("drawing again after the lost device, %.1f s later",
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - now).count());
+        qilin::host::throw_lost(true);
+    };
+    // AVF_TEST_DEVICE_LOST=<seconds of game time> (tests): there, the driver's answer to a frame is taken for a lost device.
+    double lose_at = rt::env_finite_real("AVF_TEST_DEVICE_LOST").value_or(-1.0);
+    if (display) qilin::host::throw_lost(true);
 #if defined(QILIN_IOS) || defined(QILIN_ANDROID)
     bool parked_for_background = false;  // the app in the background: the game parked, its sound paused
 #endif
-    for (;;) {
+    for (;;) try {
         g_main_passes.fetch_add(1, std::memory_order_relaxed);
         main_doing("the window's events, input and settings");
+        if (lose_at >= 0 && renderer && avf::frame_count() / 60.0 >= lose_at) lose_at = -1.0, renderer->lose_device();
         {  // What the game itself set in SRAM (os.hpp) goes into the settings file, as the console keeps it.
             const int stereo = avf::g_game_set_stereo.exchange(-1, std::memory_order_relaxed);
             const bool sound_changed = stereo >= 0 && settings.sound != unsigned(stereo);
@@ -954,6 +1059,9 @@ int main(int argc, char** argv) {
         if (display && display->in_background()) {
             if (!parked_for_background) {
                 parked_for_background = true;
+                // The menu's changes saved now: the system may end an app in the background without
+                // a word, and they were saved only as the menu closed.
+                if (menu && menu->is_open()) menu->save_now();
                 avf::request_background_pause(true);
                 if (audio) audio->set_paused(true);
                 display->rumble_off();
@@ -1001,7 +1109,18 @@ int main(int argc, char** argv) {
                 if (arcade) avf::set_cabinet({});
                 display->rumble_off();
                 display->present_again();
-                if (!settings.vsync) SDL_Delay(8);  // without vsync the menu needn't spin
+                // A scripted menu's picture (AVF_MENU's shot), beside AVF_DUMP's.
+                if (const std::string shot = menu->take_shot(); !shot.empty()) {
+                    const auto out = rt::environment_path("AVF_DUMP");
+                    uint32_t sw = 0, sh = 0;
+                    display->target_size(sw, sh);
+                    const auto path = (out.empty() ? data : out) / ("menu_" + shot + ".ppm");
+                    if (rt::write_ppm(path, display->read_back(), sw, sh, sw, sh)) rt::log("AVF_MENU: %s written", qilin::utf8_path(path).c_str());
+                    else rt::log("AVF_MENU: can't write %s", qilin::utf8_path(path).c_str());
+                }
+                // Without vsync the menu needn't spin: the display's own (Unlimited turns it off whatever
+                // the setting says, and the menu was drawn as fast as the GPU could).
+                if (!display->picture().vsync) SDL_Delay(8);
                 continue;
             }
         }
@@ -1019,6 +1138,27 @@ int main(int argc, char** argv) {
         {
             float across = 0, down = 0;
             avf::hud_insets(settings, across, down);
+            // A phone's notch, punch-hole camera or rounded corners (SDL's safe area; the whole
+            // window on a desktop): the HUD at the picture's edges is moved in at least clear of
+            // them where the picture reaches under them (a wide picture on a 20:9 screen).
+            if (auto* w = display ? static_cast<SDL_Window*>(display->sdl_window()) : nullptr) {
+                int ww = 0, wh = 0;
+                SDL_Rect safe{};
+                if (SDL_GetWindowSize(w, &ww, &wh) && ww > 0 && wh > 0 && SDL_GetWindowSafeArea(w, &safe) && safe.w > 0 && safe.h > 0 &&
+                    (safe.x > 0 || safe.y > 0 || safe.w < ww || safe.h < wh)) {
+                    // The picture's place in the window as Fit shows it (Stretch fills the window;
+                    // Whole multiples sit further in, so this is the most they can need).
+                    const float shape = aspect > 0 ? aspect : 4.0f / 3.0f;
+                    float pw = float(ww), ph = float(ww) / shape;
+                    if (settings.scaling == qilin::host::Scaling::stretch) ph = float(wh);
+                    else if (ph > float(wh)) ph = float(wh), pw = float(wh) * shape;
+                    const float px = (float(ww) - pw) / 2, py = (float(wh) - ph) / 2;
+                    const float cut_x = std::max(float(safe.x) - px, (px + pw) - float(safe.x + safe.w));
+                    const float cut_y = std::max(float(safe.y) - py, (py + ph) - float(safe.y + safe.h));
+                    if (cut_x > 0) across = std::max(across, std::min(cut_x / pw, 0.25f));
+                    if (cut_y > 0) down = std::max(down, std::min(cut_y / ph, 0.25f));
+                }
+            }
             avf::hud::set_insets(across, down);
         }
         const auto sample_input = [&] {  // (without a display, --headless: the scripts alone)
@@ -1048,10 +1188,10 @@ int main(int argc, char** argv) {
             const float stick_press = float(std::clamp(settings.stick_threshold, 5u, 95u)) / 100.0f;
             const float stick_held = std::max(0.0f, (stick_press - stick_zone) / (1.0f - stick_zone));
             const float trigger_held = float(std::clamp(settings.trigger_threshold, 5u, 95u)) / 100.0f;
-            const auto stick_moved = [&](int8_t x, int8_t y) {
+            const auto stick_moved = [&](int8_t x, int8_t y, int full) {
                 const float r = std::hypot(float(x), float(y));
                 if (r <= 0.0f) return false;
-                const float travel = (r - float(avf::kGcStickDead)) / float(avf::kGcStickFull - avf::kGcStickDead);
+                const float travel = (r - float(avf::kGcStickDead)) / float(full - avf::kGcStickDead);
                 return std::max(std::fabs(float(x)), std::fabs(float(y))) / r * travel > stick_held;  // (its longer axis)
             };
             const auto trigger_moved = [&](uint8_t v) {
@@ -1062,7 +1202,8 @@ int main(int argc, char** argv) {
                 pads[p] = avf::map_gc_pad(bound[p], pad, keys, settings.stick_deadzone, settings.trigger_threshold, trigger_clicks[p]);
                 pads[p].connected = p == 0 || pad.connected || bound[p].has_keys || scripted[p];
                 any = any || pads[p].buttons;
-                analog = analog || stick_moved(pads[p].stick_x, pads[p].stick_y) || stick_moved(pads[p].c_x, pads[p].c_y) ||
+                analog = analog || stick_moved(pads[p].stick_x, pads[p].stick_y, avf::kGcStickFull) ||
+                         stick_moved(pads[p].c_x, pads[p].c_y, avf::kGcCStickFull) ||
                          trigger_moved(pads[p].l) || trigger_moved(pads[p].r);
             }
             avf::triforce::Inputs at_cabinet;  // what the player holds there
@@ -1212,6 +1353,10 @@ int main(int argc, char** argv) {
                     if (vi_pending) return confirm_by > now ? (confirm_by - now) / 1000 : 0;
                     return input_due > now && input_due - now < 4'000'000 ? (input_due - now) / 1000 : 4000;
                 }() : 0, vi_ahead)) {
+                if (f->textures_age != avf::gx::textures_age()) {  // (recorded before the device was lost, with its textures)
+                    avf::gx::recycle_frame(std::move(f));
+                    continue;
+                }
                 if (!f->confirming) ++taken;  // (AVF_LATENCY numbers the passes' frames)
                 main_doing("drawing a frame of the game (the GPU, or compiling a pipeline new to this run)");
                 const avf::held::Wait drawing("the main thread", "a frame of the game to be drawn (above: what for)");
@@ -1275,7 +1420,7 @@ int main(int argc, char** argv) {
                 if (!scale_override) {
                     int ww = 0, wh = 0;
                     if (auto* w = static_cast<SDL_Window*>(display->sdl_window())) SDL_GetWindowSizeInPixels(w, &ww, &wh);
-                    const unsigned want = wh > 0 || settings.scale ? avf::render_scale(settings, wh) : renderer->requested_scale();
+                    const unsigned want = wh > 0 || settings.scale ? avf::render_scale(settings, wh, ww, aspect) : renderer->requested_scale();
                     // (Against the scale asked for: one the GPU can't make is lowered, and isn't asked for again every second.)
                     if (want != renderer->requested_scale()) {
                         rt::log("render resolution: %ux (was %ux)", want, renderer->scale());
@@ -1406,10 +1551,13 @@ int main(int argc, char** argv) {
                 steer_to_vblank();
                 if (menu) menu->frame_shown();  // (F9: a capture takes it)
             } else {
+                // (Just after a lost device: this frame buffer's picture isn't drawn again yet, and
+                // memory has none of it.)
+                if (!losses.empty() && !cpu_wrote && avf::frame_count() - drawing_again_at < 60) continue;
                 uint64_t s2 = sequence - 1;
                 if (avf::take_frame(&s2, 0, rgba, w, h)) {
                     renderer->set_shown(nullptr);
-                    if (!display->present(w, h, rgba.data(), avf::enhance::shown_aspect(), h)) continue;
+                    if (!display->present(w, h, rgba.data(), 4.0f / 3.0f, h)) continue;
                     picture_presented();
                     if (menu) menu->frame_shown();
                 }
@@ -1455,6 +1603,8 @@ int main(int argc, char** argv) {
                 }
             }
         }
+    } catch (const qilin::host::DeviceLost& lost) {
+        draw_again(lost.call);
     }
 }
 

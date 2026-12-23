@@ -74,8 +74,16 @@ void remove_abandoned(const std::filesystem::path& folder) {
 // Road Rage's checked replacement: a unique sibling temporary, synced and
 // closed before replacing the last complete cache. No game data belongs here.
 template <typename Write>
-bool replace(const std::filesystem::path& path, Write write_contents) {
-    if (!valid_path(path)) return false;
+bool replace(const std::filesystem::path& link, Write write_contents) {
+    if (!valid_path(link)) return false;
+    // A file that is a symbolic link (the settings file kept with the player's other settings elsewhere) is
+    // replaced where it points: renaming over the link itself made it a plain file, and the copy it
+    // pointed to stopped following the game's changes.
+    std::filesystem::path path = link;
+    if (std::error_code ec; std::filesystem::is_symlink(std::filesystem::symlink_status(link, ec))) {
+        auto target = std::filesystem::weakly_canonical(link, ec);
+        if (!ec && !target.empty()) path = std::move(target);
+    }
     remove_abandoned(path.parent_path());
     static std::atomic<unsigned> serial{0};
 #ifdef _WIN32

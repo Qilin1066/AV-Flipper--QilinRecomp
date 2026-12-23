@@ -147,6 +147,13 @@ final class DeviceBuild {
     // A program's exit code, its output appended to the build log, or written to `output` if given.
     static int start(Context context, Path directory, String stage, List<String> args, File output)
             throws IOException, InterruptedException {
+        return start(context, directory, stage, args, output, null);
+    }
+
+    // As above, stopped when `cancel` is set (looked at every 200 ms): the program is ended and
+    // ImportCopy.Cancelled thrown. The disc check of a large compressed image reads all of it.
+    static int start(Context context, Path directory, String stage, List<String> args, File output,
+                     java.util.concurrent.atomic.AtomicBoolean cancel) throws IOException, InterruptedException {
         // The self-test APK runs each program under its tracer (selftest-trace.c): a call the system
         // call filter refuses is named in the log, and x86_64's older calls are made as their newer ones.
         File tracer = tool(context, "qilin_trace");
@@ -168,6 +175,15 @@ final class DeviceBuild {
         appendLog(context, "\n" + stage + "\n");
         Process child = process.start();
         try {
+            if (cancel != null) {
+                while (!child.waitFor(200, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    if (cancel.get()) {
+                        child.destroyForcibly();
+                        child.waitFor();
+                        throw new ImportCopy.Cancelled();
+                    }
+                }
+            }
             return child.waitFor();
         } catch (InterruptedException e) {
             child.destroyForcibly();
@@ -176,8 +192,10 @@ final class DeviceBuild {
     }
 
     // Which game a disc image is (LauncherActivity's import, before it takes its game's place).
-    static String gameOf(Context context, File disc) throws IOException, InterruptedException {
-        return DeviceRecipe.gameOf(context, root(context), disc);
+    // The player's Cancel stops it.
+    static String gameOf(Context context, File disc, java.util.concurrent.atomic.AtomicBoolean cancel)
+            throws IOException, InterruptedException {
+        return DeviceRecipe.gameOf(context, root(context), disc, cancel);
     }
 
     interface LockedOperation {

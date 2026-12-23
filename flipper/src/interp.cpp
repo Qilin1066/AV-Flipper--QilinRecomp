@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <numeric>
 #include <unordered_map>
 
 #include "qilin/path.hpp"
@@ -23,13 +24,20 @@
 namespace avf::interp {
 
 namespace {
-
+constexpr float kPerspective = -1.0f;  // projection[3][2] of a perspective projection (flat drawing isn't blended)
+constexpr size_t kFlatAt = offsetof(gx::State, projection) + 14 * sizeof(float);
+// Whether a state's projection is one, given the block that holds it.
+bool perspective(const uint8_t* block) {
+    float w;
+    std::memcpy(&w, block + kFlatAt % gx::States::kBlock, sizeof w);
+    return w == kPerspective;
+}
 }  // namespace
 
 bool scene_state(const gx::Frame& f, size_t state) {  // (a perspective projection)
     float projection[4][4];
     f.states.read(state, offsetof(gx::State, projection), sizeof projection, projection);
-    return projection[3][2] == -1.0f;
+    return projection[3][2] == kPerspective;
 }
 
 namespace {
@@ -281,8 +289,9 @@ constexpr float kTurned = 0.5f;           // the likeness (Blender::pair) after 
 constexpr float kStandsStill = 0.9999f;   // and after one of 1 degree
 std::span<const uint32_t> g_sprites;     // set_sprites
 std::atomic<float> g_scene_depth{0.0f};  // set_scene_depth: where a game's far plane says nothing of its scenes
-// The depth those shares are of, given a view's far plane (0: not known).
-float depth_of(float far_z) {
+// The depth those shares are of, given a view's projection (GX's six numbers); 0: not known.
+float depth_of(bool has_projection, const float projection[6]) {
+    const float far_z = has_projection && projection[4] != 0 ? std::fabs(projection[5] / projection[4]) : 0.0f;
     const float scene = g_scene_depth.load(std::memory_order_relaxed);
     return scene > 0.0f && far_z > 0.0f ? scene : far_z;
 }
@@ -368,9 +377,9 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
         float eye_a[12];
         invert_rigid(a.m, eye_a);
         for (int i = 0; i < 3; ++i) vp.from.t[i] = eye_a[4 * i + 3], vp.to.t[i] = vp.inverse[4 * i + 3];  // the eyes, not the translations
-        // A cut: a turn of more than 60 degrees in a tick, or the eye moving far beyond its last
+        // A cut: a turn of more than 20 degrees in a tick, or the eye moving far beyond its last
         // step and beyond a hundredth of the view's depth. Then this view isn't blended.
-        const float far_z = depth_of(b.has_projection && b.projection[4] != 0 ? std::fabs(b.projection[5] / b.projection[4]) : 0.0f);
+        const float far_z = depth_of(b.has_projection, b.projection);
         float step = 0;
         for (int i = 0; i < 3; ++i) step += (vp.to.t[i] - vp.from.t[i]) * (vp.to.t[i] - vp.from.t[i]);
         step = std::sqrt(step);
@@ -441,7 +450,7 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
     // a tick. It keeps its new place.
     const auto reach = [&](uint16_t view) {
         const ViewPair& vp = views_[view];
-        const float far_z = depth_of(vp.has_projection && vp.projection[1][4] != 0 ? std::fabs(vp.projection[1][5] / vp.projection[1][4]) : 0.0f);
+        const float far_z = depth_of(vp.has_projection, vp.projection[1]);
         return far_z > 0 ? kJump * far_z : std::numeric_limits<float>::infinity();
     };
     const auto apart2 = [](const float* a, const float* b) {
@@ -468,9 +477,9 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
     // Which of a kind stand on one spot, as the first of them (its place among them).
     const auto spots = [&](const std::vector<Key>& keys, size_t first, size_t count, const auto& model, const auto& view, std::vector<uint32_t>& out) {
         out.resize(count);
-        for (size_t i = 0; i < count; ++i) {
-            out[i] = uint32_t(i);
-            if (count * count > kNearestMost) continue;
+        std::iota(out.begin(), out.end(), 0u);
+        if (count * count > kNearestMost) return;
+        for (size_t i = 1; i < count; ++i) {
             const uint32_t a = keys[first + i].index;
             for (size_t j = 0; j < i; ++j) {
                 const uint32_t b = keys[first + j].index;
@@ -545,12 +554,12 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
                 continue;
             }
             Prepared& pr = prepared_[ci];
-            const float* m1 = cur_models_.data() + 12 * size_t(ci);
+            const float* m1 = cur_model(ci);
             std::memcpy(pr.to.m, m1, sizeof pr.to.m);
             pr.how = 2;
             if (match_[i] < kNew) {
                 const uint32_t pj = prev_keys_[p + match_[i]].index;
-                const float* m0 = prev_models_.data() + 12 * size_t(pj);
+                const float* m0 = prev_model(pj);
                 cur_still_[ci] = likeness(m1, m0) > kStandsStill;
                 float was[12];
                 std::memcpy(was, m0, sizeof was);
@@ -576,7 +585,7 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
                 Probe::Tag& t = g_probe->tags[l1.tag];
                 if (pr.how == 1) {
                     ++g_probe->paired, ++t.paired;
-                    const float far_z = depth_of(vp.has_projection && vp.projection[1][4] != 0 ? std::fabs(vp.projection[1][5] / vp.projection[1][4]) : 0.0f);
+                    const float far_z = depth_of(vp.has_projection, vp.projection[1]);
                     if (far_z > 0) ++g_probe->model_move[Probe::bucket(std::sqrt(apart2(m1, prev_model(pr.prev))) / far_z)];
                 } else if (m == 0) {
                     ++g_probe->fresh, ++t.fresh;
@@ -651,6 +660,10 @@ constexpr MaterialParts material_parts() {
 constexpr MaterialParts kMaterial = material_parts();
 static_assert(offsetof(gx::State, texdims) + sizeof(gx::State::texdims) <= (gx::States::kBlocks - 1) * gx::States::kBlock,
               "a material's parts are all in whole blocks");
+// (A pair of blocks same_block asked about has no answer for its material.)
+static_assert(std::none_of(kMaterial.blocks, kMaterial.blocks + kMaterial.block_count, [](const MaterialParts::InBlock& in) {
+                  return in.block >= kTexRows / gx::States::kBlock && in.block <= (kTexRows + kTexBytes - 1) / gx::States::kBlock;
+              }), "no block has parts of a material and texture matrices");
 }  // namespace
 
 // The same material in a state of the newer frame and one of the older: each pair of blocks asked
@@ -687,12 +700,7 @@ void Blender::pair_textures(const gx::Frame& prev, const gx::Frame& cur) {
     tex_.clear(), tex_from_.clear();
     if (!counts_.paired || prev.state_info.size() != prev.states.size()) return;
     constexpr size_t kBlock = gx::States::kBlock;
-    constexpr size_t kW = offsetof(gx::State, projection) + 14 * sizeof(float);  // projection[3][2]: -1 for a perspective one
-    const auto flat = [](const gx::States& states, size_t i) {  // (flat drawing isn't blended)
-        float w;
-        std::memcpy(&w, states.block_bytes(states.blocks_of(i)[kW / kBlock]) + kW % kBlock, sizeof w);
-        return w != -1.0f;
-    };
+    const auto flat = [](const gx::States& states, size_t i) { return !perspective(states.block_bytes(states.blocks_of(i)[kFlatAt / kBlock])); };
     // The older frame's states under each of its paired loads (the first paired one a state has), in order.
     const size_t older_loads = prev.loads.size();
     tex_loads_.assign(older_loads, TexLoad{});
@@ -908,11 +916,6 @@ Blender::Slots Blender::slots_of(const gx::StateInfo& info) const {
     return r;
 }
 
-namespace {
-constexpr float kPerspective = -1.0f;  // projection[3][2] of a perspective projection (flat drawing isn't blended)
-constexpr size_t kFlatAt = offsetof(gx::State, projection) + 14 * sizeof(float);
-}  // namespace
-
 void Blender::states(const gx::Frame& cur, float phase, gx::State* out) {
     const size_t n = cur.states.size();
     cur.states.resolve_all(out);
@@ -1024,9 +1027,7 @@ void Blender::plan(const gx::Frame& cur) {
     for (size_t i = 0; i < n; ++i) {
         const uint32_t* row = index_.data() + i * kBlocks;
         const uint32_t tex = next_tex < tex_.size() && tex_[next_tex].state == i ? uint32_t(next_tex++) : kNone;
-        float w;
-        std::memcpy(&w, states.block_bytes(row[kFlatAt / kBlock]) + kFlatAt % kBlock, sizeof w);
-        if (w != kPerspective) continue;
+        if (!perspective(states.block_bytes(row[kFlatAt / kBlock]))) continue;
         const gx::StateInfo& info = cur.state_info[i];
         const Slots slots = slots_of(info);
         Use use{uint32_t(i), kNone, kNone};

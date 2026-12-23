@@ -15,6 +15,8 @@ class Renderer {
 public:
     // `scale`: the EFB's resolution as a multiple of the console's 640x528. `msaa`: set_msaa's.
     Renderer(qilin::host::Gpu& gpu, unsigned scale, unsigned anisotropy = 1, unsigned msaa = 1);
+    // Good on a lost device too (host::DeviceLost, which any call that draws may throw on a thread
+    // that asked for it: the renderer then draws no more, and is to be destroyed).
     ~Renderer();
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
@@ -74,6 +76,15 @@ public:
     // has come for a tenth of a second (a crash screen or debug print): show the
     // frame buffer in guest memory (video.hpp's take_frame), not xfb()'s picture.
     bool cpu_wrote_xfb(uint32_t address);
+    // Tests: the next work given to the GPU is answered with VK_ERROR_DEVICE_LOST.
+    void lose_device();
+    // On a GPU without dynamic blend state (renderer.cpp's blend_worker): pipelines built beside the
+    // drawing for blend states new to this run, draws that waited for one, those built because they
+    // looked likely; and, on any GPU, pipelines the drawing thread built itself.
+    struct BlendStates {
+        uint64_t asked, waited, foretold, built_here;
+    };
+    BlendStates blend_states() const;
     // EFB copies the CPU reads (the small ones: gx::Copy::to_memory) reach
     // guest memory when a later render() finds their frame drawn; this waits
     // for the GPU and writes them now (the tests; the end of a replay). The EFB's depth a

@@ -16,6 +16,7 @@
 80084A40	800855CC	wrap	game: the map drawn (supermonkeyball.cpp)
 8008E7AC	8008E9E0	wrap	game: a model drawn (supermonkeyball.cpp: the wind's arrow)
 8009AA24	8009AAB0	replace	game: a position matrix and its normal matrix loaded (mtxtag.cpp: tagged matrix loads)
+8009B538	8009B64C	wrap	game: a line drawn (supermonkeyball.cpp: the frame pool)
 800A5CA0	800A5F28	wrap	game: the stage viewer drawn (supermonkeyball.cpp)
 800A7084	800A71B0	wrap	game: the stage viewer's camera (supermonkeyball.cpp)
 800C1700	800C17AC	replace	dolphin/base (CPU registers: MSR, HID2, WPAR, performance counters ...)

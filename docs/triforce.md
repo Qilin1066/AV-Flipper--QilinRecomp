@@ -58,7 +58,19 @@ The game keeps them and doesn't ask again.
 A game costs a coin, and a new licence card another. After Start the game asks for a card: put yours
 in with the card button, or press the accelerator to go on without one or to buy one. The game
 gives a new card out when play is over, and only then is it kept, as `licence-card.bin`: closing the
-program before that loses it. Steering chooses in the menus and boost confirms. To leave the test menu choose EXIT; the game starts again.
+program before that loses it. Steering chooses in the menus and boost confirms.
+
+**Licence cards.** One file is one card, in the program's save folder; a new one is good for 50 plays. `licence-card.bin` is the one the
+card button puts in. Buying another moves it aside as `licence-card-1.bin`, then `-2` and so on; none is
+ever overwritten. To play with an older card, close the program and swap the files' names. To keep a card
+safe or take it to another computer, copy its file.
+
+**The test menu** is the arcade owner's: tests of the controls, lamps and card reader, the game's
+assignments, the adjustment of wheel and pedals, race records and bookkeeping. F2 opens it, by a restart of the game, so not in the middle of a race. The service key (9)
+moves down the list and F2 chooses. In the input test page, which shows each control as you use it, press 9
+and F2 together to leave. Choose EXIT to leave the menu; the game starts again. Leave
+the number of cabinets at one: with more, the game waits for a network that isn't there. Deleting
+`arcade-backup.bin` brings the first settings back, and the adjustment screen with them.
 
 Everything here was read from the game's own code and the published JVS standard. No firmware,
 key or start-up program of the hardware is used, read or needed, and nothing is unlocked. Where

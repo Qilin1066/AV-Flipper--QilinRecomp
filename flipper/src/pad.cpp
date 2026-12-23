@@ -157,7 +157,7 @@ void PADRead(Cpu& c) {  // (PADStatus[4]) -> the ports whose controllers can rum
             write_error(s, kErrNotReady);
         } else if (!(g_enabled & bit(port))) {
             write_error(s, kErrNoController);
-        } else if (GcPad p = gc_pad(static_cast<int>(port)); !p.connected) {
+        } else if (GcPad p = consume_gc_pad(static_cast<int>(port)); !p.connected) {
             disable(port);
             write_error(s, kErrNoController);
         } else {

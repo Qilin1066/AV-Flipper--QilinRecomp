@@ -57,7 +57,9 @@ public:
     // in the order each first had a button pressed (a controller nobody
     // touches never joins; one unplugged leaves its place reserved, so the
     // other players do not change places; plugged in again, it has its place
-    // back); "none": no controller.
+    // back, unless a controller new to the game joined meanwhile, which takes
+    // the place, as a player picking up another one wants: the one back then
+    // joins anew); "none": no controller.
     struct Controller { std::string key, name; uint32_t id; };
     std::vector<Controller> controllers() const;
     void set_player_controllers(const std::array<std::string, kPlayerPlaces>& identities);
@@ -65,6 +67,7 @@ public:
     int joined_pads() const;  // how many have had a button pressed
     bool pad_connected(int place) const;
     std::string player_controller_name(int place) const;
+    std::string player_controller_key(int place) const;  // its Controller::key; empty: none there
     // The controller at a place, as of the last poll (not connected: at rest).
     PadState pad_state(int place) const;
     bool focused() const;
@@ -143,6 +146,8 @@ public:
     void* sdl_window() const;
     VkFormat swap_format() const;
     uint32_t swap_image_count() const;
+    // The picture's size in pixels: the window's drawable, or the offscreen target's (a UI drawn into it).
+    void target_size(uint32_t& width, uint32_t& height) const;
     // Called with every SDL event (an SDL_Event*) before the display's own
     // handling; true: taken, the display ignores it.
     void set_event_hook(std::function<bool(const void* sdl_event)> hook);
@@ -167,7 +172,13 @@ bool use_controller_db(const char* folder);
 // are (UNORM: the picture is gamma-encoded already, and an _SRGB format would encode it again) in
 // sRGB's colour space; 8 bits a channel where offered, else 10 or 16 (a display offering only those);
 // failing those, the first in sRGB's colour space, else the first. UNDEFINED if none is offered.
+// A single UNDEFINED (the surface leaving it to the program) is taken as 8-bit UNORM.
 VkSurfaceFormatKHR choose_surface_format(const std::vector<VkSurfaceFormatKHR>& formats);
+
+// The present mode, of those the surface offers: with vsync FIFO; without, on a variable-refresh
+// display immediate (so the display keeps following the pictures), else mailbox (no tearing), else
+// immediate, else FIFO after all.
+VkPresentModeKHR present_mode(const std::vector<VkPresentModeKHR>& modes, bool vsync, bool variable_refresh);
 
 // A controller's key (controllers() and the settings' choice), from `family` (its kind and serial,
 // or its name where it has none) and a number telling identical ones apart: the number it had when

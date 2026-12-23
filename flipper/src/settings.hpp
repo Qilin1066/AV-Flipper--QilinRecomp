@@ -43,7 +43,16 @@ struct Binding {
     enum Kind { kPad, kKey, kMouse } kind = kPad;
     uint32_t pad = 0;  // kPad: a qilin::host::PadButton bit (a button, a trigger or a stick's direction)
     std::string key;   // kKey: the key's name, as SDL names keys ("X", "Space", "Left")
-    bool operator==(const Binding& o) const { return kind == o.kind && pad == o.pad && key == o.key; }
+    // A key by its name in any case, as SDL reads key names: a key written key:space in the file is
+    // the menu's Space, and pressing it in the menu moves it rather than binding it twice.
+    bool operator==(const Binding& o) const {
+        if (kind != o.kind || pad != o.pad || key.size() != o.key.size()) return false;
+        for (size_t i = 0; i < key.size(); ++i) {
+            const auto fold = [](char ch) { return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch - 'A' + 'a') : ch; };
+            if (fold(key[i]) != fold(o.key[i])) return false;
+        }
+        return true;
+    }
 };
 // As the file writes it ("pad:A", "key:Space", "mouse"), and as the menu
 // shows it ("Pad A", "Space", "Mouse").
@@ -89,6 +98,8 @@ struct Settings {
     std::shared_ptr<const Settings> enhanced_display;  // set only during Original comparison
     bool fullscreen = false;          // borderless, at the desktop's mode (F11 or Alt+Enter switch it)
     std::string monitor;              // the display's name (empty: the main one)
+    // The window's size as last left, in the system's units (not full screen); 0, 0: the default.
+    unsigned window_w = 0, window_h = 0;
     // The picture's shape, width:height: 4:3 the original, wider ones show more
     // at the sides (up to 4:1); 0:0 is "auto", the screen's own shape. Frames
     // without a 3D scene stay 4:3 (enhance.hpp).
@@ -167,8 +178,11 @@ float aspect_ratio(const Settings& s, float screen);
 // set_insets): 0, 0 for the original placement.
 void hud_insets(const Settings& s, float& across, float& down);
 // The render resolution for a window `height_pixels` high: the setting, or
-// for auto the smallest whole multiple whose 480 lines fill it (1-8).
-unsigned render_scale(const Settings& s, int height_pixels);
+// for auto the smallest whole multiple whose 480 lines fill it (1-8). With
+// whole-multiple scaling, auto is the multiple the picture is shown at (the
+// largest whose 480 lines, and `aspect` times them across, fit a window
+// `width_pixels` wide, if given), so it is drawn a pixel for each pixel shown.
+unsigned render_scale(const Settings& s, int height_pixels, int width_pixels = 0, float aspect = 4.0f / 3.0f);
 // FSR 3's ratio, the render resolution over the scene's: 0 (off), 1 (native), 1.5, 1.7 or 2.
 float fsr3_ratio(Fsr3 mode);
 // The render resolution an FSR 3 mode needs (the console's is 1): the scene FSR 3 is given must

@@ -321,7 +321,7 @@ void extent(const gx::Frame& f, const gx::Draw& d, const gx::State& s, float lo[
 // (set_own_places) A flat draw whose triangles, in their order, lie in places far apart is made a draw
 // for each: pieces drawn one after the other with one picture are one draw (recorder.cpp joins them),
 // a ball beside a score and the same ball in a notice below.
-void part_draws(gx::Frame& f, float w) {
+void part_draws(gx::Frame& f) {
     constexpr float kFar = 0.25f;           // of the view, either way: between the pieces
     constexpr uint32_t kMost = 6 * 64;      // indices: a longer draw is a picture of its own
     thread_local gx::State s;
@@ -332,7 +332,7 @@ void part_draws(gx::Frame& f, float w) {
         gx::Draw one = f.draws[at];
         if (one.pipeline.topology != 0 || one.direct || one.index_count < 6 || one.index_count > kMost) continue;
         if (one.state != s_at) f.states.resolve(one.state, s), s_at = one.state;
-        if (!flat(s, one, w) || s.projection[3][3] != 1.0f) continue;
+        if (s.projection[3][3] != 1.0f) continue;  // (orthographic ones alone)
         const uint32_t first = one.first_index, count = one.index_count;
         one.index_count = 3;
         float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};  // of the piece so far
@@ -359,12 +359,26 @@ void part_draws(gx::Frame& f, float w) {
 // The flat parts placed: squeezed back to their proportions on a picture `w` times wider than the
 // game drew it for (1: not widened), and moved in by the insets (fractions of the view).
 void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
-    if (g_own_places.load(std::memory_order_relaxed) && p == Place::edges) part_draws(f, w);
+    if (g_own_places.load(std::memory_order_relaxed) && p == Place::edges) part_draws(f);
 
-    // The frame's views: what any draw's scissor bounds when it covers most of its viewport.
+    float frame_width, frame_height;
+    frame_size(f, frame_width, frame_height);
+    // The frame's views: what any draw's scissor bounds when it covers most of its viewport. And its
+    // texture copies: what an earlier draw put where one reads is something's work area, not the HUD.
+    struct Read {
+        uint32_t packet;
+        Box from;
+    };
     thread_local std::vector<Box> ports;
-    ports.clear();
-    for (const gx::Packet& pk : f.packets) {
+    thread_local std::vector<Read> reads;
+    ports.clear(), reads.clear();
+    for (uint32_t pi = 0; pi < f.packets.size(); ++pi) {
+        const gx::Packet& pk = f.packets[pi];
+        if (pk.kind == gx::Packet::kCopy) {
+            const gx::Copy& c = f.copies[pk.index];
+            if (!c.to_xfb && !c.from_depth && !keeps_picture(c, frame_width, frame_height))
+                reads.push_back({pi, {float(c.src[0]), float(c.src[1]), float(c.src[0] + c.src[2]), float(c.src[1] + c.src[3])}});
+        }
         if (pk.kind != gx::Packet::kDraw) continue;
         const gx::Draw& d = f.draws[pk.index];
         if (!is_port(d)) continue;
@@ -374,8 +388,8 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
             ports.push_back(b);
     }
 
-    float frame_width, frame_height;
-    frame_size(f, frame_width, frame_height);
+    const auto follows = g_follows.load(std::memory_order_relaxed);
+    const bool models_follow = g_models_follow.load(std::memory_order_relaxed);
     thread_local std::vector<Flat> flats;
     flats.clear();
     thread_local gx::State s;  // the draw's state (the frame keeps them as blocks)
@@ -397,19 +411,21 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
         const float vx = d.viewport[0], vw = d.viewport[2];
         const float a = vx + (fl.sign * lo[0] + 1) * 0.5f * vw, b = vx + (fl.sign * hi[0] + 1) * 0.5f * vw;
         fl.x0 = std::min(a, b), fl.x1 = std::max(a, b);
-        const float flip = s.pixel_center[1] < 0 ? 1.0f : -1.0f;  // (the shader's, then Vulkan's y down)
-        fl.flip = flip;
-        const float ya = d.viewport[1] + (1 - flip * lo[1]) * 0.5f * d.viewport[3], yb = d.viewport[1] + (1 - flip * hi[1]) * 0.5f * d.viewport[3];
+        fl.flip = s.pixel_center[1] < 0 ? 1.0f : -1.0f;  // (the shader's, then Vulkan's y down)
+        const float ya = d.viewport[1] + (1 - fl.flip * lo[1]) * 0.5f * d.viewport[3], yb = d.viewport[1] + (1 - fl.flip * hi[1]) * 0.5f * d.viewport[3];
         fl.y0 = std::min(ya, yb), fl.y1 = std::max(ya, yb);
         fl.inset = inset;
         fl.clip = !inset && !is_port(d);
         Box view = cut(viewport_of(d), d);
-        if (fl.clip) {
-            // A pane's clip: what shows of the draw is inside it, and its view is the smallest port
-            // holding the clip's centre (else its viewport).
+        if (fl.clip || inset) {  // what shows of the draw is inside it
             fl.x0 = std::max(fl.x0, view.x0), fl.x1 = std::min(fl.x1, view.x1);
             fl.y0 = std::max(fl.y0, view.y0), fl.y1 = std::min(fl.y1, view.y1);
             if (!(fl.x1 > fl.x0) || !(fl.y1 > fl.y0)) continue;  // nothing of it shows
+        }
+        if (inset) {
+            view = {0, 0, frame_width, frame_height};
+        } else if (fl.clip) {
+            // A pane's clip: its view is the smallest port holding the clip's centre (else its viewport).
             const float cx = 0.5f * (view.x0 + view.x1), cy = 0.5f * (view.y0 + view.y1);
             Box in = viewport_of(d);
             float area = 1e30f;
@@ -417,32 +433,22 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
                 if (q.x0 <= cx && cx <= q.x1 && q.y0 <= cy && cy <= q.y1 && (q.x1 - q.x0) * (q.y1 - q.y0) < area)
                     in = q, area = (q.x1 - q.x0) * (q.y1 - q.y0);
             view = in;
-        } else if (inset) {
-            fl.x0 = std::max(fl.x0, view.x0), fl.x1 = std::min(fl.x1, view.x1);
-            fl.y0 = std::max(fl.y0, view.y0), fl.y1 = std::min(fl.y1, view.y1);
-            if (!(fl.x1 > fl.x0) || !(fl.y1 > fl.y0)) continue;
-            view = {0, 0, frame_width, frame_height};
         }
         fl.left = view.x0, fl.right = view.x1;
         fl.top = view.y0, fl.bottom = view.y1;
-        if (!(fl.right > fl.left)) continue;
-        if (std::min(fl.x1, fl.right) - std::max(fl.x0, fl.left) >= kFills * (fl.right - fl.left)) continue;
+        const float view_width = fl.right - fl.left, middle = 0.5f * (fl.left + fl.right);
+        if (!(view_width > 0)) continue;
+        if (std::min(fl.x1, fl.right) - std::max(fl.x0, fl.left) >= kFills * view_width) continue;
         // Half a picture or a quarter of one, from the view's middle to well past its side: the game drew
         // an effect over the whole view in parts, and wide already.
-        const float view_width = fl.right - fl.left, middle = 0.5f * (fl.left + fl.right);
         const auto half = [&](float inner, float beyond) { return std::fabs(inner) <= 0.01f * view_width && beyond >= 0.1f * view_width; };
         if (fl.y1 - fl.y0 >= 0.45f * (fl.bottom - fl.top) && (half(fl.x1 - middle, fl.left - fl.x0) || half(fl.x0 - middle, fl.x1 - fl.right))) continue;
-        // Read back by a texture copy later in the frame: something's work area.
-        bool copied = false;
-        for (uint32_t pj = pi + 1; pj < f.packets.size() && !copied; ++pj) {
-            if (f.packets[pj].kind != gx::Packet::kCopy) continue;
-            const gx::Copy& c = f.copies[f.packets[pj].index];
-            copied = !c.to_xfb && !c.from_depth && !keeps_picture(c, frame_width, frame_height) && float(c.src[0]) < fl.x1 && float(c.src[0] + c.src[2]) > fl.x0 &&
-                     float(c.src[1]) < fl.y1 && float(c.src[1] + c.src[3]) > fl.y0;
-        }
-        if (copied) continue;
-        const auto follows = g_follows.load(std::memory_order_relaxed);
-        fl.follows = (follows && follows(f, d)) || (s.projection[3][3] != 1.0f && g_models_follow.load(std::memory_order_relaxed));
+        // Read back by a texture copy later in the frame.
+        if (std::any_of(reads.begin(), reads.end(), [&](const Read& q) {
+                return q.packet > pi && q.from.x0 < fl.x1 && q.from.x1 > fl.x0 && q.from.y0 < fl.y1 && q.from.y1 > fl.y0;
+            }))
+            continue;
+        fl.follows = (follows && follows(f, d)) || (s.projection[3][3] != 1.0f && models_follow);
         flats.push_back(fl);
     }
     if (flats.empty()) return;
@@ -456,9 +462,8 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
         while (part[i] != i) i = part[i] = part[part[i]];
         return i;
     };
-    // (Kept together, all have one place: a row from edge to edge isn't taken for a part that fills the view.)
     const bool together = p == Place::middle && g_together.load(std::memory_order_relaxed);
-    for (uint32_t i = 0; i < flats.size() && !together; ++i)
+    for (uint32_t i = 0; i < flats.size(); ++i)
         for (uint32_t j = i + 1; j < flats.size(); ++j) {
             const Flat& a = flats[i];
             const Flat& b = flats[j];
@@ -483,7 +488,19 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
             if (between > gap * (a.right - a.left)) continue;
             part[root(i)] = root(j);
         }
-    if (!together && g_own_places.load(std::memory_order_relaxed)) {
+    // Kept together, each has one place, the middle: a row from edge to edge isn't taken for a part that
+    // fills the view. But a line all outside the view (put away, or not moved in yet) stays outside it.
+    thread_local std::vector<uint8_t> away;
+    away.assign(flats.size(), 0);
+    if (together) {
+        const auto side = [](const Flat& q) { return q.x1 <= q.left ? 1 : q.x0 >= q.right ? 2 : 0; };
+        thread_local std::vector<uint8_t> sides;  // by root: 0 something of it in the view, or on both sides
+        sides.assign(flats.size(), 3);
+        for (uint32_t i = 0; i < flats.size(); ++i) sides[root(i)] = uint8_t(sides[root(i)] & side(flats[i]));
+        for (uint32_t i = 0; i < flats.size(); ++i) away[i] = sides[root(i)] != 0;
+        for (uint32_t i = 0; i < flats.size(); ++i)
+            if (!away[i]) part[i] = i;  // (a part is away whole, or not at all)
+    } else if (g_own_places.load(std::memory_order_relaxed)) {
         // What is drawn about the view's very middle (a word that falls past a score, a box beside it) has
         // its place there, and a group that lies at one side without it keeps its own.
         struct Group {
@@ -609,7 +626,7 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
         const Flat& fl = flats[i];
         const uint32_t r = root(i);
         float at = 0;
-        bool squeezed = widened && anchor_of(p, fl.left, fl.right, x0[r], x1[r], fl.follows, at);
+        bool squeezed = widened && anchor_of(away[i] ? Place::edges : p, fl.left, fl.right, x0[r], x1[r], fl.follows, at);
         if (widened && text[r]) at = 0.5f * (fl.left + fl.right), squeezed = true;
         float dx = 0, dy = 0;  // the insets' move, EFB pixels (a mark over the scene stays on what it marks)
         const bool moved = !fl.follows && inset_of(fl.left, fl.right, fl.top, fl.bottom, x0[r], x1[r], y0[r], y1[r], across, down, dx, dy);

@@ -43,6 +43,13 @@ int32_t texture_from_copy(uint32_t address, uint32_t width, uint32_t height, uin
 inline constexpr size_t kCacheEntries = 2048;
 inline constexpr size_t kCacheBytes = size_t(512) << 20;
 void textures_end_frame(Frame& frame);
+// Every texture the renderer had is gone (it was made again after its device was lost): from the
+// frame after the one being recorded, each is decoded and handed over again. What was only on the
+// GPU, the EFB's copies, stays lost until the game copies again. Frames recorded with the textures
+// of before (Frame::textures_age other than textures_age()) can't be drawn: main.cpp drops them.
+// Any thread.
+void textures_lost();
+uint32_t textures_age();
 // BP 0x66: the GPU's texture cache was invalidated (texture data may have changed).
 void textures_invalidated();
 

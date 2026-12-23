@@ -19,6 +19,7 @@ bool rumble[4] = {};
 }
 namespace avf {
 GcPad gc_pad(int port) { return pads[port]; }
+GcPad consume_gc_pad(int port) { return pads[port]; }
 void gc_rumble(int port, bool on) { rumble[port] = on; }
 }
 

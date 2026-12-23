@@ -3,6 +3,7 @@
 ## Where the code came from
 
 - **The runtime, recompiler, disc reader, host layer, launcher and player kit** (`flipper/`, `recomp/`, `disc/`, `runtime/`, `host/`, `tools/` apart from the probe's) are Billy Hatcher QilinRecomp's, version 0.5.4, by the same author, taken into this repository on 22 December 2026. The namespace and variables were renamed (`avf`, `AVF_*`) and the code adapted to four games.
+- Later fixes to the disc reader, the host layer (sound, display, controllers), the saves, the settings menu, the Android importer and the packaging scripts were brought over on 23 December 2026 from Billy Hatcher QilinRecomp `c50b295`, Mario Kart: Double Dash!! QilinRecomp (`0204245`, `2222cf5`) and WiiSports-WiiPlay QilinRecomp (`ceeb23f`), by the same author.
 - Billy Hatcher QilinRecomp was itself seeded from [Mario Kart: Double Dash!! QilinRecomp](https://github.com/Qilin1066/MarioKartDD--QilinRecomp): the disc reader, lifter, runtime and launcher at revision `2722d51`, the game runtime and host layer at `ef0772d`, and the Android kit at `318b410`. The message queues, mutexes, semaphores and other OS routines that Billy Hatcher lacks were ported here from the same project.
 - The way several games share one runtime and one download follows the author's WiiSports-WiiPlay QilinRecomp and Toy Commander QilinRecomp.
 - **The hardware probe** (`src/`, `tests/`, `tools/local_recomp/`, `tools/media.py`, `aot.py`, `recompile.py`) is this project's earlier work. Its sources for hardware behaviour are cited in [probe.md](probe.md).

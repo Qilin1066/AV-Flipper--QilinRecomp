@@ -13,7 +13,8 @@
 //
 // F3 switches the frame times, top left. F9 captures the next frames shown
 // for a report: the pictures as PNG, the log and the settings, in one tar in
-// the data folder's captures/.
+// the data folder's captures/. F12 saves the picture as shown, a PNG in the
+// data folder's screenshots/ (unless F12 is bound to a control).
 //
 // Dear ImGui (MIT) with its SDL3 backend for input and its Vulkan backend
 // drawing over the picture (display.hpp's overlay). Everything here runs on
@@ -23,9 +24,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "qilin/host/display.hpp"
+#include "card.hpp"
 #include "settings.hpp"
 #include "save_history.hpp"
 
@@ -69,27 +72,54 @@ public:
     bool frame_times_shown() const;
     // Closes the menu, its settings saved, and lets the game run on (a quit waiting for a save to end).
     void close_now() { close(); }
+    // The settings as the menu has them saved now, the menu left as it is (the app sent to the
+    // background, where the system may end it without another word).
+    void save_now() { save(); }
     // Until the game's first picture: "Starting..." in the middle of the black window, with the
     // seconds so far (the main loop presents it a few times a second). The first start can take
     // a minute or more on a busy PC, and a window with nothing in it looked like a hang. The
     // settings hint's seconds count from the first picture.
     void set_starting(bool starting);
+    // Scripted menus (tests: AVF_MENU, with --offscreen, where the menu has no window and is drawn
+    // into the offscreen picture): steps separated by ';', each run once the one before has shown
+    // for a few pictures:
+    //   open@<seconds>     open it once the game reaches that time (frames shown over 60)
+    //   page:<name>        turn to the Controls, Display or Game page
+    //   press:<label>      press the button so labelled (the first drawn, a confirmation's too)
+    //   set:import=<path>  set:export=<folder>   the Game page's import and export fields
+    //   expand             open every card's list of saves and the previous saves
+    //   scroll:<0 to 1>    the page scrolled that far down
+    //   wait:<n>           n pictures more
+    //   shot:<name>        the picture as shown, menu_<name>.ppm in AVF_DUMP's folder (take_shot)
+    //   close              close it, as Close does
+    // Whether a script runs (offscreen menus only start with one).
+    bool scripted() const { return !script_.empty(); }
+    // Whether a script has run all its steps and the menu is closed again (a run that has dumped
+    // all it was asked for waits for this: main.cpp).
+    bool script_finished() const { return script_at_ >= script_.size() && !open_ && !opening_; }
+    // The name of a picture the script wants saved, once this pass's picture is presented ("": none).
+    std::string take_shot() { return std::exchange(shot_, std::string{}); }
 
 private:
     bool handle(const void* sdl_event);
     void toggle();
     void close();
-    void save();
+    bool save();  // false (and said) if the settings file couldn't be written
     void draw_menu();
     void controls_page();
     void display_page();
     void game_page();
+    void cards_section();
+    void cards_section_defaults();  // the cards' saves read again, the export folder's default
+    // The game started again (the settings saved, a card change under way made first): a restore, an import.
+    void restart_game();
     void draw_hint();
     void draw_starting();
     void draw_frame_times();
     void bind(const Binding& b);
     void take_capture_frame();
     void finish_capture();
+    void take_screenshot();
 
     qilin::host::Display& display_;
     Settings& s_;
@@ -115,6 +145,15 @@ private:
     std::string restore_note_;   // why a save couldn't be restored (the Game page's own)
     bool history_loaded_ = false;
     std::vector<SaveBackup> save_history_;
+    // The Game page's memory cards: each slot's saves and the files its folder has that it doesn't read.
+    bool cards_loaded_ = false;
+    std::vector<CardSave> card_saves_[2];
+    std::vector<std::string> card_problems_[2];
+    std::string card_note_;          // what the last export, import or delete did, or why it couldn't
+    bool card_restart_offered_ = false;  // this game's save changed: Restart is offered, as the game reads it at its start
+    char export_folder_[1024] = {};
+    char import_path_[1024] = {};
+    bool import_replace_ = false;
     std::vector<std::string> sound_devices_;
     bool sound_devices_loaded_ = false;
     unsigned running_scale_ = 1;
@@ -125,6 +164,21 @@ private:
     // When F9 was pressed or the most recent frame arrived.
     uint64_t capture_last_frame_ms_ = 0;
     bool capture_stuck_ = false;
+    // AVF_MENU (scripted()): the steps, the next one, and the pictures left before it.
+    struct ScriptStep {
+        std::string what, arg;
+    };
+    std::vector<ScriptStep> script_;
+    size_t script_at_ = 0;
+    unsigned script_wait_ = 0;
+    std::string press_;          // a button's label to press in this pass's drawing
+    std::string page_;           // a page to turn to in it
+    float scroll_ = -1.0f;       // how far down to scroll in it (-1: as it is)
+    bool expand_ = false;        // the tree nodes opened
+    std::string shot_;
+    void run_script();
+    void new_frame();
+    bool button(const char* label, bool small = false);  // ImGui's (Small)Button, or pressed by the script
 };
 
 }  // namespace avf

@@ -91,11 +91,12 @@ final class DeviceRecipe {
     }
 
     // What `qilin identify` says of a disc asked whether it is this game: null if it is, else why not.
-    private static String refusal(Context context, String game, Path work, File disc) throws IOException, InterruptedException {
+    private static String refusal(Context context, String game, Path work, File disc,
+                                  java.util.concurrent.atomic.AtomicBoolean cancel) throws IOException, InterruptedException {
         Map<String, String> description = description(context, game);
         Path answer = work.resolve("identify.json");
         int code = DeviceBuild.start(context, work, "Disc check: " + game,
-            GameList.command(description.get("identify"), description, names(context, disc)), answer.toFile());
+            GameList.command(description.get("identify"), description, names(context, disc)), answer.toFile(), cancel);
         String text = new String(Files.readAllBytes(answer), StandardCharsets.UTF_8);
         Files.deleteIfExists(answer);
         DeviceBuild.appendLog(context, text);
@@ -106,10 +107,11 @@ final class DeviceRecipe {
 
     // Which game the disc is, as the desktop launcher tells (each game's identify, the first that
     // takes it): an IOException with what the disc check says when it is none of them.
-    static String gameOf(Context context, Path work, File disc) throws IOException, InterruptedException {
+    static String gameOf(Context context, Path work, File disc,
+                         java.util.concurrent.atomic.AtomicBoolean cancel) throws IOException, InterruptedException {
         LinkedHashSet<String> reasons = new LinkedHashSet<>();
         for (String game : games(context)) {
-            String reason = refusal(context, game, work, disc);
+            String reason = refusal(context, game, work, disc, cancel);
             if (reason == null) return game;
             reasons.add(reason);
         }
@@ -118,7 +120,7 @@ final class DeviceRecipe {
 
     // The game's own check of its disc copy, again at each build.
     static void checkDisc(Context context, String game, Path work, File disc) throws IOException, InterruptedException {
-        String reason = refusal(context, game, work, disc);
+        String reason = refusal(context, game, work, disc, null);
         if (reason != null) throw new IOException(reason);
     }
 

@@ -29,7 +29,7 @@ void check(bool ok, const char* what) {
 }
 
 bool same(const avf::Settings& a, const avf::Settings& b) {
-    if ( a.fullscreen != b.fullscreen || a.monitor != b.monitor || a.aspect_w != b.aspect_w ||
+    if ( a.fullscreen != b.fullscreen || a.window_w != b.window_w || a.window_h != b.window_h || a.monitor != b.monitor || a.aspect_w != b.aspect_w ||
         a.aspect_h != b.aspect_h || a.hud != b.hud || a.hud_placement != b.hud_placement || a.hud_inset_x != b.hud_inset_x ||
         a.hud_inset_y != b.hud_inset_y || a.scaling != b.scaling || a.smooth != b.smooth || a.smaa != b.smaa ||
         a.fsr != b.fsr || a.sharpness != b.sharpness || a.fsr3 != b.fsr3 || a.fsr3_frame_generation != b.fsr3_frame_generation || a.look != b.look || a.scanlines != b.scanlines || a.mask != b.mask ||
@@ -90,6 +90,12 @@ int main(int argc, char** argv) {
         avf::set_original_display(display, false);
         check(display.scaling == qilin::host::Scaling::stretch, "leaving Original restores stretch scaling");
         check(display.scale == 3 && display.anisotropy == 8, "leaving Original restores the enhanced settings");
+        display.draw_distance = 4;
+        const std::string far = avf::settings_text(display);
+        avf::set_original_display(display, true);
+        check(display.draw_distance == 1 && avf::settings_text(display) == far, "Original shows the console's draw distance, the setting kept");
+        avf::set_original_display(display, false);
+        check(display.draw_distance == 4, "leaving Original restores the draw distance");
     }
     test_cross_game_settings();
     {
@@ -224,6 +230,43 @@ int main(int argc, char** argv) {
               "auto: the smallest multiple of 480 lines that fills the window, 1 to 8");
         s.scale = 4;
         check(avf::render_scale(s, 480) == 4, "a set resolution is itself");
+        s.scale = 0, s.scaling = qilin::host::Scaling::integer;
+        check(avf::render_scale(s, 1080) == 2 && avf::render_scale(s, 1440) == 3 && avf::render_scale(s, 2160) == 4 &&
+                  avf::render_scale(s, 400) == 1 && avf::render_scale(s, 9000) == 8,
+              "auto with whole multiples: the multiple the picture is shown at, 1 to 8");
+        check(avf::render_scale(s, 1440, 1280) == 2 && avf::render_scale(s, 1440, 2560, 16.0f / 9.0f) == 3 &&
+                  avf::render_scale(s, 1440, 2558, 16.0f / 9.0f) == 2,
+              "auto with whole multiples: a narrow window limits the multiple too");
+    }
+    {
+        avf::Settings s;
+        std::string e;
+        check(avf::parse_settings("[display]\nwindow = 1600x1200\n", s, e) && s.window_w == 1600 && s.window_h == 1200, "a window size");
+        avf::Settings back;
+        check(avf::parse_settings(avf::settings_text(s), back, e) && back.window_w == 1600 && back.window_h == 1200,
+              "a window size is written back");
+        avf::Settings plain;
+        check(avf::parse_settings(avf::settings_text(plain), back, e) && back.window_w == 0 && back.window_h == 0 &&
+                  avf::settings_text(plain).find("window = default") != std::string::npos,
+              "no window size: default");
+        for (const char* bad : {"1600", "x1200", "1600x", "16x12", "1600x1200x2", "+1600x1200", "99999x1200", "1600 1200"})
+            check(!avf::parse_settings(std::string("[display]\nwindow = ") + bad + "\n", s, e), (std::string("a window size that isn't one: ") + bad).c_str());
+    }
+    {
+        // The controller's extra buttons can be bound, and read back.
+        avf::Settings s;
+        std::string e;
+        check(avf::parse_settings("[player1]\na = pad:P1, pad:Misc\nb = pad:P4, pad:Touchpad\n", s, e) &&
+                  s.players[0].controls[avf::kCtlA].size() == 2 && s.players[0].controls[avf::kCtlA][0].pad == qilin::host::kPadP1 &&
+                  s.players[0].controls[avf::kCtlA][1].pad == qilin::host::kPadMisc &&
+                  s.players[0].controls[avf::kCtlB][0].pad == qilin::host::kPadP4 &&
+                  s.players[0].controls[avf::kCtlB][1].pad == qilin::host::kPadTouchpad,
+              ("back paddles, Share and the touchpad bind (" + e + ")").c_str());
+        avf::Settings back;
+        check(avf::parse_settings(avf::settings_text(s), back, e) &&
+                  back.players[0].controls[avf::kCtlA] == s.players[0].controls[avf::kCtlA] &&
+                  back.players[0].controls[avf::kCtlB] == s.players[0].controls[avf::kCtlB],
+              "back paddles, Share and the touchpad are written back");
     }
     {
         avf::Settings s;
@@ -512,6 +555,7 @@ int main(int argc, char** argv) {
     check(error_has("[display]\nfullscreen\n", "expected name = value"), "a line that isn't a setting");
     {
         avf::Settings s = d;
+        s.window_w = 1280, s.window_h = 800;
         s.fullscreen = true, s.monitor = "\"Odd\" #1 monitor ", s.aspect_w = 64, s.aspect_h = 27, s.hud = avf::Hud::stretched;
         s.hud_placement = avf::HudPlacement::custom, s.hud_inset_x = 7, s.hud_inset_y = 9;
         s.scaling = host::Scaling::integer, s.smooth = false, s.smaa = true, s.fsr = true, s.sharpness = 35, s.look = host::Look::crt;

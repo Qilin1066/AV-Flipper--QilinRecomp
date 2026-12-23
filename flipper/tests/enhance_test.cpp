@@ -496,6 +496,13 @@ void test_hud() {
             for (int i = 0; i < 5; ++i) g.quad(float(20 + 121 * i), 100, float(136 + 121 * i), 200);  // side by side, from 20 to 620
         };
         scene("a row kept together", hud::Place::edges, aspect, row, {{0, 320, "its first part"}, {4, 320, "its last"}}, 5);
+        // A label put away beside the view, and a row on its way in: a bar, its first word in the view, the next not yet.
+        scene("beside the view", hud::Place::edges, aspect,
+              [](Gx& g) {
+                  g.quad(-66, 10, -42, 30), g.quad(-36, 10, -12, 30);
+                  g.quad(500, 200, 1000, 240), g.quad(520, 205, 560, 235), g.quad(700, 205, 740, 235);
+              },
+              {{0, 0, "the label's first letter"}, {1, 0, "its last"}, {3, 320, "the word in the view"}, {4, 320, "the next"}}, 5);
         hud::set_together(false);
         scene("the same row on its own", hud::Place::edges, aspect, row, {{0, kLeave, "its first part"}, {4, kLeave, "its last"}}, 5);
     }

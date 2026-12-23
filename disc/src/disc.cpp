@@ -27,6 +27,9 @@ constexpr uint32_t kApploaderHeaderSize = 0x20, kDolHeaderSize = 0x100;
 constexpr uint32_t kMemorySize = 24u << 20;
 constexpr size_t kMaxDepth = 64;      // directories within directories
 constexpr size_t kOpenFiles = 48;     // a folder's files kept open at once
+// A path from the root, in bytes. Each entry keeps its whole path: without a bound, a table of
+// long names in deep directories (a damaged or made-up image) took gigabytes to open.
+constexpr size_t kMaxPathBytes = 4096;
 
 void zero(std::span<uint8_t> out) { std::ranges::fill(out, uint8_t{0}); }
 
@@ -83,8 +86,20 @@ struct CisoSource final : Source {
     Result<void> read(uint64_t offset, std::span<uint8_t> out) const override {
         while (!out.empty()) {
             const uint64_t block = offset / block_size, within = offset % block_size;
-            const size_t n = static_cast<size_t>(std::min<uint64_t>(out.size(), block_size - within));
-            if (block < stored.size() && stored[block] != kAbsent) {
+            if (block >= stored.size()) {
+                zero(out);
+                return {};
+            }
+            // A run of present blocks lies in order in the file, and is read at once (a block may
+            // be as small as a sector); a run of absent ones is zeroed at once.
+            const bool present = stored[block] != kAbsent;
+            uint64_t run = block_size - within;
+            for (uint64_t next = block + 1; run < out.size() && next < stored.size() && (stored[next] != kAbsent) == present &&
+                                            (!present || stored[next] == stored[next - 1] + 1);
+                 ++next)
+                run += block_size;
+            const size_t n = static_cast<size_t>(std::min<uint64_t>(out.size(), run));
+            if (present) {
                 const uint64_t at = kCisoHeaderSize + uint64_t{stored[block]} * block_size + within;
                 if (auto r = file->read_at(at, out.first(n)); !r) return r;
             } else {
@@ -98,6 +113,18 @@ struct CisoSource final : Source {
     uint64_t extent() const override { return uint64_t{stored.size()} * block_size; }
 };
 
+// Why the image file's last read on this thread failed (compressed_disc.hpp's read callback says
+// only that it did): the system's reason, for the message. Taken (and cleared) by the one asking.
+std::string& last_read_error() {
+    thread_local std::string reason;
+    return reason;
+}
+std::string take_read_error() {
+    std::string reason = std::move(last_read_error());
+    last_read_error().clear();
+    return reason.empty() ? std::string() : " (" + reason + ")";
+}
+
 // .gcz, .wia, .rvz: decompressed a chunk at a time (compressed_disc.hpp keeps
 // a few recent ones). Past the disc's size the image gives, zeros.
 struct CompressedSource final : Source {
@@ -108,7 +135,10 @@ struct CompressedSource final : Source {
     Result<void> read(uint64_t offset, std::span<uint8_t> out) const override {
         if (offset < image.disc_size()) {
             const size_t n = static_cast<size_t>(std::min<uint64_t>(out.size(), image.disc_size() - offset));
-            if (auto r = image.read_disc(offset, out.first(n)); !r) return fail(name + ": " + r.error());
+            // An unreadable image (a failing drive, a file cut short since it was opened) says why,
+            // not only "can't read 65536 bytes at 0x...".
+            last_read_error().clear();
+            if (auto r = image.read_disc(offset, out.first(n)); !r) return fail(name + ": " + r.error() + take_read_error());
             out = out.subspan(n);
         }
         zero(out);
@@ -187,7 +217,8 @@ Result<Header> parse_header(std::span<const uint8_t> boot) {
     const uint8_t* b = boot.data();
     if (std::memcmp(b + 0x200, "NKIT", 4) == 0)
         return fail("an NKit image: NKit removes and rearranges the disc's contents, so it is not the disc "
-                    "as the game reads it; convert it back to a full ISO (or use the original dump)");
+                    "as the game reads it. Restore it with NKit's own ConvertToIso (Dolphin's converter keeps it an "
+                    "NKit image), or dump the disc again; the full ISO can then be compressed to RVZ in Dolphin if wanted");
     if (be32(b + 0x18) == kWiiMagic)
         return fail("a Wii disc (the magic " + hex(kWiiMagic) + " at 0x18): only GameCube discs are read here");
     Header h;
@@ -340,13 +371,18 @@ Result<std::vector<Entry>> parse_fst(std::span<const uint8_t> fst) {
             return fail(which + ": its name is at " + hex(name_at) + ", outside the " + std::to_string(names.size()) +
                         " bytes of names");
         const char* text = reinterpret_cast<const char*>(names.data()) + name_at;
-        const void* terminator = std::memchr(text, 0, names.size() - name_at);
+        const size_t available = names.size() - name_at;
+        const void* terminator = std::memchr(text, 0, std::min(available, kMaxPathBytes + 1));
+        if (!terminator && available > kMaxPathBytes)
+            return fail(which + ": its name is longer than " + std::to_string(kMaxPathBytes) + " bytes");
         if (!terminator) return fail(which + ": its name is not terminated within the table");
         Entry& e = entries[i];
         e.name.assign(text, static_cast<const char*>(terminator));
         if (e.name.empty()) return fail(which + " has an empty name");
         e.parent = within.back();
         const Entry& parent = entries[e.parent];
+        if (parent.path.size() + 1 + e.name.size() > kMaxPathBytes)
+            return fail(which + ": its path from the root is longer than " + std::to_string(kMaxPathBytes) + " bytes");
         e.path = parent.path.empty() ? e.name : parent.path + "/" + e.name;
         e.directory = raw[0] == 1;
         if (!e.directory) {
@@ -444,9 +480,15 @@ Result<Disc> Opener::image(const fs::path& path) {
     if (const auto compressed_format = compressed::detect(std::span(magic, length >= 4 ? 4 : 0))) {
         // GCZ, WIA, RVZ: read through compressed_disc.hpp, from any thread.
         const std::string kind(compressed::name(*compressed_format));
-        auto image = compressed::Image::open([file = opened](uint64_t offset, std::span<uint8_t> out) { return file->read_at(offset, out).has_value(); },
-                                             length);
-        if (!image) return bad((kind == "RVZ" ? "an " : "a ") + kind + " image that can't be read: " + image.error());
+        last_read_error().clear();
+        auto image = compressed::Image::open(
+            [file = opened](uint64_t offset, std::span<uint8_t> out) {
+                auto r = file->read_at(offset, out);
+                if (!r) last_read_error() = std::move(r.error());
+                return r.has_value();
+            },
+            length);
+        if (!image) return bad((kind == "RVZ" ? "an " : "a ") + kind + " image that can't be read: " + image.error() + take_read_error());
         if (image->disc_type() == compressed::DiscType::wii)
             return bad((kind == "RVZ" ? "an " : "a ") + kind + " image of a Wii disc: only GameCube discs are read here");
         limit = image->disc_size();
@@ -629,10 +671,16 @@ Result<Disc> Opener::folder(const fs::path& path) {
     if (!parsed) return fail(fst_name + ": " + parsed.error());
     auto files = names.child(absolute, "files");
     if (!files) return fail(std::move(files.error()));
-    if (!fs::exists(native_path(*files), ec)) {
+    // files/ (Dolphin's name), or root/ (an older extractor's).
+    if (!fs::is_directory(native_path(*files), ec)) {
+        const bool files_there = fs::exists(native_path(*files), ec);
         auto root = names.child(absolute, "root");
         if (!root) return fail(std::move(root.error()));
         if (fs::is_directory(native_path(*root), ec)) files = std::move(root);
+        else if (files_there) return fail(show(*files) + ": is a file, not the folder of the disc's files");
+        else if (parsed->size() > 1)
+            return bad("not a whole extracted disc: it has no files folder (or root folder) beside sys, which the "
+                       "file system table's " + std::to_string(parsed->size() - 1) + " entries are in");
     }
     std::vector<fs::path> folders{*files};  // by depth: the directory being walked
     std::vector<uint32_t> ends{static_cast<uint32_t>(parsed->size())};
@@ -649,6 +697,8 @@ Result<Disc> Opener::folder(const fs::path& path) {
         if (!used.insert(file).second)
             return fail(show(file) + ": two disc entries resolve to the same extracted path");
         if (e.directory) {
+            if (fs::exists(native_path(file), ec) && !fs::is_directory(native_path(file), ec))
+                return fail(show(file) + ": is a file, but the file system table lists it as a folder");
             folders.push_back(std::move(file));
             ends.push_back(e.end);
             continue;

@@ -264,6 +264,27 @@ struct MonkeyBallCameras {
     // whenever it is given, so none is lost, however long this thread was kept waiting.
     static void sound_time_spent(Cpu& c) { c.r[3] = 0; }
 
+    // What is drawn later in a frame (what is seen through, sorted) waits in one pool, emptied each
+    // frame. With the pool full, Monkey Ball 2 writes a line's ends (a spark's) to address 0, as Monkey
+    // Shot does two things of its own, and Monkey Ball stops with an error of its own: they are left out
+    // then. (Never sooner: what the console draws is drawn.)
+    static bool pool_holds(uint32_t bytes) {
+        static const build::Data place("game_FramePool");
+        return qilin::rt::peek32(place() + 12) >= bytes;
+    }
+    static void draw_line(Cpu& c) {
+        static const uint32_t place = build::at("game_DrawLine");
+        if (pool_holds(0x60 + 0x20)) qilin::rt::wrapped(place)(c);
+    }
+    static void shot_later(Cpu& c) {
+        static const uint32_t place = build::at("game_ShotLater");
+        if (pool_holds(0xC)) qilin::rt::wrapped(place)(c);
+    }
+    static void shot_later_2(Cpu& c) {
+        static const uint32_t place = build::at("game_ShotLater2");
+        if (pool_holds(0xC)) qilin::rt::wrapped(place)(c);
+    }
+
     static std::span<const qilin::rt::Provided> hooks() {
         static constexpr build::Native kHooks[] = {
             {"game_ApplyCamera", apply_camera, "a camera applied (its shape, the view)"},
@@ -285,6 +306,9 @@ struct MonkeyBallCameras {
             {"game_BananaDetail", banana_detail, "a banana's detail by its distance"},
             {"game_DrawBumper", draw_bumper, "a bumper (its detail by its distance)"},
             {"game_DrawStageThing", draw_flame, "a stage's own things (how far the flames are drawn)"},
+            {"game_DrawLine", draw_line, "a line (left out when the frame's pool is full)"},
+            {"game_ShotLater", shot_later, "a thing of Monkey Shot's (the same)"},
+            {"game_ShotLater2", shot_later_2, "another (the same)"},
             {"game_SoundTimeSpent", sound_time_spent, "the time the DSP has lost (none)"},
         };
         static std::vector<qilin::rt::Provided> at;  // (the running build's addresses)

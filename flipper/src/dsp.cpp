@@ -635,9 +635,11 @@ void stream_align(uint64_t t) {
     g_stream_mixer.restart(ai_stream_rate(), g_dma_rate);
 }
 
-// The stream stood still for so long, as the DMA's sound did (a stall: poll()).
-void stream_hold(uint64_t ticks) {
-    if (g_stream_used) g_stream_t0 += ticks;
+// After a stall (poll()): the DMA period of the time `was` starts at `now` instead. The disc's stream
+// stood still for as long, so the two keep in step.
+void start_period_late(uint64_t was, uint64_t now) {
+    if (g_stream_used) g_stream_t0 += now - was;
+    g_dma_t0 = now;
 }
 
 void play(Cpu* c, uint32_t source, uint32_t blocks) {
@@ -737,16 +739,15 @@ void poll() {
                 gap >= kTimerHz / 20 ? "the game's thread did not run, or ran without a safe point" : "the DMA fell behind while the timers were polled");
         ++g_stats.late_buffers;
         if (unanswered || g_aid_handler) {
-            stream_hold(now - g_dma_t0);
-            g_dma_t0 = now;
+            start_period_late(g_dma_t0, now);
             return;
         }
     }
     g_dma_late_worst = std::max(g_dma_late_worst, now - end);
     g_aid_raised = now;
     play(nullptr, g_dma_current, g_dma_blocks);
-    if (stalled) stream_hold(now - end);
-    g_dma_t0 = stalled ? now : end;
+    if (stalled) start_period_late(end, now);
+    else g_dma_t0 = end;
     g_dma_current = g_dma_source;
     g_dma_blocks = g_dma_control & 0x7FFF;
     if (!g_dma_blocks) rt::fatal(nullptr, "the audio DMA reloaded a buffer of 0 blocks");

@@ -123,7 +123,7 @@ struct Fetch {
 // One reader thread, one fetch at a time in the order the drive starts them. A read that
 // fails is tried again for a few seconds: a disc image on a network or USB drive can stop
 // answering for a moment (a drive spinning up, a network hiccup). The game waits, as the
-// console's drive retries a bad sector; only then does it stop, saying why (complete()).
+// console's drive retries a bad sector; only then does the read fail (fail_drive).
 // Never destroyed: the thread is detached and may be waiting at exit (see os.cpp's clock).
 struct Reader {
     std::mutex lock;
@@ -214,6 +214,15 @@ bool g_canceling = false;
 uint32_t g_cancel_callback = 0;
 // Whether the stream playing was told to stop at its end (the SDK's AutoFinishing).
 bool g_stream_finishing = false;
+// A read that failed for good leaves the drive in the SDK's fatal state (its FatalErrorFlag, set in
+// 80017958 of F-Zero GX and read by DVDGetDriveStatus): every command from then on fails too, and
+// DVDGetDriveStatus says -1. Super Monkey Ball 1 and 2 and F-Zero GX ask it while they wait for a
+// read, and show their own message of a disc error until the console is turned off.
+bool g_failed = false;
+uint64_t g_failed_at = 0;     // time base
+uint32_t g_failed_heard = 0;  // how often the game has been told
+std::string g_failure;        // for the log: what failed, and the image's name
+constexpr uint64_t kFailedUnheard = 10;  // seconds
 
 // How long a read takes. The drive turns at a constant rate, so data passes
 // faster towards the outer edge: 2 MiB/s at the start of the disc to 3.125
@@ -255,7 +264,10 @@ void start_next() {
     ++g_serial;
     const uint32_t b = g_executing.block;
     rt::poke32(b + kState, kBusy);
-    if (g_executing.kind == kRead) {
+    if (g_failed) {
+        g_fetch.reset();
+        g_done_at = time_base() + ticks_from_us(500);  // (complete() fails it; no data moves)
+    } else if (g_executing.kind == kRead) {
         g_fetch = fetch(rt::peek32(b + kOffset), rt::peek32(b + kLength));
         g_done_at = read_deadline(time_base(), rt::peek32(b + kOffset), rt::peek32(b + kLength));
     } else {
@@ -315,12 +327,35 @@ void complete_stream(Cpu& c, const Command& cmd) {
     finish(c, cmd, state, result, true);
 }
 
+// A read that can't be had, however often it was tried: the drive's fatal error (cbForStateError's end).
+void fail_drive(Cpu& c, uint32_t length, uint32_t offset, const std::string& why) {
+    const auto name = game_disc().path().filename().u8string();
+    char text[1024];
+    std::snprintf(text, sizeof text,
+                  "the disc image %s can't be read: %u bytes at %08X: %s. The image is damaged, or was removed, or the drive it is on "
+                  "stopped answering (\"qilin-disc verify\" with the image says which)",
+                  reinterpret_cast<const char*>(name.c_str()), length, offset, why.c_str());
+    // F-Zero AX has the same question in its loading, but nothing to show for the answer (80007160):
+    // it would wait for ever on a still picture.
+    if (build::current().disc_id == "GFZJ8P") rt::fatal(&c, "%s", text);
+    rt::log("DVD: %s. The game is told of a fatal disc error, as by the console's drive", text);
+    g_failed = true, g_failed_at = time_base(), g_failure = text;
+}
+// Whether the game has taken note, so its own message is up. Super Monkey Ball asks once and then
+// only shows it (800ACB10); the others ask again at each frame of it, and F-Zero GX's music library
+// asks now and then without looking at the answer.
+bool failure_shown() { return g_failed_heard >= (build::current().disc_id == "GMBE8P" ? 1u : 30u); }
+
 void stop_cancelled(Cpu& c);
 void complete(Cpu& c, uint64_t serial) {  // as an interrupt
     if (!g_busy || serial != g_serial) return;  // cancelled since
     if (g_canceling) return stop_cancelled(c);
     g_completion_posted = false;
     const Command cmd = g_executing;
+    if (g_failed) {
+        g_busy = false;
+        return finish(c, cmd, kFatal, -1, true);
+    }
     if (cmd.kind != kRead) return complete_stream(c, cmd);
     const uint32_t b = cmd.block, offset = rt::peek32(b + kOffset), length = rt::peek32(b + kLength), addr = rt::peek32(b + kAddr);
     if (addr < 0x80000000u || uint64_t{addr} + length > uint64_t{0x80000000u} + build::current().memory_size) rt::fatal(&c, "DVD read of %u bytes to %08X, outside memory", length, addr);
@@ -333,9 +368,11 @@ void complete(Cpu& c, uint64_t serial) {  // as an interrupt
     if (f->offset != offset || f->length != length)
         rt::fatal(&c, "DVD read: its block (%08X) changed in flight, from %u bytes at %08llX to %u at %08X", b, f->length,
                   static_cast<unsigned long long>(f->offset), length, offset);
-    if (!f->error.empty())
-        rt::fatal(&c, "DVD read of %u bytes at %08X: %s (the disc image is damaged, or it was removed, or the drive it is on stopped "
-                      "answering)", length, offset, f->error.c_str());
+    if (!f->error.empty()) {
+        fail_drive(c, length, offset, f->error);
+        g_busy = false;
+        return finish(c, cmd, kFatal, -1, true);
+    }
     std::memcpy(rt::guest_ptr(addr), f->data.data(), length);
     g_load_trace.note(time_base(), addr, length, true, offset);
     g_head = uint64_t{offset} + length;
@@ -345,10 +382,13 @@ void complete(Cpu& c, uint64_t serial) {  // as an interrupt
 }
 
 void poll_drive() {
+    // A game that isn't waiting for its reads where it asks the drive would stand still, or run on
+    // without what it wanted, with nothing said: stopped, with the reason.
+    if (g_failed && !failure_shown() && time_base() - g_failed_at >= kFailedUnheard * kTimerHz) rt::fatal(nullptr, "%s", g_failure.c_str());
     if (g_busy && !g_completion_posted && time_base() >= g_done_at) {
         // A stream starts with its first bytes in the drive's buffer: the host's disc may be busy
         // with a read of the game's, and the music would start silent.
-        if (g_executing.kind == kPrepareStream && !g_canceling && !disc_stream_ready()) {
+        if (g_executing.kind == kPrepareStream && !g_failed && !g_canceling && !disc_stream_ready()) {
             g_done_at = time_base() + ticks_from_us(500);
             note_deadline(g_done_at);
             return;
@@ -420,7 +460,10 @@ void DVDInit(Cpu&) {  // OSInit calls it, and the game again
     done = true;
     // (Called from the audio's thread: the disc's reads may come from several at once.)
     set_disc_stream_reader([](uint64_t offset, uint8_t* out, size_t bytes) { return game_disc().read(offset, std::span(out, bytes)).has_value(); });
-    add_timer_source(poll_drive, [] { return g_busy && !g_completion_posted ? std::max(g_done_at, g_look_at) : UINT64_MAX; });
+    add_timer_source(poll_drive, [] {
+        if (g_busy && !g_completion_posted) return std::max(g_done_at, g_look_at);
+        return g_failed && !failure_shown() ? g_failed_at + kFailedUnheard * kTimerHz : UINT64_MAX;
+    });
 }
 
 void DVDConvertPathToEntrynum(Cpu& c) {
@@ -666,7 +709,8 @@ void DVDGetDriveStatus(Cpu& c) {
     // that a minute and more of black picture.
     if (g_busy) status_poll(c);
     else deliver_interrupts(c);
-    c.r[3] = g_busy ? kBusy : kEnd;
+    if (g_failed) ++g_failed_heard;
+    c.r[3] = g_failed ? kFatal : g_busy ? kBusy : kEnd;
 }
 void DVDCheckDisk(Cpu& c) { c.r[3] = 1; }  // the game's disc is in the drive
 void DVDGetCurrentDiskID(Cpu& c) { c.r[3] = 0x80000000u; }  // where the boot ROM read it to

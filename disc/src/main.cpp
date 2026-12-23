@@ -5,10 +5,13 @@
 //   qilin-disc extract <image|folder> <folder>    Dolphin's layout: sys/ and files/
 //   qilin-disc dol     <image|folder> <file>      just main.dol
 //   qilin-disc file    <image|folder> <path on the disc> <file>    one of its files
-//   qilin-disc verify  <image|folder>             structure checks
+//   qilin-disc verify  <image|folder>             reads all of it: is the image damaged? (image_check.hpp), and structure checks
 //
 // Exit status: 0, 1 on an error or a failed check (the message on stderr), 2 for a wrong command line.
+#include <cerrno>
 #include <cstdio>
+#include <cstring>
+#include <exception>
 #include <filesystem>
 #include <print>
 #include <string>
@@ -17,6 +20,7 @@
 #include "dol.hpp"
 #include "file.hpp"
 #include "qilin/disc/disc.hpp"
+#include "qilin/disc/image_check.hpp"
 #include "sha256.hpp"
 
 #if defined(_WIN32)
@@ -28,7 +32,10 @@
 #endif
 #include <windows.h>
 
+#include <io.h>
 #include <shellapi.h>
+#else
+#include <unistd.h>
 #endif
 
 using namespace qilin;
@@ -43,8 +50,9 @@ int usage(std::FILE* to = stderr) {
                        "  qilin-disc extract <image|folder> <new folder>\n"
                        "  qilin-disc dol     <image|folder> <main.dol to write>\n"
                        "  qilin-disc file    <image|folder> <path on the disc> <file to write>\n"
-                       "  qilin-disc verify  <image|folder>\n"
-                       "An image is a GameCube .iso, .gcm, .ciso, .gcz, .wia or .rvz, or a .zip holding one; a folder is one extracted in Dolphin's layout.\n");
+                       "  qilin-disc verify  <image|folder>        (reads all of it and says whether it is damaged)\n"
+                       "An image is a GameCube .iso, .gcm, .ciso, .gcz, .wia or .rvz, or a .zip holding one; a folder is one extracted in Dolphin's layout.\n"
+                       "Put -- before a path that starts with a hyphen.\n");
     return to == stderr ? 2 : 0;
 }
 
@@ -124,11 +132,27 @@ int cmd_verify(const disc::Disc& d) {
     // And the DOL as the recompiler will load it.
     if (const auto dol = d.dol(); !dol) problems.push_back(dol.error());
     else if (const auto parsed = Dol::parse(*dol); !parsed) problems.push_back("main.dol: " + parsed.error());
-    for (const std::string& problem : problems) std::println(stderr, "qilin-disc: {}: {}", disc::show(d.path()), problem);
-    if (!problems.empty()) return 1;
-    std::println("{}: {} files in {} entries, the DOL and the system areas: all in bounds, none overlapping", plain(d.header().game_id),
-                 d.file_count(), d.entries().size());
-    return 0;
+    // How far it is, where someone is there to see it.
+#if defined(_WIN32)
+    const bool terminal = _isatty(_fileno(stderr)) != 0;
+#else
+    const bool terminal = isatty(fileno(stderr)) != 0;
+#endif
+    int shown = -1;
+    const auto check = disc::check_image(d.path(), [&](uint64_t done, uint64_t total) {
+        const int percent = total ? static_cast<int>(done * 100 / total) : 100;
+        if (terminal && percent != shown) std::print(stderr, "\rreading: {:3}%", shown = percent), std::fflush(stderr);
+    });
+    if (shown >= 0) std::print(stderr, "\r              \r");
+    const std::string file = disc::show(d.path());
+    if (!check) return error(check.error());
+    problems.insert(problems.end(), check->problems.begin(), check->problems.end());
+    for (const std::string& problem : problems) std::println(stderr, "qilin-disc: {}: {}", file, plain(problem));
+    std::println("{}: {}", file, problems.empty() ? "no damage found" : "DAMAGED, or not a whole copy of the disc: make or fetch the image again");
+    std::println("  {} files in {} entries{}", d.file_count(), d.entries().size(), problems.empty() ? ", none overlapping" : "");
+    for (const std::string& line : check->checked) std::println("  checked: {}", plain(line));
+    for (const std::string& line : check->unproved) std::println("  can't be told: {}", plain(line));
+    return problems.empty() ? 0 : 1;
 }
 
 int run(const std::vector<fs::path>& args) {
@@ -136,10 +160,16 @@ int run(const std::vector<fs::path>& args) {
     const std::string command = disc::show(args[0]);
     if (args.size() == 1 && (command == "--help" || command == "-h")) return usage(stdout);
     std::vector<fs::path> paths;
-    bool json = false;
+    bool json = false, options = true;
     for (size_t i = 1; i < args.size(); ++i) {
-        if (disc::show(args[i]) == "--json") json = true;
-        else paths.push_back(args[i]);
+        // A mistyped option (--jsno) was taken for a path and reported as a missing disc.
+        const std::string arg = disc::show(args[i]);
+        if (options && arg == "--") options = false;
+        else if (options && arg == "--json") json = true;
+        else if (options && arg.size() > 1 && arg.starts_with('-')) {
+            std::println(stderr, "qilin-disc: unknown option {}", arg);
+            return usage();
+        } else paths.push_back(args[i]);
     }
     const bool three = command == "file";
     const bool two = command == "extract" || command == "dol";
@@ -180,5 +210,22 @@ int main(int argc, char** argv) {
 #else
     for (int i = 1; i < argc; ++i) args.emplace_back(argv[i]);
 #endif
-    return run(args);
+    int code = 1;
+    try {
+        code = run(args);
+    } catch (const std::exception& e) {
+        // std::print throws when its stream can't be written (a full disk, a closed pipe), as
+        // does an allocation a damaged image asks for: said, exit 1, not an abort.
+        std::fprintf(stderr, "qilin-disc: %s\n", e.what());
+        return 1;
+    }
+    // What is still buffered is written at exit, where a failure went unsaid and the exit
+    // status was 0: `qilin-disc info --json > full-disk/info.json` left a cut-short file that
+    // the caller took as whole. Written now, and a failure is an error.
+    errno = 0;
+    if (std::fflush(stdout) != 0 || std::ferror(stdout)) {
+        std::fprintf(stderr, "qilin-disc: can't write its output: %s\n", errno ? std::strerror(errno) : "write error");
+        return 1;
+    }
+    return code;
 }

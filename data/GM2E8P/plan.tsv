@@ -44,4 +44,7 @@
 80066900	8006698C	replace	the game: its position and normal matrix loader (mtxtag.cpp)
 8006698C	80066A10	replace	the game: the same of the current matrix (mtxtag.cpp)
 80017360	80017430	wrap	dolphin/mtx: C_MTXPerspective (monkeyball_cameras.hpp)
+81B8D274	81B8D394	wrap	mkb2.main_loop.rel: game_DrawLine (monkeyball_cameras.hpp: the frame pool)
 81BB3744	81BB38F4	wrap	mkb2.main_loop.rel: game_DrawModel (monkeyball_cameras.hpp)
+81E73534	81E73594	wrap	mkb2.shooting.rel: game_ShotLater (monkeyball_cameras.hpp: the frame pool)
+81E739B8	81E73A74	wrap	mkb2.shooting.rel: game_ShotLater2 (monkeyball_cameras.hpp: the frame pool)

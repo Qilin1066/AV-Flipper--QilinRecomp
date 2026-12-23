@@ -13,8 +13,18 @@
 # launcher, the tools and the games need nothing newer than the given glibc,
 # and no C++ or SDL library from the system.
 set -eu
-tarball=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+unset CDPATH  # (set, a relative cd prints where it went: $(cd ... && pwd) would hold two lines)
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ] || [ -z "$1" ]; then
+    echo "usage: smoke-linux.sh <download.tar.gz> [oldest glibc, default 2.35]" >&2
+    exit 2
+fi
+# In two steps: in one, set -e sees only basename's status, and a missing folder made the
+# path /<name>, reported as tar's own error.
+tarball_dir=$(cd "$(dirname "$1")" && pwd -P) || { echo "smoke test: no folder $(dirname "$1")" >&2; exit 2; }
+tarball=$tarball_dir/$(basename "$1")
 floor=${2:-2.35}
+# A floor such as "2.35x" or "" compared as text let anything through.
+printf '%s\n' "$floor" | LC_ALL=C grep -Eqx '[0-9]+(\.[0-9]+)+' || { echo "smoke test: not a glibc version: $floor" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/smoke-flags.sh"
 root=$(cd "$here/../.." && pwd)
@@ -55,9 +65,21 @@ for game in $games; do
     grep -q '^step\.3={tool:qilin-dsp} ' "$def" || fail "games/$game.txt has no step for the DSP microcode"
 done
 for f in zig/LICENSE zig/lib/libcxx/LICENSE.TXT SDL3/LICENSE.txt "Dear ImGui/LICENSE.txt" volk/LICENSE.md SMAA/LICENSE.txt \
-         FidelityFX-FSR/license.txt FidelityFX-SDK/LICENSE.txt "Western font/font-licenses.txt" AV-Flipper--QilinRecomp/LICENSE.txt; do
+         FidelityFX-FSR/license.txt FidelityFX-SDK/LICENSE.txt "Western font/font-licenses.txt" AV-Flipper--QilinRecomp/LICENSE.txt \
+         libchdr/LICENSE.txt libchdr/LZMA-LICENSE.txt libchdr/miniz-LICENSE.txt libchdr/zstd-LICENSE.txt bzip2/LICENSE.txt; do
     [ -s "$top/LICENSES/$f" ] || fail "no LICENSES/$f"
 done
+[ -s "$top/recomplauncher.json" ] || fail "no recomplauncher.json"
+# The kit's VERSION is the download's: the launcher's update check compares the two.
+case $(basename "$tarball") in
+*-linux-*.tar.gz)
+    named=$(basename "$tarball" .tar.gz)
+    named=${named%-linux-*}
+    package=$(smoke_flag_value package "$kit/game.txt" || true)
+    named=${named#"$package"-}
+    [ "$(cat "$kit/VERSION")" = "$named" ] || fail "kit/VERSION is $(cat "$kit/VERSION"), the download's name says $named"
+    ;;
+esac
 head -c 8 "$kit/icon.png" | od -An -tx1 | tr -d ' \n' | grep -q '^89504e470d0a1a0a$' || fail "kit/icon.png isn't a PNG"
 # files.txt names every file, and only those.
 (cd "$top" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) > "$scratch/present.txt"
@@ -130,16 +152,42 @@ set +e
 "$kit/qilin-dsp" > /dev/null 2>&1; dsp_code=$?
 set -e
 [ "$disc_code" = 2 ] || [ "$disc_code" = 1 ] || fail "qilin-disc without arguments said $disc_code"
+# The launcher's first step on a stand-in disc: main.dol out of an image, byte for byte.
+python3 "$here/make-test-disc.py" standin-disc.iso expected.dol
+"$kit/qilin-disc" dol standin-disc.iso main.dol || fail "qilin-disc can't take main.dol out of a disc image"
+cmp -s main.dol expected.dol || fail "qilin-disc's main.dol differs from the disc's"
+"$kit/qilin-disc" info standin-disc.iso --json | grep -q '"id": "GQLE01"' || fail "qilin-disc info doesn't name the disc"
 [ "$dsp_code" = 2 ] || [ "$dsp_code" = 1 ] || fail "qilin-dsp without arguments said $dsp_code"
 echo "tools: ok"
 
-# Nothing newer than the oldest glibc, and only the system's own libraries.
+# For this computer's processor, nothing newer than the oldest glibc, and only the system's
+# own libraries.
+case $(uname -m) in
+    x86_64) machine='Advanced Micro Devices X86-64' ;;
+    aarch64|arm64) machine=AArch64 ;;
+    *) fail "no Linux download for $(uname -m)" ;;
+esac
 set -- "$top/Play $title" "$kit/qilin" "$kit/qilin-disc" "$kit/qilin-dsp"
 for game in $games; do set -- "$@" "$scratch/$game"; done
 for f do
-    symbols=$(objdump -T "$f") || fail "can't read dynamic symbols from $f"
-    newest=$(printf '%s\n' "$symbols" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1)
-    [ "$(printf '%s\n%s\n' "$newest" "$floor" | sort -V | tail -1)" = "$floor" ] || fail "$(basename "$f") needs glibc $newest (newer than $floor)"
+    # (A program for the other processor still ran here where binfmt and qemu are set up.)
+    header=$(LC_ALL=C readelf -hW "$f") || fail "can't read the ELF header of $f"
+    found=$(printf '%s\n' "$header" | sed -n 's/^[[:space:]]*Machine:[[:space:]]*//p')
+    [ "$found" = "$machine" ] || fail "$(basename "$f") is for ${found:-an unknown processor}, not $machine"
+    # From the version needs, not the dynamic symbols: a need with no symbol of its own was
+    # missed, GLIBC_ABI_DT_RELR above all (packed relocations, glibc 2.36 and newer), with
+    # which a program passed the 2.35 floor and then didn't start on Ubuntu 22.04.
+    versions=$(LC_ALL=C readelf -VW "$f") || fail "can't read the version needs of $f"
+    minimums=$(printf '%s\n' "$versions" | LC_ALL=C awk '
+        /^Version .*section/ { needs = /^Version needs section/ }
+        needs && $2 == "Name:" && $3 ~ /^GLIBC_/ {
+            if ($3 == "GLIBC_ABI_DT_RELR") print "2.36"
+            else if ($3 ~ /^GLIBC_[0-9]+(\.[0-9]+)+$/) print substr($3, 7)
+            else { print "an unknown glibc need " $3 > "/dev/stderr"; unknown = 1 }
+        }
+        END { exit unknown }') || fail "can't tell which glibc $(basename "$f") needs"
+    newest=$(printf '%s\n' "$minimums" | LC_ALL=C sort -uV | tail -1)
+    [ "$(printf '%s\n%s\n' "$newest" "$floor" | LC_ALL=C sort -V | tail -1)" = "$floor" ] || fail "$(basename "$f") needs glibc $newest (newer than $floor)"
     dynamic=$(readelf -d "$f") || fail "can't read dynamic section from $f"
     needed=$(printf '%s\n' "$dynamic" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | tr '\n' ' ')
     for n in $needed; do

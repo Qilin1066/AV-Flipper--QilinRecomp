@@ -215,6 +215,9 @@ constexpr Place kGmbe8pPlaces[] = {
     {"game_BananaDetail", 0x80069454u, true},     // which of a banana's models, by its size on the screen
     {"game_DrawBumper", 0x8006BC34u, true},
     {"game_DrawStageThing", 0x8006C1ECu, true},   // a stage's own bumpers: the birds, the storm's flames
+    {"game_DrawLine", 0x8009B538u, true},         // (from r3, to r4): a line, a spark's
+    {"game_FramePoolTake", 0x80085B88u, true},    // (bytes r3): room in the pool below, for a line and the rest
+    {"game_FramePool", 0x80292E60u, false, "game_FramePoolTake"},  // what is drawn later: {next, start, size, left}, emptied each frame
     {"game_SoundTimeSpent", 0x80101150u, true},   // MusyX: microseconds since the sound's last interrupt
     {"game_Cameras", 0x801EEF00u, false, "game_ApplyCamera"},         // five, 0x284 bytes each
     {"game_Mode", 0x802F1B92u, false, "game_ApplyCamera"},            // a halfword: 1 in the menus where a game is chosen

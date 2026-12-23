@@ -273,6 +273,17 @@ if(BUILD_TESTING)
         set_tests_properties(flipper_render_test_msaa PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500 ENVIRONMENT "AVF_MSAA=4")
         list(APPEND avf_drawing_tests flipper_render_test_msaa)
     endif()
+    # And with every optional feature of the device off (Gpu::create), as on the plainest phone: a pipeline
+    # a blend state, logic ops blended, no dual-source blending. Not under the sanitizers, as above.
+    if(NOT QILIN_SANITIZE)
+        add_test(NAME flipper_render_test_plain COMMAND flipper_render_test)
+        set_tests_properties(flipper_render_test_plain PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500 ENVIRONMENT "QILIN_PLAIN_GPU=1")
+        list(APPEND avf_drawing_tests flipper_render_test_plain)
+    endif()
+    # Blend states new to a run on such a device, their pipelines built beside the drawing.
+    add_test(NAME flipper_blend_states_test COMMAND flipper_render_test --blend-states-test)
+    set_tests_properties(flipper_blend_states_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+    list(APPEND avf_drawing_tests flipper_blend_states_test)
     add_test(NAME flipper_scaled_copy_test COMMAND flipper_render_test --scaled-copy-test)  # (the deflicker filter at 2x)
     set_tests_properties(flipper_scaled_copy_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500)
     add_test(NAME flipper_no_threads_test COMMAND flipper_render_test --no-threads-test)  # (the renderer refused its threads)
@@ -451,6 +462,13 @@ if(BUILD_TESTING)
     target_include_directories(flipper_enhance_test PRIVATE ${avf_src} host/include)
     target_link_libraries(flipper_enhance_test PRIVATE qilin_dol qilin_rt qilin_host qilin_warnings)  # (texture.cpp's packs: PNG files)
     add_test(NAME flipper_enhance_test COMMAND flipper_enhance_test)
+
+    # What stands in for the two Monkey Balls' own code beside their cameras (no game, no GPU).
+    add_executable(flipper_monkeyball_test flipper/tests/monkeyball_test.cpp flipper/games/supermonkeyball.cpp flipper/games/supermonkeyball2.cpp
+                   ${avf_src}/hud.cpp ${avf_src}/interp.cpp)
+    target_include_directories(flipper_monkeyball_test PRIVATE ${avf_src} flipper/games host/include)
+    target_link_libraries(flipper_monkeyball_test PRIVATE qilin_dol qilin_rt qilin_warnings)
+    add_test(NAME flipper_monkeyball_test COMMAND flipper_monkeyball_test)
 
     # Pictures between frames: which older state a state's texture matrices blend from (frames made by hand; no GPU).
     add_executable(flipper_interp_test flipper/tests/interp_test.cpp ${avf_src}/interp.cpp)

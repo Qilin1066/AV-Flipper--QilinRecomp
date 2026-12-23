@@ -1191,9 +1191,22 @@ void abort_fifo() {
     rt::log("GPU: the FIFO is reset (GXAbortFrame), %llu bytes of commands dropped", static_cast<unsigned long long>(dropped));
 }
 
-// A CP or PE register the game reads without having written it, other than those answered
-// above (the performance counters, say): it reads 0 here, which the hardware's may not. Said
-// once a register.
+// The CP's four running counters, 32 bits each in two registers (the low half first): 0x40 the
+// cycles the rasteriser was busy, 0x44 the GPU's clocks, 0x48 those the XF waited for its input and
+// 0x4C those it waited to hand its output on (libogc's GX_ReadXfRasMetric names them; the SDK's
+// GXReadXfRasMetric reads each until its high half reads the same twice). Only the SDK's profiler
+// (GXPerf) asks, to fill its own table of measurements: no game's picture, speed or play depends on
+// them. Commands take no GPU time here, so nothing was counted: they read 0, at every read.
+constexpr bool cp_counter(unsigned i) { return i >= 0x40 / 2 && i <= 0x4E / 2; }
+// The PE's settings for the CPU's pokes into the EFB (GXPokeZMode, GXPokeAlphaMode, GXPokeColorUpdate
+// and the rest: 0xCC001000 the depth test, 02 the blending and what is written, 04 the constant alpha,
+// 06 the alpha test, 08 the alpha read mode): plain registers that keep what is written, 0 before
+// that. GXInit changes the one at 02 bit by bit, reading it first. No draw looks at them, and a poke
+// itself stops the runtime by name (the EFB ranges, below).
+constexpr bool pe_poke_setting(unsigned i) { return i <= 0x08 / 2; }
+
+// Another CP or PE register the game reads without having written it: it reads 0 here, which
+// the hardware's may not. Said once a register.
 void unwritten_read(uint32_t a) {
     static bool said[0x80] = {};
     bool& s = said[((a >> 12) & 1) * 0x40 + (a & 0x7F) / 2];
@@ -1211,14 +1224,14 @@ uint32_t read_reg(Cpu& c, uint32_t a, unsigned size) {
             return 0;
         }
         // (The distance and the read pointer are the CP's to write too: run_gp_fifo.)
-        if (!g_cp_written[i] && i != kCpDistance && i != kCpDistance + 1 && i != kCpRead && i != kCpRead + 1) unwritten_read(a);
+        if (!g_cp_written[i] && !cp_counter(i) && i != kCpDistance && i != kCpDistance + 1 && i != kCpRead && i != kCpRead + 1) unwritten_read(a);
         return g_cp[i];
     }
     if (a >= 0xCC001000u && a < 0xCC001080u && size == 2) {  // pixel engine
         const unsigned i = (off & 0x7F) / 2;
         if (i == kPeToken) return g_token;
         if (i == kPeCtrl) return (g_pe[i] & 3u) | (g_token_pending ? 4u : 0u) | (g_finish_pending ? 8u : 0u);
-        if (!g_pe_written[i]) unwritten_read(a);
+        if (!g_pe_written[i] && !pe_poke_setting(i)) unwritten_read(a);
         return g_pe[i];
     }
     if (a >= 0xCC003000u && a < 0xCC003100u && size == 4) return g_pi[(off & 0xFF) / 4];

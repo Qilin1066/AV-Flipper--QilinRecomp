@@ -12,7 +12,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "qilin/rt/memory.hpp"
@@ -322,6 +324,16 @@ uint8_t* guest_base() { return g->memory.base(); }
 bool back_guest(uint32_t address, uint32_t size) { return g->memory.commit(address, size); }
 bool set_guest_writable(uint32_t address, uint32_t size, bool writable) { return g->memory.set_writable(address, size, writable); }
 
+// For a crash report (report.cpp): the guest address a host one is, where it lies in the guest's
+// reservation (4 GB and the guard page above it).
+bool guest_address_of(const void* host, uint32_t& guest) {
+    if (!g || !g->memory.base()) return false;
+    const auto at = reinterpret_cast<uintptr_t>(host), base = reinterpret_cast<uintptr_t>(g->memory.base());
+    if (at < base || at - base >= (uintptr_t{1} << 32)) return false;
+    guest = static_cast<uint32_t>(at - base);
+    return true;
+}
+
 // Indirect calls (virtual functions, callbacks) go through a direct-mapped
 // cache of recent targets in front of the binary search over every function:
 // one compare for a target called before. An entry is one 64-bit word (the
@@ -460,7 +472,17 @@ void report_crash(const char* what) {
 
 void on_fatal(void (*show)(const char* message)) { g_show_fatal.store(show, std::memory_order_release); }
 
+// One fatal error's report at a time: two threads faulting together (the GPU thread's error and
+// the game's, on the same bad data) mixed their lines in the log, each showed a message, and the
+// first one closed ended the program under the other.
+static std::mutex g_fatal_report;
+
 void fatal(Cpu* c, const char* format, ...) {
+    thread_local bool in_fatal = false;
+    if (std::exchange(in_fatal, true)) std::_Exit(70);  // (an error while this thread was reporting one)
+    struct Unwound {  // a test's on_fatal throws: that report is over
+        ~Unwound() { in_fatal = false; }
+    } unwound;
     tl_last_words = true;
     va_list args;
     va_start(args, format);
@@ -472,6 +494,8 @@ void fatal(Cpu* c, const char* format, ...) {
         std::vsnprintf(text, sizeof text, format, again);
         va_end(again);
     }
+    // Held until the program ends: a second thread's error waits here, and writes no second report.
+    const std::unique_lock hold(g_fatal_report);
     vreport(c, format, args);
     va_end(args);
     if (!c && tl_role) emit("  (on %s)\n", tl_role);

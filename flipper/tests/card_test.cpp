@@ -4,6 +4,7 @@
 // meanwhile). The card's file system as the SDK presents it (results, free
 // blocks, permissions), the time calls take, the order asynchronous calls
 // finish in, safe writes and the save history.
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
@@ -38,7 +39,11 @@ void os_get_time(rt::Cpu& c) {  // the OS's clock, where card.cpp calls it
 }
 // OSGetTime of the builds tested, in address order.
 const rt::FunctionEntry kFunctions[] = {{0x800C997Cu, os_get_time}, {0x8018DF14u, os_get_time}, {0x801D98B8u, os_get_time}};
+uint64_t g_lag = 0;  // how far the game's clock is behind the calendar (os.cpp's calendar_lag_ticks)
 }  // namespace
+namespace avf {
+uint64_t calendar_lag_ticks() { return g_lag; }
+}
 namespace qilin::host {
 fs::path user_folder() { return folder; }
 }
@@ -149,6 +154,7 @@ int main() {
           "a 3-block file is refused for lack of space (INSSPACE), and nothing is written");
     disk_bytes = 8191;
     check(free_bytes() == 0, "a full disk: no blocks free");
+    check(avf::take_card_problem().find("disk") != std::string::npos, "and the player is told it is the disk that fills the card");
     avf::set_disk_space_query([](const fs::path&) -> std::optional<uint64_t> { return std::nullopt; });
     check(free_bytes() == 248 * 8192, "a disk that can't be asked: the card's own count");
     avf::set_disk_space_query(nullptr);
@@ -409,6 +415,218 @@ int main() {
         check(mounted && opened, "a card folder that can't be listed keeps the saves it was last seen with");
     }
 #endif
+
+    // ---- the SDK's own rules for names, the result code and writes; files changed while the card was
+    // out; saves the host has made read-only; a card pulled out while it mounts
+    {
+        call("CARDUnmount", 0);
+        check(call("CARDGetResultCode", 0) == -3, "an unmount leaves NOCARD as the result code, as the SDK's DoUnmount does");
+        const fs::path junk = folder / "card-a" / "GEZE8P-Junk.gci", notes = folder / "card-a" / "notes.tmp";
+        std::string file(64 + 8192, '\x77');
+        std::memset(file.data(), 0, 64);
+        std::memcpy(file.data(), "GEZE8P", 6);
+        static const char kJunkName[] = "Junk\0left after the name";  // (a card manager's bytes after the NUL)
+        std::memcpy(file.data() + 8, kJunkName, sizeof kJunkName);
+        file[0x34] = 4, file[0x39] = 1;
+        std::ofstream(junk, std::ios::binary) << file;
+        std::ofstream(notes, std::ios::binary) << "a player's own file";
+        set(name2, "Junk");
+        check(mount(0) == 0 && fs::exists(notes) && call("CARDOpen", 0, name2, info) == 0 && rt::peek32(info + 12) == 8192,
+              "a name is compared up to its NUL, not what an entry holds after it; another .tmp in the folder is left alone");
+        set(name2, "Junk but a name of over 32 letters");
+        rt::poke32(info2, 0);
+        check(call("CARDOpen", 0, name2, info2) == -4 && rt::peek32(info2) == 0xFFFFFFFFu, "a file not opened names no card in its info");
+        check(call("CARDWriteAsync", info, buffer, 0x2000, 0x1000, done) == -11, "a write past the file is LIMIT before it is half a sector");
+        check(call("CARDWriteAsync", info, buffer, 0x1000, 0, done) == -128 && call("CARDGetResultCode", 0) == -128,
+              "a write of half a sector inside it: FATAL_ERROR, the result code's too");
+        fs::permissions(junk, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove);
+        std::memset(rt::guest_ptr(buffer), 0x78, 0x2000);
+        check(write(info, buffer, 0x2000, 0) == 0 && static_cast<uint8_t>(bytes(junk)[64]) == 0x78, "a read-only save is written over");
+        call("CARDUnmount", 0);
+        file.resize(64 + 2 * 8192, '\x79');
+        file[0x39] = 2;
+        fs::permissions(junk, fs::perms::owner_write, fs::perm_options::add);
+        std::ofstream(junk, std::ios::binary | std::ios::trunc) << file;
+        set(name2, "Junk");
+        check(mount(0) == 0 && call("CARDOpen", 0, name2, info) == 0 && rt::peek32(info + 12) == 2 * 8192 &&
+                  read(info, buffer2, 0x200, 0x2000) == 0 && *rt::guest_ptr(buffer2) == 0x79,
+              "a file replaced while the card was out is used as it now is");
+        std::string bannered(64 + 8192, '\0');
+        std::memcpy(bannered.data(), "GEZE8P", 6);
+        std::memcpy(bannered.data() + 8, "Bannered", 8);
+        bannered[0x07] = 1;  // an 8-bit banner in the entry, but no pictures (icon address none)
+        std::memset(bannered.data() + 0x2C, 0xFF, 4);
+        bannered[0x34] = 4, bannered[0x39] = 1;
+        std::memset(bannered.data() + 0x3C, 0xFF, 4);
+        std::ofstream(folder / "card-a" / "GEZE8P-Bannered.gci", std::ios::binary) << bannered;
+        call("CARDUnmount", 0);
+        set(name2, "Bannered");
+        check(mount(0) == 0 && call("CARDOpen", 0, name2, info2) == 0 && call("CARDGetStatus", 0, rt::peek32(info2 + 4), stat) == 0 &&
+                  *rt::guest_ptr(stat + 0x2E) == 0 && rt::peek32(stat + 0x3C) == 0 && rt::peek32(stat + 0x40) == 3072 &&
+                  rt::peek32(stat + 0x68) == 3584,
+              "with no icon address the status shows no formats, but the offsets follow the entry's, as the SDK's");
+        fs::create_directories(folder / "card-b");
+        callbacks.clear();
+        check(call("CARDMountAsync", 1, buffer, detach_cb, done) == 0, "a card in slot B begins to mount");
+        fs::remove_all(folder / "card-b");
+        advance(cpu, ms(400));
+        check(callbacks.size() == 1 && callbacks[0].fn == done && callbacks[0].a1 == 0xFFFFFFFDu,
+              "pulled out while it mounts: the mount says NOCARD, and the detach callback isn't told");
+    }
+
+    // ---- a write's time is the end of its sectors, as the SDK stamps it; files replaced while the
+    // card was out are checked as new ones are
+    {
+        callbacks.clear();
+        set(name2, "Long");
+        check(create(0, name2, 8 * 8192, info) == 0 && call("CARDGetStatus", 0, rt::peek32(info + 4), stat) == 0 &&
+                  rt::peek32(stat + 0x24) == kSeconds,
+              "a new file is stamped once its block map is written");
+        check(write(info, buffer, 8 * 8192, 0) == 0 && call("CARDGetStatus", 0, rt::peek32(info + 4), stat) == 0 &&
+                  rt::peek32(stat + 0x24) == kSeconds + 1,
+              "eight sectors take 1.2 s: the write is stamped when they are done, not when it was asked");
+        const fs::path junk = folder / "card-a" / "GEZE8P-Junk.gci", bannered = folder / "card-a" / "GEZE8P-Bannered.gci";
+        call("CARDUnmount", 0);
+        std::string copy = bytes(bannered);
+        copy[64] = '\x5A';
+        std::ofstream(junk, std::ios::binary | std::ios::trunc) << copy;  // Junk's file now holds a copy of the Bannered save
+        set(name2, "Bannered");
+        check(mount(0) == 0 && call("CARDOpen", 0, name2, info2) == 0 && read(info2, buffer2, 0x200, 0) == 0 && *rt::guest_ptr(buffer2) == 0 &&
+                  fs::exists(junk),
+              "a file replaced by a copy of another save is left out: the save is the one that was there");
+        set(name2, "Junk");
+        check(call("CARDOpen", 0, name2, info2) == -4, "and the save it replaced is gone with it");
+        call("CARDUnmount", 0);
+        fs::remove(junk);
+        std::string big = bytes(bannered);
+        big.resize(64 + 251 * 8192, '\0');
+        big[0x38] = 0, big[0x39] = static_cast<char>(251);
+        std::ofstream(bannered, std::ios::binary | std::ios::trunc) << big;
+        set(name2, "Bannered");
+        const int32_t mounted = mount(0);
+        const int32_t free_now = free_bytes();
+        check(mounted == 0 && call("CARDOpen", 0, name2, info2) == -4 && free_now > 0 && free_now <= 251 * 8192,
+              "a file grown past the card's room while it was out is left out; the card's free space stays a card's");
+        fs::remove(bannered);
+    }
+
+    // ---- the calendar's time on a file, though the game's clock stood still a while (the menu open,
+    // the PC asleep); and a reset that can't wait: the change under way is made at once, whole,
+    // and its callback still comes when the card's time is up, with the result it had.
+    {
+        callbacks.clear();
+        g_lag = 3600 * avf::kTimerHz;  // an hour behind
+        set(name2, "Reset");
+        check(create(0, name2, 8192, info) == 0 && call("CARDGetStatus", 0, rt::peek32(info + 4), stat) == 0 &&
+                  rt::peek32(stat + 0x24) == kSeconds + 3600,
+              "a file is stamped with the calendar's time, not the game's clock left behind by an hour");
+        g_lag = 0;
+        const fs::path reset_save = folder / "card-a" / "GEZE8P-Reset.gci";
+        std::memset(rt::guest_ptr(buffer), 0x6B, 8192);
+        check(call("CARDWriteAsync", info, buffer, 8192, 0, done) == 0 && bytes(reset_save)[64] == '\xFF',
+              "a write under way has changed nothing yet");
+        check(avf::card_finish_now() == 1 && bytes(reset_save)[64] == '\x6B' && bytes(reset_save)[64 + 8191] == '\x6B' &&
+                  !fs::exists(tmp_of(reset_save)),
+              "the reset makes it now, whole");
+        check(avf::card_finish_now() == 0, "and only once");
+        const size_t heard = callbacks.size();
+        advance(cpu, ms(400));
+        check(callbacks.size() == heard + 1 && callbacks.back().fn == done && callbacks.back().a1 == 0 &&
+                  call("CARDGetResultCode", 0) == 0 && bytes(reset_save)[64] == '\x6B',
+              "its callback comes at the card's time with READY, and the card is free again");
+        callbacks.clear();
+        check(remove(0, name2) == 0 && !fs::exists(reset_save), "(and it goes)");
+    }
+
+    // ---- other card managers' saves dropped into the folder: a .gcs (a 0x110-byte header) and a
+    // MaxDrive .sav (a 0x80-byte header, its entry's two-byte fields swapped) are made .gci files as the
+    // card is mounted, the originals kept; one whose size doesn't add up is left as it is, and said.
+    {
+        const auto gci_of = [](const char* save_name, char fill) {
+            std::string file(64 + 8192, fill);
+            std::memset(file.data(), 0, 64);
+            std::memcpy(file.data(), "GEZE8P", 6);
+            file[0x06] = '\xFF', file[0x07] = 2;  // (a 16-bit banner: where a .sav's swap shows)
+            std::memcpy(file.data() + 8, save_name, std::strlen(save_name));
+            file[0x2C] = 0, file[0x2D] = 0, file[0x2E] = 0x12, file[0x2F] = 0x34;  // icon address 0x1234
+            file[0x34] = 4, file[0x39] = 1;
+            std::memset(file.data() + 0x3C, 0xFF, 4);
+            return file;
+        };
+        const fs::path card = folder / "card-a";
+        const std::string gcs_save = gci_of("FromGcs", '\x31'), sav_save = gci_of("FromSav", '\x32');
+        std::string sav_entry = sav_save.substr(0, 64);
+        std::swap(sav_entry[0x06], sav_entry[0x07]);
+        for (size_t at = 0x2C; at < 64; at += 2) std::swap(sav_entry[at], sav_entry[at + 1]);
+        std::ofstream(card / "dropped.gcs", std::ios::binary) << std::string(0x110, 'G') << gcs_save;
+        std::ofstream(card / "dropped.SAV", std::ios::binary) << "DATELGC_SAVE" << std::string(0x80 - 12, '\0') << sav_entry << sav_save.substr(64);
+        std::ofstream(card / "short.gcs", std::ios::binary) << std::string(0x110, 'G') << gcs_save.substr(0, 64 + 4096);
+        call("CARDUnmount", 0);
+        (void)avf::take_card_problem();
+        set(name2, "FromGcs");
+        check(mount(0) == 0 && call("CARDOpen", 0, name2, info2) == 0 && read(info2, buffer2, 0x200, 0) == 0 && *rt::guest_ptr(buffer2) == 0x31,
+              "a .gcs dropped into the folder is on the card at the next mount");
+        check(bytes(card / "GEZE8P-FromGcs.gci") == gcs_save && fs::exists(card / "dropped.gcs.imported") && !fs::exists(card / "dropped.gcs"),
+              "as the .gci it holds, the original kept under another name");
+        set(name2, "FromSav");
+        check(call("CARDOpen", 0, name2, info2) == 0 && read(info2, buffer2, 0x200, 0) == 0 && *rt::guest_ptr(buffer2) == 0x32 &&
+                  bytes(card / "GEZE8P-FromSav.gci") == sav_save && fs::exists(card / "dropped.SAV.imported"),
+              "a .sav's entry is put back in the card's byte order");
+        const std::string told = avf::take_card_problem();
+        check(fs::exists(card / "short.gcs") && told.find("short.gcs") != std::string::npos && told.find("Imported dropped.gcs") != std::string::npos,
+              "one cut short is left as it is, and the player is told of both");
+        call("CARDUnmount", 0);
+        check(mount(0) == 0 && avf::take_card_problem().empty(), "and told once, not at every mount");
+
+        // ---- the settings menu's card manager: the saves listed, exported, imported back, deleted
+        const std::vector<avf::CardSave> saves = avf::card_saves(0);
+        const auto listed = std::find_if(saves.begin(), saves.end(), [](const avf::CardSave& s) { return s.name == "FromGcs"; });
+        check(listed != saves.end() && listed->blocks == 1 && listed->this_game && listed->game == "GEZE8P",
+              "the manager lists a save with its blocks and game");
+        fs::path exported;
+        std::string said;
+        check(avf::card_export(card / "GEZE8P-FromGcs.gci", folder / "exports", exported, error) && bytes(exported) == gcs_save,
+              "a save is exported as its .gci");
+        fs::path again;
+        check(avf::card_export(card / "GEZE8P-FromGcs.gci", folder / "exports", again, error) && again != exported && bytes(exported) == gcs_save,
+              "a second export takes a name of its own, not the first's");
+        set(name2, "FromGcs");
+        check(!avf::card_import(0, exported, false, said, error) && error.find("already") != std::string::npos,
+              "importing a save of a name the card has is refused");
+        std::string newer = gcs_save;
+        newer[64] = '\x41';
+        std::ofstream(exported, std::ios::binary | std::ios::trunc) << newer;
+        check(avf::card_import(0, exported, true, said, error) && bytes(card / "GEZE8P-FromGcs.gci") == newer &&
+                  call("CARDOpen", 0, name2, info2) == 0,
+              "with replace it is written over, the card mounted seeing the change at once");
+        bool kept_copy = false;
+        for (const auto& b : avf::save_backups(folder)) kept_copy = kept_copy || bytes(b.file) == gcs_save;
+        check(kept_copy, "and the save it replaced is in the history");
+        check(avf::card_delete(0, card / "GEZE8P-FromSav.gci", error) && !fs::exists(card / "GEZE8P-FromSav.gci"), "a save is deleted");
+        set(name2, "FromSav");
+        kept_copy = false;
+        for (const auto& b : avf::save_backups(folder)) kept_copy = kept_copy || (bytes(b.file) == sav_save && b.label.find("no longer on the card") != std::string::npos);
+        check(call("CARDOpen", 0, name2, info2) == -4 && kept_copy, "gone from the mounted card, kept in the history, which says so");
+        check(!avf::card_import(0, folder / "exports" / "nothing.txt", false, said, error), "only .gci, .gcs and .sav are imported");
+
+        // ---- card B out and in from the menu: its folder kept aside meanwhile
+        fs::create_directories(folder / "card-b");
+        std::ofstream(folder / "card-b" / "GEZE8P-OnB.gci", std::ios::binary) << gci_of("OnB", '\x33');
+        std::ofstream(folder / "card-b" / "GEZE8P-Gone.gci", std::ios::binary) << gci_of("Gone", '\x34');
+        check(avf::card_delete(1, folder / "card-b" / "GEZE8P-Gone.gci", error), "a save on card B is deleted");
+        fs::path b_backup;
+        for (const auto& b : avf::save_backups(folder))
+            if (b.label.starts_with("Card B: GEZE8P-Gone")) b_backup = b.file;
+        check(avf::set_card_inserted(1, false, error) && !avf::card_present(1) && fs::exists(folder / "card-b.removed" / "GEZE8P-OnB.gci"),
+              "card B taken out: its folder is set aside");
+        check(!b_backup.empty() && !avf::request_save_restore(folder, b_backup, error) && error.find("isn't in") != std::string::npos &&
+                  !fs::exists(folder / "card-b"),
+              "a card B save isn't restored onto a new, empty card B while it is out");
+        check(avf::set_card_inserted(1, true, error) && avf::card_present(1) && avf::card_saves(1).size() == 1, "and back in with its save");
+        check(avf::request_save_restore(folder, b_backup, error), "then it can be restored");
+        check(!avf::set_card_inserted(0, false, error), "slot A always holds a card");
+        fs::remove(folder / "restore-save.txt");
+    }
 
     // ---- the calls Super Monkey Ball links: some synchronous, by a file's number, and renaming
     const auto fresh_card = [&](const char* id, const char* disc_code) {

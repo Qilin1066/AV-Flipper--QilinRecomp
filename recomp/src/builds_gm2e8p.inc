@@ -255,6 +255,10 @@ constexpr Place kGm2e8pPlaces[] = {
     {"game_DrawFade2", 0x81A08818u, true},
     {"game_DrawFade3", 0x81A08E88u, true},
     {"game_FlatShape", 0x82844938u, false},    // a float: the flat camera's width over its height, 4:3
+    {"game_DrawLine", 0x81B8D274u, true},        // (from r3, to r4): a line, a spark's
+    {"game_ShotLater", 0x81E73534u, true},       // Monkey Shot (mkb2.shooting.rel): a thing put off to the frame's end
+    {"game_ShotLater2", 0x81E739B8u, true},      // and another
+    {"game_FramePool", 0x828EACD0u, false},      // what is drawn later: {next, start, size, left}, emptied each frame
     {"game_SoundTimeSpent", 0x80051EE0u, true},  // MusyX: microseconds since the sound's last interrupt
     {"game_CurrentCamera", 0x82843C74u, false},  // a pointer to one of them
     {"game_Mode", 0x82843850u, false},           // what the game shows: 1 the select menus, 2 the main game

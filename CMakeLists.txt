@@ -172,7 +172,7 @@ if(NOT EXISTS "${QILIN_ZSTD_LICENSE}")
          EXPECTED_HASH SHA256=7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8)
 endif()
 
-add_library(qilin_disc STATIC disc/src/disc.cpp disc/src/file.cpp disc/src/tools.cpp)
+add_library(qilin_disc STATIC disc/src/disc.cpp disc/src/file.cpp disc/src/image_check.cpp disc/src/tools.cpp)
 target_include_directories(qilin_disc PUBLIC disc/include)
 target_link_libraries(qilin_disc PRIVATE qilin_compressed qilin_warnings)
 

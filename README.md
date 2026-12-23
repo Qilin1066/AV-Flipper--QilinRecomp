@@ -86,7 +86,8 @@ On Linux and macOS `./avf.sh smb --disc <your disc>` does all of this and starts
 None of their output belongs in the repository.
 
 ```sh
-build/qilin-disc info|list|extract|dol|verify <disc>       # the disc
+build/qilin-disc info|list|extract|dol <disc>              # the disc
+build/qilin-disc verify <disc>                             # reads all of it: is the image damaged?
 build/qilin identify <disc> --json                         # which build is it?
 build/qilin info|insns|cfg|coverage|suspects main.dol      # sections, listing, functions, coverage
 build/qilin modules <disc>                                 # its REL modules
