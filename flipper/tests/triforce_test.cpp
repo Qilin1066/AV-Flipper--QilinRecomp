@@ -13,6 +13,10 @@
 #include "triforce/triforce.hpp"
 
 namespace avf {
+bool g_interrupts_on = false;
+void deliver_interrupts(qilin::rt::Cpu& c) {
+    if (g_interrupts_on) harness::deliver(c);
+}
 void status_poll(qilin::rt::Cpu& c, uint32_t) { harness::deliver(c); }
 }  // namespace avf
 
@@ -176,6 +180,7 @@ void test_card() {
     };
     check(job(0x10, {0x30}) == Bytes{2, 6, 0x10, 0xA0, 0x30, 0x30, 3, 0x10 ^ 0xA0 ^ 6 ^ 3}, "card: no card is a well reader, open and in stock");
     check(job(0x20).at(3) == 0xA0, "card: and stays so");
+    check(job(0xA0).at(5) == 0x30 && job(0x20).at(3) == 0xA0, "card: the day's cleaning needs no card");
     check(job(0x33, {0x32, 0x31, 0x36}).at(5) == 0x33 && ask().at(5) == 0x33, "card: drawing one in waits");
     check(job(0x40).at(5) == 0x30, "card: until it is told to stop");
     check(job(0xD0, {0x30}).at(3) == 0x60 && !r.insert({}), "card: none goes in at a closed shutter");
@@ -224,6 +229,22 @@ void test_board() {
     check(sound(first) && entry(first, 0x10) == Bytes{0xFF, 0x11}, "board: no switch held, and a JVS board without an address");
     check(entry(first, 0x11).size() == 16 && entry(first, 0x11)[4] == '-', "board: its serial number");
     check(entry(first, 0x1F).size() == 20 && entry(first, 0x1F)[4] == 2, "board: its region");
+    // The first packet of a start, byte for byte as the library lays it out: 1F's and 21's lengths
+    // don't count their operands.
+    Packet start_up = {0x70, 14, 0x10, 0, 0x15, 0, 0x16, 0, 0x11, 0, 0x1F, 0, 0, 0, 0x30, 0};
+    start_up[127] = 0xFF;
+    for (std::size_t i = 0; i < 127; ++i) start_up[127] = static_cast<uint8_t>(start_up[127] - start_up[i]);
+    const Packet started = Baseboard(Region::Japan).exchange(start_up, in);
+    check(sound(started) && entry(started, 0x1F).size() == 20 && entry(started, 0x16).size() == 2, "board: the first packet of a start");
+    Packet speeds = {0x70, 7, 0x21, 2, 0, 0, 0x1B, 0x10, 0};
+    speeds[127] = 0xFF;
+    for (std::size_t i = 0; i < 127; ++i) speeds[127] = static_cast<uint8_t>(speeds[127] - speeds[i]);
+    Baseboard ports;
+    check(entry(ports.exchange(speeds, in), 0x10).size() == 2 && ports.problem().empty(), "board: a port's settings, then the next tag");
+    Baseboard wire;
+    const Packet none = wire.transfer(start_up, in), late = wire.transfer(speeds, in);
+    check(sound(none) && none[1] == 0 && entry(late, 0x1F).size() == 20 && entry(wire.transfer(start_up, in), 0x10).size() == 2,
+          "board: a transfer brings the answer to the one before");
     in.test = true;
     const Packet second = board.exchange(request({{0x10, {}}, {0x40, jvs(0xFF, {0xF0, 0xD9})}, {0x40, jvs(0xFF, {0xF1, 1})}}), in);
     check(sound(second) && entry(second, 0x10) == Bytes{0xBF, 0x10}, "board: the test button, and the address given in the same packet");
@@ -274,8 +295,10 @@ void test_natives(const fs::path& folder) {
     const Packet p = request({{0x10, {}}});
     std::memcpy(rt::guest_ptr(out), p.data(), p.size());
     player.test = true;
+    avf::g_interrupts_on = true;
     call(0x80191480, {0, out, 128, in, 128, callback, 0, 0});
-    call(0x801904B4, {});
+    check(harness::callbacks.size() == 2 && call(0x80191480, {0, out, 128, in, 128, callback, 0, 0}) == 1 && harness::callbacks.size() == 3,
+          "natives: an exchange is over when it returns, its end told, where interrupts may come");
     Packet answer;
     std::memcpy(answer.data(), rt::guest_ptr(in), answer.size());
     check(sound(answer) && entry(answer, 0x10).at(0) == 0xBF, "natives: a packet, with what the player holds");

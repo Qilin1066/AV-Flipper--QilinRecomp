@@ -239,7 +239,8 @@ triforce::Inputs cabinet_from_pad(const GcPad& p) {
     in.start = held(kGcStart);
     in.view = {held(kGcUp), held(kGcDown), held(kGcLeft), held(kGcRight)};
     in.test = held(kGcZ) && p.c_y >= kFar;
-    in.coin = held(kGcZ) && !in.test;
+    in.service = held(kGcZ) && p.c_y <= -kFar;
+    in.coin = held(kGcZ) && !in.test && !in.service;
     in.card = held(kGcY);
     return in;
 }

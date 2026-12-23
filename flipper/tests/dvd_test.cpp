@@ -39,7 +39,8 @@ void set_interrupts_enabled(bool on) {
     g_enabled = on;
 }
 void deliver_interrupts(rt::Cpu& c) { harness::deliver(c); }
-void status_poll(rt::Cpu& c, uint32_t) { harness::deliver(c); }
+size_t g_waits = 0;  // the questions a loop may be made to wait at
+void status_poll(rt::Cpu& c, uint32_t) { ++g_waits, harness::deliver(c); }
 // The audio layer's side of the drive's streaming, recorded.
 uint32_t g_stream_at = 0, g_stream_bytes = 0, g_stream_stops = 0, g_stream_cancels = 0;
 bool g_stream_playing = false, g_stream_ready = true;
@@ -189,6 +190,8 @@ int main() {
     check(callbacks.size() == 3 && callbacks[1].fn == cb + 8 && callbacks[2].fn == cb + 4, "waiting reads run by priority, one at a time");
     check(callbacks[2].at - callbacks[1].at >= 0x40000 * avf::kTimerHz / (4u << 20), "a larger read takes its bytes' time (under 4 MiB a second)");
     check(holds(buffer2, kBig, 0x40000) && holds(buffer2 + 0x50000, kA, 96) && dvd("DVDGetDriveStatus") == 0, "both arrived; the drive is idle");
+    const size_t waits = avf::g_waits;
+    check(dvd("DVDGetDriveStatus") == 0 && dvd("DVDGetDriveStatus") == 0 && avf::g_waits == waits, "asking an idle drive's status never waits");
 
     // ---- a synchronous read sleeps its thread until the drive is done
     callbacks.clear();

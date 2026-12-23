@@ -628,7 +628,11 @@ void DVDGetCommandBlockStatus(Cpu& c) {
 }
 
 void DVDGetDriveStatus(Cpu& c) {
-    status_poll(c);
+    // Only a busy drive is worth waiting for. F-Zero AX asks before each of the 98,304 pieces of
+    // the media board's memory it clears at a first start: a wait of up to a millisecond each made
+    // that a minute and more of black picture.
+    if (g_busy) status_poll(c);
+    else deliver_interrupts(c);
     c.r[3] = g_busy ? kBusy : kEnd;
 }
 void DVDCheckDisk(Cpu& c) { c.r[3] = 1; }  // the game's disc is in the drive

@@ -167,7 +167,8 @@ void CardReader::run_job() {
             break;
         }
         case 0x78: case 0x7A: case 0x7C: break;  // the printing on the card's face: not kept
-        case 0xA0: return;                       // clean the heads: waits for a cleaning card, which nobody puts in
+        case 0xA0: break;                        // clean the heads. The game asks for the cleaning card at the first start
+                                                 // of each day and waits until it has been through: these heads are clean
         case 0xB0:                               // a new card from the stock
             if (place_ == Place::None) {
                 card_ = {};

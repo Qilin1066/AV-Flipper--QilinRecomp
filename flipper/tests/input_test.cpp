@@ -464,6 +464,9 @@ int main() {
         const auto from_pad = avf::cabinet_from_pad({true, avf::kGcA | avf::kGcZ, 100, 15, 0, 0, 0, 220});
         check(from_pad.steering == 1.0f && from_pad.pitch == 0.0f && from_pad.accelerator == 1.0f && from_pad.boost && from_pad.coin && !from_pad.test,
               "a script's or the touch controls' GameCube pad drives it too");
+        const auto test = avf::cabinet_from_pad({true, avf::kGcZ, 0, 0, 0, 100, 0, 0}), service = avf::cabinet_from_pad({true, avf::kGcZ, 0, 0, 0, -100, 0, 0});
+        check(test.test && !test.service && !test.coin && service.service && !service.test && !service.coin,
+              "Z with the C stick up is the test button, with it down the service button");
         const auto both = avf::merge_cabinet(coin, from_pad);
         check(both.steering == 1.0f && both.coin && both.boost, "with a controller, the further of the two");
         const auto turned = avf::wire_cabinet(from_pad, {true, true, true});

@@ -258,19 +258,22 @@ void VIWaitForRetrace(Cpu& c) {
 
 // VIConfigure(GXRenderModeObj*): the TV mode at +0 (format in the bits above
 // the two of the scan mode: 0 interlaced, 1 double-strike, 2 progressive), the
-// frame buffer's width at +4 and height at +8. An NTSC console takes format 0;
+// frame buffer's width at +4 and height at +8. An NTSC console takes format 0,
+// and the arcade board's 6, which has NTSC's lines and rate and only sits
+// elsewhere on the screen (F-Zero AX's timing tables, 802FC550 and 802FC576);
 // a PAL one 1 (PAL, 50 Hz) and 5 (EuRGB60).
 void VIConfigure(Cpu& c) {
     const uint32_t mode = c.r[3], tv = rt::peek32(mode), format = tv >> 2;
     if (build::current().video == qilin::Video::Ntsc) {
-        if (format != 0) rt::fatal(&c, "VIConfigure for TV format %u: this is an NTSC console (0)", format);
+        if (format != 0 && !(format == 6 && build::current().triforce()))
+            rt::fatal(&c, "VIConfigure for TV format %u: this is an NTSC console (0)", format);
     } else if (format != 1 && format != 5) {
         rt::fatal(&c, "VIConfigure for TV format %u: this is a PAL console (1, or 5 for EuRGB60)", format);
     }
     g_set.width = rt::peek16(mode + 4);
     g_set.height = rt::peek16(mode + 8);
     g_set.progressive = (tv & 3) == 2;
-    g_set.tv = format;
+    g_set.tv = format == 6 ? 0 : format;  // (VIGetTvFormat says NTSC for the arcade board's too: 801977B0)
 }
 void VIFlush(Cpu&) {
     g_flushed = g_set;

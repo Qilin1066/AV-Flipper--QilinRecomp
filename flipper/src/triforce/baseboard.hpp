@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 
@@ -29,7 +30,13 @@ public:
     // The answer to "what are you": three bytes.
     static constexpr std::array<uint8_t, 3> kType = {0x10, 0x11, 0x00};
 
-    // One exchange, with the player's inputs at that moment.
+    // What crosses the wire at once: this request goes in, and the answer to the one before it comes
+    // out (an empty list at first). The game's library counts on that: it looks a JVS answer up
+    // among the commands of its previous packet (801AF69C), and one that came with its own request
+    // would be read against the wrong commands and lost. The inputs are the newest, all the same.
+    Packet transfer(const Packet& request, const Inputs& inputs);
+
+    // What the board does with one request, with the player's inputs at that moment.
     Packet exchange(const Packet& request, const Inputs& inputs);
 
     Outputs outputs() const;
@@ -43,6 +50,7 @@ private:
     WheelBoard wheel_;
     CardReader cards_;
     std::vector<uint8_t> wheel_out_;
+    std::optional<Packet> waiting_;  // the request of the last transfer, not answered yet
     std::string problem_;
 };
 

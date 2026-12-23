@@ -25,7 +25,8 @@
 801B6D94	801B6E4C	replace	acLib: read from the media board's memory (triforce.cpp)
 801BBC88	801BBCB8	replace	acLib: the media board's memory base (triforce.cpp)
 801BBCFC	801BBD24	replace	acLib: whether the media board is ready (triforce.cpp)
-801BDFC0	801C4D00	drop	debugger links over EXI2 (Odemu, the debug adapter) and MetroTRK
+801BDFC0	801C1838	drop	debugger links over EXI2 (Odemu, the debug adapter) and MetroTRK
+801C1848	801C48BC	drop	MetroTRK (lifted before and after: whether a debugger is there, and the files MSL's fopen asks it for)
 801C4D00	801C4EFC	replace	MetroTRK: console procedures behind MSL's FILE (no debugger)
 801C4EFC	801C58E0	drop	MetroTRK's debugger-link tables and their links
 80207FF4	8020F020	replace	dolphin/card (its first two functions are the default callbacks)

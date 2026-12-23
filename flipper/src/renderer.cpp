@@ -1043,9 +1043,12 @@ struct Renderer::Impl {
     // into guest memory, the GPU stopped). Our copies to a frame buffer don't write guest memory,
     // so the memory a copy went to keeps what it held then unless the CPU writes it: its hash is
     // taken at the first copy (and again at the first after a look), and looked at again only
-    // when copies to it have stopped for a while (cpu_wrote_xfb). Normal drawing costs nothing.
+    // when copies to it have stopped for a while (cpu_wrote_xfb). What the CPU wrote before a copy,
+    // the copy overwrites: a game that clears its frame buffers' memory while it draws (F-Zero AX)
+    // would else show that memory, zeros and so green, in its next loading pause. So each copy
+    // reads one word in every 4 KB (90 of them), and takes the hash again when those have changed.
     struct XfbWatch {
-        uint64_t hash = 0, copied_ns = 0;
+        uint64_t hash = 0, sample = 0, copied_ns = 0;
         uint32_t bytes = 0;
         bool baseline = false, looked = false;
     };
@@ -1063,12 +1066,24 @@ struct Renderer::Impl {
         for (; i < bytes; ++i) h[0] = (h[0] ^ p[i]) * 0x100000001B3ull;
         return h[0] ^ (h[1] << 1) ^ (h[2] << 2) ^ (h[3] << 3);
     }
+    static uint64_t sample_memory(uint32_t address, uint32_t bytes) {
+        const uint8_t* p = rt::guest_ptr(0x80000000u | address);
+        uint64_t h = 0x9E3779B97F4A7C15ull;
+        for (size_t i = 0; i + 8 <= bytes; i += 4096) {
+            uint64_t v;
+            std::memcpy(&v, p + i, 8);
+            h = (h ^ v) * 0x100000001B3ull;
+        }
+        return h;
+    }
     void watch_xfb(const gx::Copy& c) {
         const uint32_t address = c.dest & 0x01FFFFFFu;
         XfbWatch& w = xfb_watch[address];
         w.copied_ns = gx::now_ns();
         w.bytes = std::min(c.dest_width * c.dest_height * 2, gx::kMem1Size - std::min(address, gx::kMem1Size));
-        if (!w.baseline || w.looked) w.hash = hash_memory(address, w.bytes), w.baseline = true, w.looked = false;
+        const uint64_t sample = sample_memory(address, w.bytes);
+        if (!w.baseline || w.looked || sample != w.sample)
+            w.hash = hash_memory(address, w.bytes), w.sample = sample, w.baseline = true, w.looked = false;
     }
     bool cpu_wrote_xfb(uint32_t address) {
         const auto it = xfb_watch.find(address & 0x01FFFFFFu);

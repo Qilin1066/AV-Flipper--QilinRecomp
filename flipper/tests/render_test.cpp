@@ -2694,6 +2694,46 @@ void cover_counts(Target& t, Gx& g) {
     t.renderer.set_msaa(before);
 }
 
+// A cut-out whose alpha rises steeply to 255 under a test of "greater than 79 and at most 255" (F-Zero GX's
+// shadows, Monkey Ball 2's letters). The second half can't fail, alpha having eight bits; but a sample's alpha is
+// reckoned from the pixel's and its slope, and may come out past 255. Every pixel at 255 has all its samples: beside
+// one at 0 the least of them is at 255 - 255 x 7/16 = 143. So it is white, not grey.
+void steep_cutout(Target& t, Gx& g) {
+    const unsigned before = t.renderer.msaa();
+    for (const unsigned n : {2u, 4u, 8u}) {
+        t.renderer.set_msaa(n);
+        if (t.renderer.msaa() != n) continue;  // (the device hasn't it)
+        g.BP(0xF3, 0x1CFF4Fu);
+        g.BP(0xC1, (5u << 4) | (7u << 7) | (7u << 10) | (7u << 13) | (1u << 19) | (2u << 20));  // four times the vertices' alpha, limited
+        // Eight pixels long, the vertices' alpha rising by 10 to 31 a pixel; rightwards from even and odd columns, then downwards.
+        constexpr int kLong = 8, kWide = 20;
+        const auto step = [](int i) { return 10 + 3 * i; };
+        const auto across = [](int i) { return 100 + 50 * i + (i & 1); };
+        const auto down = [](int i) { return 300 + (i & 1); };
+        for (int i = 0; i < 8; ++i) {
+            const uint8_t top = uint8_t(step(i) * kLong);
+            const float x = float(across(i)), y = float(down(i));
+            draw(g, 0x80, {{x, 200, -0.5f, 255, 255, 255, 0}, {x + kLong, 200, -0.5f, 255, 255, 255, top}, {x + kLong, 200 + kWide, -0.5f, 255, 255, 255, top},
+                           {x, 200 + kWide, -0.5f, 255, 255, 255, 0}});
+            draw(g, 0x80, {{x, y, -0.5f, 255, 255, 255, 0}, {x + kWide, y, -0.5f, 255, 255, 255, 0}, {x + kWide, y + kLong, -0.5f, 255, 255, 255, top},
+                           {x, y + kLong, -0.5f, 255, 255, 255, top}});
+        }
+        g.BP(0xF3, (7u << 16) | (7u << 19));
+        g.color_from(10, 5);
+        const auto px = t.finish(g);
+        int full = 0, lost = 0;
+        for (int i = 0; i < 8; ++i)
+            for (int k = 0; k < kLong - 1; ++k) {  // (not the last: the console's sample, 1/12 on, leaves an 8x one outside the edge)
+                if (4 * step(i) * (2 * k + 1) / 2 < 255 + 4) continue;  // (the pixel's middle is short of 255, or nearly)
+                for (int w = 1; w < kWide - 1; ++w)
+                    for (const uint8_t* p : {at(px, across(i) + k, 200 + w), at(px, across(i) + w, down(i) + k)}) ++full, lost += p[0] != 255;
+            }
+        check(full > 0 && lost == 0, "a steep cut-out tested \"at most 255\" loses no sample at " + std::to_string(n) + "x: " + std::to_string(lost) + " of " +
+                                         std::to_string(full) + " pixels lack some");
+    }
+    t.renderer.set_msaa(before);
+}
+
 // FSR 3's motion pass draws the scene's triangles over the scene's own depth, by another vertex shader:
 // its positions must be gx.vert's to the last bit. Here gx.vert writes the depth of a few hundred
 // overlapping triangles under matrices with no round numbers, and the motion pass must then find
@@ -3123,6 +3163,14 @@ void copy_filters(Target& t, Stream& st) {
         c.look("half scale, the next", 20, 20, 20, 255, 4, 1);   // 80 x 16 / 64
         c.copy(6, CopyCases::kHalf | CopyCases::kClampTop);
         c.look("half scale, limited above", 100, 100, 100, 255, 4, 0);  // 1280 + 3840 + 1280 = 6400 / 64
+        // Limited both ways, nothing outside the square is read: one colour in it is the copy's, to the edge lines. (The last
+        // texel's lines are 30 and 31, and below them 31 and 32, which is read as 31.) Without limits the edges take a quarter
+        // of a box half outside: 144 x 16 + 48 x 48 = 4608, by 64 is 72; 160 x 16 + 80 x 48 = 6400, 100; 128 x 16 + 16 x 48 = 2816, 44.
+        c.patch(0xF0F0F0FFu), c.paint(0, 0, 32, 32, 0x305010FFu);
+        c.copy(6, CopyCases::kHalf | CopyCases::kClampTop | CopyCases::kClampBottom);
+        for (uint32_t y = 0; y < 16; ++y) c.look("half scale, limited both ways, line " + std::to_string(y), 48, 80, 16, 255, y % 2 ? 15 : 0, y);
+        c.copy(6, CopyCases::kHalf);
+        for (uint32_t y : {0u, 15u}) c.look("half scale, no limits, line " + std::to_string(y), 72, 100, 44, 255, 4, y);
         c.finish("the copy filter");
     }
     {
@@ -5274,6 +5322,7 @@ int main(int argc, char** argv) {
         ztexture_cases(t, st);
         pixel_output(t, st);
         cover_counts(t, g);
+        steep_cutout(t, g);
         motion_pass(gpu);
         four_player_frame(t, st);
         wild_viewports(t, st);

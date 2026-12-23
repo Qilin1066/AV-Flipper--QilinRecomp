@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 #include <string_view>
 
 namespace avf::triforce {
@@ -14,6 +15,17 @@ static_assert(kSerial.size() == 16 && kSerial[4] == '-');
 // The game empties a serial port once a frame into 48 bytes: at most this many at a time, so
 // that a frame it misses loses none.
 constexpr std::size_t kSerialBytesPerPacket = 23;
+
+// The bytes that follow a tag's length. For two tags the game's library writes fewer than it
+// sends: a length of 0 before the four bytes of 1F's address (801AF224), and of 2 before the
+// three of 21's settings (801AEF6C). So the tag decides for those.
+std::size_t operand_bytes(uint8_t tag, uint8_t length) {
+    switch (tag) {
+        case 0x1F: return 4;
+        case 0x21: return 3;
+        default: return length;
+    }
+}
 
 // The reply's list, as long as the packet has room.
 class Reply {
@@ -44,6 +56,11 @@ private:
 
 }  // namespace
 
+Packet Baseboard::transfer(const Packet& request, const Inputs& inputs) {
+    const std::optional<Packet> before = std::exchange(waiting_, request);
+    return before ? exchange(*before, inputs) : Reply().finish();
+}
+
 Packet Baseboard::exchange(const Packet& request, const Inputs& inputs) {
     const auto stop = [&](const char* format, unsigned value) {
         char text[112];
@@ -67,7 +84,7 @@ Packet Baseboard::exchange(const Packet& request, const Inputs& inputs) {
     bool switches = false;
     for (std::size_t at = 2; at + 2 <= end;) {
         const uint8_t tag = request[at];
-        const std::size_t length = request[at + 1];
+        const std::size_t length = operand_bytes(tag, request[at + 1]);
         if (at + 2 + length > end) {
             stop("the arcade board's tag %02X runs past its packet", tag);
             break;

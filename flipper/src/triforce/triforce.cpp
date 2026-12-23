@@ -109,7 +109,7 @@ void Transfer(Cpu& c) {
             const std::scoped_lock lock(cab.mutex);
             if (inputs.card && !cab.card_was_down) use_card(cab);
             cab.card_was_down = inputs.card;
-            packet = cab.board.exchange(packet, inputs);
+            packet = cab.board.transfer(packet, inputs);
             CardReader& reader = cab.board.card_reader();
             const bool is_new = reader.card_is_new();
             if (const auto card = reader.taken()) store_card(cab.card_file, *card, is_new);
@@ -127,6 +127,11 @@ void Transfer(Cpu& c) {
         cabinet().busy = false;
         if (callback) guest_callback(cpu, callback, channel, 0);  // 0: no error
     });
+    // It ends here and now where interrupts may come. The library starts on its next packet without
+    // asking whether this one is over: while the bus starts up only a counted loop is between them
+    // (801BBB54, some 20 ms on the console and next to nothing here), and an answer that came after
+    // that would be looked up among the wrong commands.
+    deliver_interrupts(c);
     c.r[3] = 1;
 }
 // (channel) -> BOOL. The game waits on it, so it is where the end of the exchange arrives.

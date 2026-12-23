@@ -30,20 +30,20 @@ Each game's own PowerPC code is translated ahead of time into C++23 and compiled
 
 ## Status
 
-The two Super Monkey Ball games run and play with the new runtime on Windows, in scripted runs without a window or sound. F-Zero GX gets as far as the start of a race, and F-Zero AX starts but stops early. Nobody has played them by hand or listened to them yet, and no other system has been tried.
+The two Super Monkey Ball games run and play with the new runtime on Windows, in scripted runs without a window or sound. F-Zero GX gets as far as the start of a race, and F-Zero AX runs its attract mode, takes coins, sells and reads licence cards and starts its races, but no race has been driven to its finish ([how to put in a coin or a card](docs/triforce.md#playing)). Nobody has played them by hand or listened to them yet, and no other system has been tried.
 
 | Game | Its code lifts to C++ | State |
 |---|---|---|
 | Super Monkey Ball | yes, with its 11 modules | in development: plays; every mode tried starts and runs |
 | Super Monkey Ball 2 | yes, with its 20 modules | in development: plays; every mode tried starts and runs, all twelve party games among them |
 | F-Zero GX | yes, with its 15 modules | in development: reaches its menus and the start of a Grand Prix |
-| F-Zero AX | yes, with its 15 modules | in development: starts, then stops at the arcade board |
+| F-Zero AX | yes, with its 15 modules | in development: attract mode, coins, licence card, races and time attack start and run; no race driven to its finish |
 
 | Part | State |
 |---|---|
 | Recompiler: decoder, function discovery, lifter, modules, DSP microcode | written; tested against a reference; lifts all four discs whole |
 | Runtime: OS, disc, video, controllers, memory cards, sound, GX and the Vulkan renderer | from the author's GameCube recompilations, being adapted to each game's SDK |
-| F-Zero AX's arcade hardware | written from reading the game's code; tested with made-up packets only |
+| F-Zero AX's arcade hardware | written from reading the game's code; the game runs on it; linked cabinets aren't there |
 | Downloads for Windows, Linux, macOS, iPad and Android | scripts written; not built or tried yet |
 
 An earlier prototype ran each game's start-up code and stopped long before a title screen ([docs/probe.md](docs/probe.md)).

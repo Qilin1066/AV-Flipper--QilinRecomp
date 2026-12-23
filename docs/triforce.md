@@ -7,6 +7,40 @@ disc drive's far side. `flipper/src/triforce/` stands in for all of it below the
 library, which stays lifted: the library still builds the packets, keeps the records' checksums and
 runs the coin rules.
 
+**Seen** in scripted runs without a window or sound (Windows, 23 December 2026): the start and its
+checks, the adjustment screen, attract mode with its tutorials and rankings, coins, a licence card
+sold and read again in a later run, races with thirty machines, a time attack to its time limit and
+the rankings after it, and the test menu, reached by a restart and left by one. Its input test page
+names each control as it is pressed: steering, tilt, both paddles, both pedals, the four view
+buttons, service and test are the right ones.
+
+**Not seen:** a race driven to its finish line and its results, the test menu's other pages, linked
+cabinets, lamps, a real wheel's force. Nobody has played it by hand or listened to it.
+
+**Our own model, not a copy of the hardware:** the I/O board's name and version numbers, the
+main board's serial (zeros), no media board behind the rankings' memory, a wheel that turns itself
+in the start-up test, a card reader that finishes at once and drops what it should print, and
+tag `14`'s counters, always 0.
+
+## Playing
+
+| To | Keyboard | Gamepad |
+|---|---|---|
+| put in a coin | 5 | Back |
+| start | Enter | Start |
+| put the licence card in, or take it out | C | north button (Y on an Xbox pad) |
+| open the test menu | F2 | none |
+| move in the test menu, choose | 9, F2 | none |
+
+At the first start, the adjustment screen asks for the wheel's and pedals' ends: steer all the way
+left and right, tilt all the way up and down, press the accelerator and the brake down, then Start.
+The game keeps them and doesn't ask again.
+
+A game costs a coin, and a new licence card another. After Start the game asks for a card: put yours
+in with the card button, or press the accelerator to go on without one or to buy one. The game
+gives a new card out when play is over, and only then is it kept, as `licence-card.bin`: closing the
+program before that loses it. Steering chooses in the menus and boost confirms. To leave the test menu choose EXIT; the game starts again.
+
 Everything here was read from the game's own code and the published JVS standard. No firmware,
 key or start-up program of the hardware is used, read or needed, and nothing is unlocked. Where
 the game sends something not listed here, the program stops and names it.
@@ -26,6 +60,10 @@ the game sends something not listed here, the program stops and names it.
 The game calls `SITransfer` on channel 0 with 128 bytes out and 128 back: `70`, a length, a list of
 (tag, length, data), zeros, and a last byte that makes the sum FF. The answer begins `01`. A tag that
 has nothing to say is left out of the answer; an entry of length 0 must not be sent for the JVS tags.
+
+What comes back is the answer to the packet before: the library looks each JVS answer up among the
+commands of its previous packet. The inputs in it are the newest all the same. Two tags are sent with
+a length that is too small: `1F` says 0 and has four bytes, `21` says 2 and has three.
 
 | Tag | Meaning |
 |---|---|
@@ -75,6 +113,10 @@ For the input layer (`input.*`), which owns the bindings and may be told others 
 | Test menu | F2 | none | none |
 | Licence card | C | north button | none |
 
+A script (`AVF_INPUT`) and the touch controls drive the cabinet with a GameCube pad: the stick steers,
+R and L are the pedals, the C stick across the paddles, A boosts, Y is the card, the D-pad the views,
+and Z is a coin; Z with the C stick up is the test button, with it down the service button.
+
 A key drives steering as a level: ramp it over about 0.15 s, not in one step. Hold a press for at
 least one of the game's frames, since `Inputs` is read once a frame. Force feedback goes to a wheel
 as a constant force from `Outputs::wheel_force`; on a gamepad, rumble follows its size.
@@ -91,10 +133,13 @@ creeps back to it. Without movement it stops with an error, so the board turns a
 from the reset until the command `03` that ends the test, evenly either side of the middle. The
 player's steering counts from then on.
 
+With a blank `arcade-backup.bin` the adjustment screen follows (see "Playing").
+
 ## The licence card
 
 With its settings at their defaults the game expects a reader, and stops if none answers. This one
-always answers, with no card in it. The card button puts the player's card
+always answers, with no card in it. The game asks for a cleaning card at the first start of each day
+and waits for it; the reader says at once that its heads are clean. The card button puts the player's card
 (`licence-card.bin`) in the mouth or takes it out. A card the machine sells becomes that file
 when it is given back; a card already there moves aside to `licence-card-1.bin` and so on. What is
 printed on a card's face isn't kept.
@@ -110,6 +155,13 @@ and is left alone.
 The board reports no media board type, so the game never sends it a program from the disc and never
 looks for a network: it runs as a cabinet on its own. Linked cabinets aren't there; turning on more
 than one cabinet in the test menu makes the game wait for a network.
+
+The game asks for the arcade board's own TV format, 6. It has NTSC's lines and rate, and the game's
+library calls it NTSC when asked, so the runtime shows it as NTSC. 24 MB of memory is enough: the
+game says so in its log and uses the upper 24 MB, where a board has them, only for a font.
+
+The C library's files can come from an attached debugger's computer. The title asks for one there
+first; the lifted code finds no debugger, says so, and the game reads its disc.
 
 The console's other EXI ports hold nothing. The game's link to a development host over them
 (80205AE4 to 80207DE0) starts only when the console's EuRGB60 setting is on (80443FC0, set in main);
