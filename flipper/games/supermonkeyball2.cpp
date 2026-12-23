@@ -1,14 +1,67 @@
-// Super Monkey Ball 2 (USA, disc GM2E8P): the description the shared runtime reads (game.hpp).
-// Its addresses are recomp/src/builds_gm2e8p.inc's.
+// Super Monkey Ball 2 (USA, disc GM2E8P): the description the shared runtime reads (game.hpp), and
+// what monkeyball_cameras.hpp needs to know of its cameras. Its addresses are
+// recomp/src/builds_gm2e8p.inc's; the cameras are mkb2.main_loop.rel's, which is always linked while
+// they are used.
 #include "game.hpp"
 
+#include <cstdint>
+
+#include "build.hpp"
+#include "monkeyball_cameras.hpp"
+
 namespace avf::games {
+namespace {
+
+struct Cameras {
+    static constexpr uint32_t kSize = 0x28C, kWidth = 0x50, kHeight = 0x54, kView = 0x14C;
+    // Story mode's choice of a stage (and its name entry): a drawing from edge to edge, over a dish the
+    // camera draws. And the game has a wide picture of its own (game_OwnWide), which cuts the 4:3 one's
+    // top and bottom: under it the cameras are left as they are.
+    static bool flat_mode() {
+        static const build::Data own_wide("game_OwnWide"), submode("game_Submode");
+        constexpr uint32_t kScenario[] = {0x57, 0x58, 0x59, 0x5E};
+        const uint32_t now = qilin::rt::peek32(submode());
+        for (const uint32_t s : kScenario)
+            if (now == s) return true;
+        return *qilin::rt::guest_ptr(own_wide()) != 0;
+    }
+    static uint32_t mode() {
+        static const build::Data place("game_Mode");
+        return qilin::rt::peek32(place());
+    }
+    // The select menus: monkeys that a camera draws, in wreaths that are flat. And Monkey Fight, whose
+    // four players' panels are a row from edge to edge.
+    static bool together() {
+        constexpr uint32_t kMenus = 1, kFight = 0xBE;
+        static const build::Data submode("game_Submode");
+        return mode() == kMenus || qilin::rt::peek32(submode()) == kFight;
+    }
+    // In the main game the clock in the middle is no part of the score's line.
+    static float line_heights() {
+        constexpr uint32_t kMainGame = 2;
+        return mode() == kMainGame ? 2.0f : 1e9f;
+    }
+    // The stage viewer's (mkb2.main_game.rel, from the pause menu), and Monkey Tennis's three, which it
+    // keeps itself (mkb2.tennis.rel); return addresses, the lifter's.
+    static bool own_camera(uint32_t lr) { return lr == 0x81A515F8u || lr == 0x81EE46D8u || lr == 0x81EE6424u || lr == 0x81EE675Cu; }
+    // The wind's arrow in Monkey Target (mkb2.pilot2.rel; Monkey Golf's is game_DrawWind).
+    static bool hud_model(uint32_t lr) { return lr == 0x81D589D8u; }
+    // The current one, or before there is one the first.
+    static uint32_t scene_camera() {
+        static const build::Data current("game_CurrentCamera");
+        const uint32_t camera = qilin::rt::peek32(current());
+        return camera ? camera : MonkeyBallCameras<Cameras>::cameras();
+    }
+};
+
+}  // namespace
 
 const Game supermonkeyball2 = {
     .exe = "supermonkeyball2",
     .title = "Super Monkey Ball 2",
     .window_title = "Super Monkey Ball 2",
     .disc_id = "GM2E8P",
+    .hooks = MonkeyBallCameras<Cameras>::hooks,
 };
 
 }  // namespace avf::games

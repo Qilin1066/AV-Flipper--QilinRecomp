@@ -541,6 +541,9 @@ std::string verify_build(const Build& build, const Dol& dol, const std::function
     }
 
     for (const Place& p : build.places) {
+        // In a relocatable module, as the lifter places it: not in main.dol. Its code is checked by the
+        // lifter (a wrap must start at a function).
+        if (!build.modules.empty() && p.address >= kModuleBase && p.address < kModuleLimit) continue;
         if (p.code) {
             if (!dol.mapped(p.address, 4) || !is_function(p.address)) {
                 std::string s = std::string(p.name) + " (";

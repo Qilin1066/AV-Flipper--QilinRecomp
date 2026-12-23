@@ -363,6 +363,15 @@ void test_hud() {
         hud::set_line_heights(2.0f);
         scene("a notice beside a part, by heights", hud::Place::edges, aspect, notice, {{0, 0, "the part, on its own"}, {1, 320, "the notice"}}, 2);
         hud::set_line_heights(1e9f);
+        // A word kept outside the view, nearer to a part than the line gap: it stays outside.
+        hud::set_line_gap(0.1f);
+        scene("a word outside the view", hud::Place::edges, aspect,
+              [](Gx& g) {
+                  g.quad(-150, 200, -30, 240);  // 0
+                  g.quad(30, 200, 330, 240);    // 1: 60 pixels from it, reaching the middle
+              },
+              {{0, 0, "the word"}, {1, 320, "the part"}}, 2);
+        hud::set_line_gap(0.03f);
         hud::set_together(true);
         scene("parts kept together", hud::Place::edges, aspect, one_view, {{0, 320, "a part at the left"}, {1, 320, "a part at the right"}, {3, kLeave, "a full-screen fade"}}, 10);
         const auto row = [](Gx& g) {
@@ -371,6 +380,38 @@ void test_hud() {
         scene("a row kept together", hud::Place::edges, aspect, row, {{0, 320, "its first part"}, {4, 320, "its last"}}, 5);
         hud::set_together(false);
         scene("the same row on its own", hud::Place::edges, aspect, row, {{0, kLeave, "its first part"}, {4, kLeave, "its last"}}, 5);
+    }
+    // A whole picture kept, and drawn again in a frame without a scene (the picture behind a pause menu).
+    {
+        hud::set_place(hud::Place::edges);
+        hud::set_keeps_pictures(true);
+        constexpr float w = 4.0f / 3.0f;
+        Gx g;
+        g_test_widening = w;
+        g.setup(), g.quad(20, 20, 120, 60), g.backdrop(w), g.copy_texture(0, 0, 640, 480);
+        auto kept = g.end();
+        check(kept && kept->draws.size() == 2 && close(span_of(*kept, 0).x1, 120 / w), "a part of a picture kept is placed");
+        int32_t picture = -1;
+        if (kept)
+            for (const gx::Copy& c : kept->copies)
+                if (!c.to_xfb) picture = c.texture;
+        check(picture >= 0, "the picture kept has a texture");
+        const auto drawn_again = [&](int32_t texture, float shown, const char* what) {
+            g_test_widening = 1.0f;
+            g.setup(), g.quad(0, 0, 640, 480), g.quad(20, 20, 120, 60);
+            auto f = g.end();
+            g_test_widening = w;
+            if (!f || f->draws.size() != 2) return check(false, std::string(what) + ": two draws");
+            f->draws[0].textures[0] = texture;
+            check(close(hud::place(*f), shown), std::string(what) + ": the frame's shape");
+            check(close(span_of(*f, 0).x1, 640) && close(span_of(*f, 1).x1, 120 / shown), std::string(what) + ": its parts");
+            gx::recycle_frame(std::move(f));
+        };
+        drawn_again(picture, w, "a wide picture drawn again");
+        drawn_again(picture + 1000, 1.0f, "another picture");
+        hud::set_keeps_pictures(false);
+        if (kept) gx::recycle_frame(std::move(kept));
+        g_test_widening = 1.0f;
     }
     // At 4:3 nothing is touched at all.
     scene("4:3", hud::Place::edges, 4.0f / 3.0f, [](Gx& g) { g.quad(20, 20, 120, 60); }, {{0, kLeave, "a part"}}, 1);

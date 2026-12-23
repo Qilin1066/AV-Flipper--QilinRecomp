@@ -68,7 +68,7 @@ struct Site {
     uint8_t word = 0;  // not 0: the word that tells is this far into what the register points at
 };
 struct Sites {
-    Site site[8];
+    Site site[13];
 };
 const Sites& sites() {
     // (A place the build hasn't: 0, no call's return address.)
@@ -83,6 +83,12 @@ const Sites& sites() {
         {after("game_DrawModelNow", 0xDC), 29},
         {after("game_DrawModelFadedNow", 0xEC), 28},
         {after("game_DrawShapeLater", 0x3C), 24, 0x40},
+        // Super Monkey Ball 2's (builds_gm2e8p.inc); a module's code has the lifter's addresses in lr.
+        {after("game_ModelNow", 0x120), 31},
+        {after("game_ModelFadedNow", 0x138), 31},
+        {after("game_ModelOpaque", 0x8C), 30},
+        {after("game_ModelTranslucent", 0x8C), 30},
+        {after("game_ModelFaded", 0x98), 30},
     }};
     return s;
 }
@@ -106,6 +112,13 @@ void game_LoadMatrices(Cpu& c) {
     load_normal_matrix(c, c.r[3], 0x400 + 9 * c.r[4]);
 }
 
+// The same of the current matrix, at the start of the locked cache, into slot 0 (Super Monkey Ball 2's).
+void game_LoadCurrentMatrix(Cpu& c) {
+    constexpr uint32_t kCurrent = 0xE0000000u;
+    load_position_matrix(c, kCurrent, 0, (c.lr & ~3u) | 2u, g_view, id_of(c));
+    load_normal_matrix(c, kCurrent, 0x400);
+}
+
 // The camera's look-at: the
 // view it leaves in the current level is what everything drawn under that camera is loaded with.
 void look_at(Cpu& c) {
@@ -122,6 +135,7 @@ void look_at(Cpu& c) {
 const build::Native kReplacements[] = {
     {"GXLoadPosMtxImm", GXLoadPosMtxImm},
     {"game_LoadMatrices", game_LoadMatrices, "the game's own position and normal matrix loader"},
+    {"game_LoadCurrentMatrix", game_LoadCurrentMatrix, "the game's own loader of the current matrix"},
     {"game_LookAt", look_at, "the camera's look-at (the view)"},
 };
 
@@ -132,7 +146,7 @@ std::span<const rt::Provided> replacements() {
     const bool view = build::has("game_LookAt") && build::has("game_MatrixCurrent");
     g_installed.store((view || build::has("game_ApplyCamera")) && build::has("GXLoadPosMtxImm"), std::memory_order_relaxed);
     // (The look-at's wrapper reads the matrix stack: in only with it.)
-    return build::resolve_hooks(std::span(kReplacements).first(view ? 3 : 2), at);
+    return build::resolve_hooks(std::span(kReplacements).first(view ? 4 : 3), at);
 }
 void set_view(const float view[12]) { std::copy(view, view + 12, g_view); }
 bool installed() { return g_installed.load(std::memory_order_relaxed); }

@@ -135,7 +135,7 @@ AMD FidelityFX Super Resolution 3.1.6's temporal upscaler and frame generation (
 
 ## Limits of the enhancements
 
-Wider pictures, HUD placement and pictures between frames were written for Billy Hatcher and depend on places in a game's own code. They stay off in a game until its `game_*` places are found and checked. Super Monkey Ball (GMBE8P) has them: its places are in `recomp/src/builds_gmbe8p.inc`, its hooks in `flipper/games/supermonkeyball.cpp`. Its select menus stay 4:3, being flat drawings that its 3D characters must line up with.
+Wider pictures, HUD placement and pictures between frames were written for Billy Hatcher and depend on places in a game's own code. They stay off in a game until its `game_*` places are found and checked. Super Monkey Ball (GMBE8P) and Super Monkey Ball 2 (GM2E8P) have them: their places are in `recomp/src/builds_gmbe8p.inc` and `builds_gm2e8p.inc`, their hooks in `flipper/games/monkeyball_cameras.hpp`, with what differs between the two in `supermonkeyball.cpp` and `supermonkeyball2.cpp`. The first game's select menus stay 4:3, being flat drawings that its 3D characters must line up with.
 
 ## Checks
 

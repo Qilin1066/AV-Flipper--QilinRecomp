@@ -233,4 +233,36 @@ constexpr Place kGm2e8pPlaces[] = {
     {"EXIGetID", 0x80016814u, true},
     // dolphin/gx
     {"GXLoadPosMtxImm", 0x80031ECCu, true},
+    // The game's own code: its cameras and the loads of its matrices, for the wider picture and the pictures
+    // between frames (flipper/games/supermonkeyball2.cpp, monkeyball_cameras.hpp, mtxtag.cpp). Read in
+    // mkb2.main_loop.rel, whose addresses here are the lifter's (modules_gm2e8p.inc: code 81AA9DD8 + offset
+    // in its section 1, BSS 82842500 + offset). The five cameras are Super Monkey Ball's, 8 bytes longer.
+    {"game_ApplyCamera", 0x81ABDED0u, true},  // (camera r3): its matrices, projection, viewport and culling planes
+    {"game_ApplyCameraOnly", 0x81ABE4D4u, true},  // the same but the viewport
+    {"game_ApplyCameraOnly2", 0x81ABE288u, true},  // the same again (baseball)
+    {"game_SceneProjection", 0x81ABE72Cu, true},  // the current camera's projection alone
+    {"game_FlatCamera", 0x81ABD924u, true},  // the HUD's own camera: 4:3, the whole screen
+    {"game_DrawMap", 0x81B75528u, true},
+    {"game_BananaDetail", 0x81B50B6Cu, true},  // which of a banana's models, by its size on the screen
+    {"game_DrawBumper", 0x81B52DF8u, true},
+    {"game_Perspective", 0x80017360u, true},  // (out r3, field of view f1, aspect f2, near f3, far f4)
+    {"game_DrawModel", 0x81BB3744u, true},    // (model r3), at the current matrix
+    {"game_Cameras", 0x82843C78u, false},        // five, 0x28C bytes each
+    {"game_DrawWind", 0x81A06C00u, true},      // Monkey Golf (mkb2.golf2.rel): the wind's arrow
+    {"game_FadeTexture", 0x81A0728Cu, true},   // its fades between cameras: the texture coordinates,
+    {"game_DrawFade", 0x81A0743Cu, true},      // and the meshes of three kinds
+    {"game_DrawFade2", 0x81A08818u, true},
+    {"game_DrawFade3", 0x81A08E88u, true},
+    {"game_FlatShape", 0x82844938u, false},    // a float: the flat camera's width over its height, 4:3
+    {"game_CurrentCamera", 0x82843C74u, false},  // a pointer to one of them
+    {"game_Mode", 0x82843850u, false},           // what the game shows: 1 the select menus, 2 the main game
+    {"game_Submode", 0x82843854u, false},        // and which part of it
+    {"game_OwnWide", 0x828438ACu, false},        // a byte: the game's own wide picture is chosen
+    {"game_LoadMatrices", 0x80066900u, true},       // (matrix r3, slot r4): a position matrix and its normal matrix
+    {"game_LoadCurrentMatrix", 0x8006698Cu, true},  // the locked cache's first, into slot 0
+    {"game_ModelNow", 0x81AEAFC4u, true},          // + 0x120: the model in r31
+    {"game_ModelFadedNow", 0x81AEB330u, true},     // + 0x138: in r31
+    {"game_ModelOpaque", 0x81AEE3E8u, true},       // + 0x8C: in r30
+    {"game_ModelTranslucent", 0x81AEE658u, true},  // + 0x8C: in r30
+    {"game_ModelFaded", 0x81AEE8CCu, true},        // + 0x98: in r30
 };

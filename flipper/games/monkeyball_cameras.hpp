@@ -159,6 +159,7 @@ struct MonkeyBallCameras {
     static void viewer_aspect(Cpu& c) {
         // (Any other caller is left before widening(): the game's boot has one, and what G reads isn't linked yet.)
         if (!g_in_viewer && !G::own_camera(c.lr)) return;
+        hud::set_together(G::together());  // (here too: a party game with cameras of its own applies none of the five)
         if (const float w = widening(); w != 1.0f && float(c.ps0[2]) == kShape) c.ps0[2] = c.ps1[2] = kShape * w;
     }
     static void perspective(Cpu& c) {
@@ -175,8 +176,18 @@ struct MonkeyBallCameras {
     // A model that belongs to a flat part (the arrow in the WIND box): drawn with the camera's own
     // shape, so that it is placed as the flat parts are.
     static void draw_model(Cpu& c) {
-        static const uint32_t place = build::at("game_DrawModel"), projection = build::at("game_SceneProjection");
-        const uint32_t camera = G::hud_model(c.lr) && widening() != 1.0f ? G::scene_camera() : 0;
+        static const uint32_t place = build::at("game_DrawModel");
+        if (!G::hud_model(c.lr)) return qilin::rt::wrapped(place)(c);
+        at_own_shape(c, place);
+    }
+    // The same where a function draws nothing else (Monkey Golf's arrow).
+    static void draw_wind(Cpu& c) {
+        static const uint32_t place = build::at("game_DrawWind");
+        at_own_shape(c, place);
+    }
+    static void at_own_shape(Cpu& c, uint32_t place) {
+        static const uint32_t projection = build::at("game_SceneProjection");
+        const uint32_t camera = widening() != 1.0f ? G::scene_camera() : 0;
         if (!camera) return qilin::rt::wrapped(place)(c);
         const auto project = [&c](uint32_t at) {
             const Cpu kept = c;  // (called in the middle of the game's own call)
@@ -190,6 +201,34 @@ struct MonkeyBallCameras {
         qilin::rt::wrapped(place)(c);
         qilin::rt::poke32(camera + kAspect, aspect);
         project(projection);
+    }
+
+    // Monkey Golf's fades from one camera to the next: the picture kept, drawn on a mesh that fills the
+    // scene's camera. Its shape is the flat camera's 4:3 (game_FlatShape): widened while it is drawn.
+    static void in_wide_shape(Cpu& c, uint32_t place) {
+        static const build::Data flat_shape("game_FlatShape");
+        const float w = widening();
+        if (w == 1.0f) return qilin::rt::wrapped(place)(c);
+        const uint32_t at = flat_shape(), own = qilin::rt::peek32(at);
+        qilin::rt::poke32(at, std::bit_cast<uint32_t>(std::bit_cast<float>(own) * w));
+        qilin::rt::wrapped(place)(c);
+        qilin::rt::poke32(at, own);
+    }
+    static void fade_texture(Cpu& c) {
+        static const uint32_t place = build::at("game_FadeTexture");
+        in_wide_shape(c, place);
+    }
+    static void draw_fade(Cpu& c) {
+        static const uint32_t place = build::at("game_DrawFade");
+        in_wide_shape(c, place);
+    }
+    static void draw_fade_2(Cpu& c) {
+        static const uint32_t place = build::at("game_DrawFade2");
+        in_wide_shape(c, place);
+    }
+    static void draw_fade_3(Cpu& c) {
+        static const uint32_t place = build::at("game_DrawFade3");
+        in_wide_shape(c, place);
     }
 
     // A thing whose detail or reach goes by its size on the screen: drawn as if the current camera's
@@ -230,12 +269,18 @@ struct MonkeyBallCameras {
             {"game_Perspective", perspective, "the perspective projection (the stage viewer's and a game's own cameras' shape)"},
             {"game_CullPlanes", cull_planes, "the culling planes (the stage viewer's shape)"},
             {"game_DrawModel", draw_model, "a model (the HUD's own ones)"},
+            {"game_DrawWind", draw_wind, "the wind's arrow (the HUD's)"},
+            {"game_FadeTexture", fade_texture, "a fade's texture coordinates (the camera's shape)"},
+            {"game_DrawFade", draw_fade, "a fade's mesh (the camera's shape)"},
+            {"game_DrawFade2", draw_fade_2, "another fade's"},
+            {"game_DrawFade3", draw_fade_3, "a third fade's"},
             {"game_BananaDetail", banana_detail, "a banana's detail by its distance"},
             {"game_DrawBumper", draw_bumper, "a bumper (its detail by its distance)"},
             {"game_DrawStageThing", draw_flame, "a stage's own things (how far the flames are drawn)"},
         };
         static std::vector<qilin::rt::Provided> at;  // (the running build's addresses)
         hud::set_flat_cameras(true);
+        hud::set_keeps_pictures(true);
         hud::set_line_gap(0.1f);  // "FLOOR 1" and "STAGE 1", each letter a sprite, are one line
         interp::set_scene_depth(400.0f);  // units: about a stage across, where the far plane is 20000
         return build::resolve_hooks(kHooks, at);

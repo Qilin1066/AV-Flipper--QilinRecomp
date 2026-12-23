@@ -68,9 +68,11 @@ bool flat(const gx::State& s, const gx::Draw& d, float w) {
 }
 
 constexpr float kFills = 0.9f;     // of the view's width: not a part of the HUD
-std::atomic<float> g_line_gap{0.03f};  // set_line_gap
+constexpr float kTouches = 0.03f;  // of the view's width: draws this near each other are one thing
+std::atomic<float> g_line_gap{kTouches};  // set_line_gap
 std::atomic<float> g_line_heights{1e9f};  // set_line_heights
 std::atomic<bool> g_together{false};  // set_together
+std::atomic<bool> g_keeps_pictures{false};  // set_keeps_pictures
 constexpr float kReaches = 0.05f;  // of the view's width: a part this near the middle reaches it
 constexpr float kPort = 0.45f;     // of the viewport, both ways: a scissor this large bounds a view (a quarter is 0.498)
 
@@ -173,6 +175,7 @@ void set_screen_space(bool (*source)(const gx::Draw&)) { g_screen.store(source, 
 void set_line_gap(float share) { g_line_gap.store(share, std::memory_order_relaxed); }
 void set_line_heights(float times) { g_line_heights.store(times, std::memory_order_relaxed); }
 void set_together(bool on) { g_together.store(on, std::memory_order_relaxed); }
+void set_keeps_pictures(bool on) { g_keeps_pictures.store(on, std::memory_order_relaxed); }
 void set_flat_cameras(bool on) { g_flat_cameras.store(on, std::memory_order_relaxed); }
 
 bool anchor_of(Place p, float left, float right, float x0, float x1, bool follows_world, float& anchor) {
@@ -217,6 +220,38 @@ void frame_size(const gx::Frame& f, float& width, float& height) {
     for (const gx::Copy& c : f.copies)
         if (c.to_xfb && c.src[2] > 0 && c.src[3] > 0) width = float(c.src[2]), height = float(c.src[3]);
 }
+
+// Whether a copy keeps the whole picture, for a game that does so (set_keeps_pictures).
+bool keeps_picture(const gx::Copy& c, float width, float height) {
+    return g_keeps_pictures.load(std::memory_order_relaxed) && !c.to_xfb && !c.from_depth && float(c.src[2]) >= kFills * width &&
+           float(c.src[3]) >= kFills * height;
+}
+
+// The textures that hold a wide frame's picture, the last few (the recording thread's).
+struct Kept {
+    static constexpr size_t kMost = 8;
+    std::vector<int32_t> wide;
+    // Whether the frame draws one of them.
+    bool drawn(const gx::Frame& f) const {
+        if (wide.empty()) return false;
+        return std::any_of(f.draws.begin(), f.draws.end(), [&](const gx::Draw& d) {
+            return std::any_of(std::begin(d.textures), std::end(d.textures),
+                               [&](int32_t t) { return t >= 0 && std::find(wide.begin(), wide.end(), t) != wide.end(); });
+        });
+    }
+    // The pictures this frame kept, and whether it is wide.
+    void note(const gx::Frame& f, bool is_wide) {
+        float width, height;
+        frame_size(f, width, height);
+        for (const gx::Copy& c : f.copies) {
+            if (!keeps_picture(c, width, height)) continue;
+            std::erase(wide, c.texture);
+            if (!is_wide) continue;
+            if (wide.size() == kMost) wide.erase(wide.begin());
+            wide.push_back(c.texture);
+        }
+    }
+};
 
 // Whether the frame holds a scene: perspective drawing whose viewports, each two fifths of the
 // frame both ways or more, reach across nine tenths of its width.
@@ -344,7 +379,7 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
         for (uint32_t pj = pi + 1; pj < f.packets.size() && !copied; ++pj) {
             if (f.packets[pj].kind != gx::Packet::kCopy) continue;
             const gx::Copy& c = f.copies[f.packets[pj].index];
-            copied = !c.to_xfb && !c.from_depth && float(c.src[0]) < fl.x1 && float(c.src[0] + c.src[2]) > fl.x0 &&
+            copied = !c.to_xfb && !c.from_depth && !keeps_picture(c, frame_width, frame_height) && float(c.src[0]) < fl.x1 && float(c.src[0] + c.src[2]) > fl.x0 &&
                      float(c.src[1]) < fl.y1 && float(c.src[1] + c.src[3]) > fl.y0;
         }
         if (copied) continue;
@@ -373,7 +408,10 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
             const float shared = std::min(a.y1, b.y1) - std::max(a.y0, b.y0);
             const float ha = a.y1 - a.y0, hb = b.y1 - b.y0;
             if (shared < 0.5f * std::min(ha, hb) || !(shared > 0) || std::max(ha, hb) > line_heights * std::min(ha, hb)) continue;
-            if (std::max(a.x0, b.x0) - std::min(a.x1, b.x1) > line_gap * (a.right - a.left)) continue;
+            // (Kept outside the view, waiting to be moved in: pulled in with what it doesn't touch, it would show.)
+            const bool outside = a.x1 <= a.left || a.x0 >= a.right || b.x1 <= b.left || b.x0 >= b.right;
+            const float gap = outside ? std::min(line_gap, kTouches) : line_gap;
+            if (std::max(a.x0, b.x0) - std::min(a.x1, b.x1) > gap * (a.right - a.left)) continue;
             part[root(i)] = root(j);
         }
     thread_local std::vector<float> x0, x1, y0, y1;
@@ -449,8 +487,9 @@ float place(gx::Frame& f) {
     const bool insets = across > 0 || down > 0;
     const Place chosen = g_place.load(std::memory_order_relaxed);
     const Place p = chosen == Place::edges && g_together.load(std::memory_order_relaxed) ? Place::middle : chosen;
+    thread_local Kept kept;
     if (w > 1.001f) {
-        if (has_scene(f, w)) {
+        if (has_scene(f, w) || kept.drawn(f)) {
             shown = w;
             // (Stretched, only marks that follow the scene are placed, and the insets.)
             if (p != Place::stretched || g_follows.load(std::memory_order_relaxed) || insets) squeeze(f, w, p, across, down);
@@ -460,6 +499,7 @@ float place(gx::Frame& f) {
     } else if (insets && has_scene(f, 1.0f)) {
         squeeze(f, 1.0f, p, across, down);  // the game's own shape: only the insets
     }
+    kept.note(f, shown > 1.001f);
     if (const auto sink = g_shown.load(std::memory_order_relaxed)) sink(f.serial, shown);
     return shown;
 }

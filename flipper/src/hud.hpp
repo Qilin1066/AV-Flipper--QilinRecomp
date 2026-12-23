@@ -49,6 +49,10 @@ void set_line_heights(float times);
 // Whether the flat parts must keep to each other now (a menu's, which its 3D characters stand in):
 // placed at the edges, they are kept in the middle.
 void set_together(bool on);
+// Whether the game keeps whole pictures of its own (a texture copy of the whole frame) and draws
+// them again (the picture behind a pause menu, a fade between two cameras). The parts of a frame kept
+// are placed like any other's, and a frame that draws the picture of a wide one is wide.
+void set_keeps_pictures(bool on);
 
 // A finished frame, before it goes to the renderer: shown wide or not, and
 // its draws placed for that. Returns the widening it is shown at.

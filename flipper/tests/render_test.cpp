@@ -3663,6 +3663,15 @@ int mtxtag_check() {
     const auto has = [&](const char* name) { return std::ranges::any_of(monkeys, [&](const rt::Provided& p) { return p.address == plain->address(name); }); };
     if (monkeys.size() != 2 || !has("GXLoadPosMtxImm") || !has("game_LoadMatrices") || plain->address("game_LookAt") || !avf::mtxtag::installed())
         ++failures, std::puts("FAIL mtxtag: Super Monkey Ball's replacements");
+    // Super Monkey Ball 2 has a third, for its current matrix.
+    const qilin::Build* second = qilin::region_for("GM2E8P", 0);
+    if (!second) return std::puts("FAIL mtxtag: GM2E8P isn't described"), 1;
+    qilin::set_running_build(*second);
+    const auto more = avf::mtxtag::replacements();
+    for (const char* name : {"GXLoadPosMtxImm", "game_LoadMatrices", "game_LoadCurrentMatrix"})
+        if (std::ranges::none_of(more, [&](const rt::Provided& p) { return p.address == second->address(name); }))
+            ++failures, std::printf("FAIL mtxtag: Super Monkey Ball 2's %s\n", name);
+    if (more.size() != 3 || !avf::mtxtag::installed()) ++failures, std::puts("FAIL mtxtag: Super Monkey Ball 2's replacements");
     qilin::set_running_build(qilin::pinned_build());
     if (!failures) std::puts("mtxtag: the tagging loader writes the original's bytes");
     return failures ? 1 : 0;
