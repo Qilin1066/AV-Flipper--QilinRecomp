@@ -481,6 +481,38 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
         y0[r] = std::min(y0[r], flats[i].y0), y1[r] = std::max(y1[r], flats[i].y1);
     }
 
+    // (set_own_places) Lines of letters, one under the other: a text. One line as wide as the view would be left
+    // as it is, a picture across it; with other lines above or below, the whole text goes about the middle.
+    thread_local std::vector<uint8_t> text;  // by root: a line of such a text
+    text.assign(flats.size(), 0);
+    if (!together && p != Place::stretched && g_own_places.load(std::memory_order_relaxed)) {
+        thread_local std::vector<uint32_t> letters;  // by root: how many, 0 with anything in the part that isn't one
+        thread_local std::vector<uint32_t> lines, todo;
+        letters.assign(flats.size(), 0);
+        for (uint32_t i = 0; i < flats.size(); ++i) ++letters[root(i)];
+        for (uint32_t i = 0; i < flats.size(); ++i)
+            if (flats[i].follows || flats[i].x1 - flats[i].x0 > 0.1f * (flats[i].right - flats[i].left)) letters[root(i)] = 0;
+        lines.clear(), todo.clear();
+        for (uint32_t i = 0; i < flats.size(); ++i)
+            if (part[i] == i && letters[i] >= 4) lines.push_back(i);
+        const auto next = [&](uint32_t a, uint32_t b) {
+            const float ha = y1[a] - y0[a], hb = y1[b] - y0[b], less = std::min(ha, hb);
+            if (flats[a].left != flats[b].left || flats[a].right != flats[b].right || std::max(ha, hb) > 1.5f * less) return false;
+            if (std::min(x1[a], x1[b]) <= std::max(x0[a], x0[b])) return false;
+            return std::fabs(std::max(y0[a], y0[b]) - std::min(y1[a], y1[b])) <= 0.5f * less;
+        };
+        for (const uint32_t a : lines)
+            if (std::min(x1[a], flats[a].right) - std::max(x0[a], flats[a].left) >= kFills * (flats[a].right - flats[a].left) &&
+                std::any_of(lines.begin(), lines.end(), [&](uint32_t b) { return a != b && next(a, b); }))
+                text[a] = 1, todo.push_back(a);
+        while (!todo.empty()) {
+            const uint32_t a = todo.back();
+            todo.pop_back();
+            for (const uint32_t b : lines)
+                if (!text[b] && next(a, b)) text[b] = 1, todo.push_back(b);
+        }
+    }
+
     // (set_panes) A part drawn under the whole screen but lying in one side of a screen split down its
     // middle: that side is its view. With something across the split over the same lines (a menu, a
     // question), it may be a piece of that and stays the screen's.
@@ -517,7 +549,8 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
         const Flat& fl = flats[i];
         const uint32_t r = root(i);
         float at = 0;
-        const bool squeezed = widened && anchor_of(p, fl.left, fl.right, x0[r], x1[r], fl.follows, at);
+        bool squeezed = widened && anchor_of(p, fl.left, fl.right, x0[r], x1[r], fl.follows, at);
+        if (widened && text[r]) at = 0.5f * (fl.left + fl.right), squeezed = true;
         float dx = 0, dy = 0;  // the insets' move, EFB pixels (a mark over the scene stays on what it marks)
         const bool moved = !fl.follows && inset_of(fl.left, fl.right, fl.top, fl.bottom, x0[r], x1[r], y0[r], y1[r], across, down, dx, dy);
         if (!squeezed && !moved) continue;

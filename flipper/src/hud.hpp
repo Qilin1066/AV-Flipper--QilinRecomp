@@ -59,7 +59,8 @@ void set_line_heights(float times);
 void set_models_follow(bool on);
 // Whether a part keeps its place whatever passes it: what is drawn about the view's very middle (a word
 // falling past the score) doesn't take a group at one side with it, and a mark that runs along a bar (a power
-// meter's) goes with the bar. Off unless a game asks.
+// meter's) goes with the bar. And a text of several lines stays together about the middle when one of them is
+// as wide as the view. Off unless a game asks.
 void set_own_places(bool on);
 // Whether the flat parts must keep to each other now (a menu's, which its 3D characters stand in):
 // placed at the edges, they are kept in the middle.

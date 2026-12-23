@@ -12,8 +12,8 @@ The project moved from a register-level boot probe to the runtime of the author'
 |---|---|---|---|---|
 | `supermonkeyball` | `GMBE8P` | yes | `main.dol` and 11 modules | plays: all modes and party games tried; saves and replays load again. Whole floors, races and the end of the credits not tried |
 | `supermonkeyball2` | `GM2E8P` | yes | `main.dol` and 20 modules | plays: story, challenge, practice, all party games; saves and replays load again. Whole worlds and matches not tried |
-| `fzerogx` | `GFZE01` | yes | `main.dol` and 15 modules | plays: movies, five time attacks to the results, ghost and replay, a Grand Prix's races (driven by the game's own AI through a debug switch), VS for two, story chapter 1, the garage, saving; the start of the 15 open-cup courses. Story chapters 2 to 9 start and were driven for up to 28 seconds; VS for three and four starts, and wasn't brought to its results. Fire Field's flat white facets are taken to be the game's own |
-| `fzeroax` | `GFZJ8P` | yes | `main.dol` and 15 modules | runs: attract mode, coins, licence card, races, a time attack to its time limit, one race driven to its finish and results, the start of all six courses, rankings, test menu and the first screen of its pages. Linked cabinets not tried |
+| `fzerogx` | `GFZE01` | yes | `main.dol` and 15 modules | plays: movies, five time attacks to the results, ghost and replay, a Grand Prix's races (driven by the game's own AI through a debug switch), VS for two, story chapter 1, the garage, saving; the start of the 15 open-cup courses. VS for three and four to the results and total ranking. Story chapters 2 to 9 were played until they failed, and back to the menu; none was won. Fire Field's flat white facets are taken to be the game's own |
+| `fzeroax` | `GFZJ8P` | yes | `main.dol` and 15 modules | runs: attract mode, coins, licence card, races, a time attack to its time limit, a race on each of the six courses to its finish and results (driven by the game's own AI through a debug switch), the licence card written and read back over several races, rankings, test menu and the first screen of its pages. Linked cabinets not tried |
 
 **F-Zero GX's module 1** is in the scrambled file `enemy_line/line__.bin`. The project's owner decided that the build may unscramble it from the player's own disc by running the game's own code, and only that file. Keep it so: no key, no version of the algorithm in this project's code or words, and no unscrambled bytes in a file, a log or the repository. How it works: [docs/design.md](docs/design.md), "Modules".
 
@@ -95,7 +95,7 @@ The older probe ([docs/probe.md](docs/probe.md)): `-DAVF_PROBE=ON`, target `avf_
 
 ## What to do next
 
-1. Take F-Zero GX through whole races, saving and its story, and F-Zero AX through its other courses to the finish, one named stop at a time (`--offscreen`, `AVF_DUMP`, `AVF_INPUT`).
+1. Win F-Zero GX's story chapters and take a Grand Prix to its ending, and bring an F-Zero AX time attack to its finish, one named stop at a time (`--offscreen`, `AVF_DUMP`, `AVF_INPUT`).
 2. Play the Super Monkey Ball games properly: whole floors, worlds and matches, and several attract cycles. A run that saves pictures is slow: don't judge speed by it.
 3. Watch for the renderer's one-time log lines (zfreeze, palettes over frame-buffer copies, copies used at another size): each names a feature a game needs that isn't written.
 4. Listen to the sound. Nobody has yet.

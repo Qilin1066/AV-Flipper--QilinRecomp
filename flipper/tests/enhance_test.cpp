@@ -418,6 +418,11 @@ void test_hud() {
               {{0, 320, "its first letter"}, {2, 320, "its middle one"}, {4, 320, "its last"}}, 5);
         scene("a mark on a bar", hud::Place::edges, aspect, [](Gx& g) { g.quad(82, 404, 558, 419), g.quad(533, 370, 557, 407), g.quad(600, 404, 624, 419); },
               {{0, 320, "the bar"}, {1, 320, "the mark"}, {2, 640, "a thing past its end"}}, 3);
+        const auto line = [](Gx& g, int letters, float y) { for (int i = 0; i < letters; ++i) g.quad(float(12 + 16 * i), y, float(26 + 16 * i), y + 20); };
+        scene("a text with a wide line", hud::Place::edges, aspect, [&](Gx& g) { line(g, 38, 200), line(g, 28, 221), line(g, 6, 242); },
+              {{0, 320, "the wide line's first letter"}, {37, 320, "its last"}, {38, 320, "the next line"}, {66, 320, "the short last line"}}, 72);
+        scene("a wide line on its own", hud::Place::edges, aspect, [&](Gx& g) { line(g, 38, 200), line(g, 6, 300); },
+              {{0, kLeave, "its first letter"}, {38, 0, "a word far below"}}, 44);
         hud::set_own_places(false);
         hud::set_line_gap(0.03f);
         hud::set_together(true);
