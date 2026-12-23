@@ -52,6 +52,7 @@
 #include "qilin/host/vulkan.hpp"
 #include "qilin/rt/options.hpp"
 #include "qilin/rt/system.hpp"
+#include "qilin/rt/thread.hpp"
 #include "builds.hpp"
 
 namespace rt = qilin::rt;
@@ -5184,6 +5185,29 @@ int gp_fifo() {
     std::_Exit(g_failures ? 1 : 0);  // (the GPU thread is detached and waiting)
 }
 
+// --no-threads-test: the renderer's own threads (the pipelines' compilers, their saver, the writer of a
+// frame's buffers) refused by the system: the same picture as with them. A frame large enough for the writer.
+int no_threads(host::Gpu& gpu) {
+    const auto picture = [&](int refused) {
+        rt::g_refuse_threads = refused;
+        Target t(gpu);
+        Gx g;
+        if (!refused) g.scratch = 0x00800000u;  // (each renderer its own: Gx)
+        g.setup();
+        for (unsigned i = 0; i < 4000; ++i) {
+            const float x = float(i % 80) * 8, y = float(i / 80) * 10;
+            quad(g, x, y, x + 7, y + 9, -0.5f, uint8_t(i), uint8_t(i / 16), uint8_t(255 - i % 251));
+        }
+        return t.finish(g, false);
+    };
+    const std::vector<uint8_t> without = picture(1000);
+    const int asked = 1000 - rt::g_refuse_threads.load();
+    const std::vector<uint8_t> with = picture(0);
+    check(asked == 3, "no threads: the compilers', the saver's and the writer's were asked for and refused (" + std::to_string(asked) + ")");
+    check(near(at(without, 84, 54), 154, 25, 96) && without == with, "no threads: the frame is drawn all the same");
+    return g_failures ? 1 : 0;
+}
+
 // A count of times (loops, frames) given to a benchmark or replay: a whole number from 1, or the
 // default without one. Before, atoi read "0" (an empty set of times: a median of nothing, a
 // division by zero), "-1" (four billion loops) and "ten" (0) as given.
@@ -5275,6 +5299,11 @@ int main(int argc, char** argv) {
         scaled_copy_filter(gpu);
         gpu.destroy();
         return g_failures ? 1 : 0;
+    }
+    if (argc >= 2 && std::strcmp(argv[1], "--no-threads-test") == 0) {
+        const int code = no_threads(gpu);
+        gpu.destroy();
+        return code;
     }
     if (argc >= 3 && std::strcmp(argv[1], "--zwait-dff") == 0) {
         const int code = zwait_dff(gpu, argv[2], count_argument(argc, argv, 3, 50));

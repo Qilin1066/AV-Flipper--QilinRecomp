@@ -20,7 +20,9 @@ rankings, once, by a program that read the machine's place and moved only the co
 standing ends with "Time is up". The first seconds of all six courses were seen.
 
 The music was compared with the disc's own tracks in a captured file, from the card question into a
-race: right tracks, right pitch and level. The effects weren't compared.
+race: right tracks, right pitch and level. The effects heard on the starting grid, engines and
+signals, were compared with the disc's samples too: the same bytes, the pitch the game asks for, and
+its level. Effects of a race under way, and voices, weren't compared.
 
 **Not seen:** the other courses to their finish, linked cabinets, lamps, a real wheel's force.
 Nobody has played it by hand or listened to it.

@@ -707,20 +707,26 @@ void poll() {
     // (Not when the game has the interrupt off or masked: it isn't listening. Nor in a stall, below.)
     const bool unanswered = (active() & kAid) && !(interrupt_mask() & (0x80000000u >> os_interrupt_for(kAid)));
     if ((unanswered || g_aid_handler) && now - end < kTimerHz / 10) return;
-    // More than 100 ms behind (a stall): the buffer that was due is old sound and isn't played, and
-    // the next period starts now; but the source is still reloaded and the game still asked for the
-    // buffer after it, at once (as Mario Kart: Double Dash!! QilinRecomp's).
+    // More than 100 ms behind (a stall): the time lost isn't made up. The sound goes on as if the clock
+    // had stood still: the buffer that was due is played, late, and the next period starts now; or,
+    // where the game hasn't answered yet, this period starts over. (A buffer left out here, or an
+    // interrupt too many, made the music jump on by 5 ms, with a click.)
     const bool stalled = now - end >= kTimerHz / 10;
     if (stalled) {
         rt::log("audio: %llu ms behind, skipping ahead (the timers were last polled %llu ms before this: %s)",
                 static_cast<unsigned long long>((now - end) * 1000 / kTimerHz), static_cast<unsigned long long>(gap * 1000 / kTimerHz),
                 gap >= kTimerHz / 20 ? "the game's thread did not run, or ran without a safe point" : "the DMA fell behind while the timers were polled");
         ++g_stats.late_buffers;
+        if (unanswered || g_aid_handler) {
+            stream_align(now);
+            g_dma_t0 = now;
+            return;
+        }
     }
     g_dma_late_worst = std::max(g_dma_late_worst, now - end);
     g_aid_raised = now;
-    if (!stalled) play(nullptr, g_dma_current, g_dma_blocks);
-    else stream_align(now);
+    play(nullptr, g_dma_current, g_dma_blocks);
+    if (stalled) stream_align(now);
     g_dma_t0 = stalled ? now : end;
     g_dma_current = g_dma_source;
     g_dma_blocks = g_dma_control & 0x7FFF;

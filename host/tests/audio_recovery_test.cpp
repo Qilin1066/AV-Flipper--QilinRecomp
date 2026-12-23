@@ -1,5 +1,6 @@
 // A failed audio driver must leave the game playable and permit a later retry.
 #include "qilin/host/audio.hpp"
+#include "qilin/rt/thread.hpp"
 #include <SDL3/SDL.h>
 #include <cstdio>
 #include <string>
@@ -34,6 +35,17 @@ int main() {
     } catch (const AudioFailure&) {
         std::fprintf(stderr,"audio initialization stopped the game\n"); return 1;
     }
+#if defined(_WIN32)
+    {  // Exclusive mode without a thread to be had for the device: refused with the reason, for SDL to share it.
+        qilin::rt::g_refuse_threads = 1;
+        std::string why;
+        const SDL_AudioSpec spec{SDL_AUDIO_S16, 2, 32000};
+        if (qilin::host::wasapi::Exclusive::open("", spec, why) || why.empty() || qilin::rt::g_refuse_threads != 0) {
+            std::fprintf(stderr, "exclusive mode without a thread: \"%s\"\n", why.c_str());
+            return 1;
+        }
+    }
+#endif
     SDL_Quit();
     return 0;
 }

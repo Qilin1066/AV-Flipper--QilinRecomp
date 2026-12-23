@@ -9,6 +9,7 @@
 
 #include "device_harness.hpp"
 #include "qilin/rt/file.hpp"
+#include "qilin/rt/thread.hpp"
 #include "triforce/host_ram.hpp"
 #include "triforce/triforce.hpp"
 
@@ -333,6 +334,10 @@ void test_ram(const fs::path& folder) {
     HostRam again;
     uint32_t v = 0;
     check(again.open(file, 64).empty() && again.read(60, &v, 4) && v == 0xCAFEF00D, "memory: read back from its file");
+    HostRam unsaved;
+    qilin::rt::g_refuse_threads = 1;
+    const std::string why = unsaved.open(folder / "unsaved.bin", 64);
+    check(why.starts_with("there is no thread to save it with") && !unsaved.opened(), "memory: without a thread to save it, that is said");
     HostRam other;
     check(!other.open(file, 32).empty() && !other.opened() && fs::file_size(file) == 64, "memory: a file of another size is left alone");
 }

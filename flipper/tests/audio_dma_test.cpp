@@ -1,7 +1,7 @@
 // flipper_audio_dma_test: the audio interface's real registers and DMA clock (dsp.cpp) with
 // made-up stereo buffers: the order of left and right, a buffer's end asking for the next, a stall
-// of 150 ms (the old buffer isn't played again, the interrupt comes at once, the next period starts
-// then), and the AI's sample counter across a change of the stream's rate and its interrupt, and the disc's
+// of 150 ms (the buffer due is played, the interrupt comes at once, the next period starts
+// then; none is lost or played twice), and the AI's sample counter across a change of the stream's rate and its interrupt, and the disc's
 // audio stream (blocks made here) decoded, mixed in, looped and stopped. No game data, no
 // microcode, no host device. (From Mario Kart: Double Dash!! QilinRecomp.)
 #include <chrono>
@@ -24,6 +24,8 @@ std::vector<avf::MmioRange> ranges;
 unsigned interrupts = 0, counter_interrupts = 0;
 unsigned slow_answers = 0;   // so many of the next audio interrupts' handlers take 5 ms
 unsigned played_in_handler = 0;  // buffers played while such a handler ran, before it could name the next
+unsigned stalled_answers = 0;  // so many take 150 ms
+int fills = 0;               // not 0: the handler fills a buffer with this number, counting up, and names it, two in turn
 bool never_answers = false;  // the handler takes 2 ms and leaves its interrupt raised
 uint32_t counter_seen = 0;
 std::vector<int16_t> played;
@@ -61,6 +63,17 @@ bool call_interrupt_handler(qilin::rt::Cpu& c, uint32_t n) {
         harness::now += harness::ms(5);
         for (auto& s : harness::sources) s.first();
         played_in_handler += played.size() != before;
+    }
+    if (stalled_answers) {
+        --stalled_answers;
+        harness::now += harness::ms(150);
+        for (auto& s : harness::sources) s.first();
+    }
+    if (fills) {
+        const uint32_t buffer = 0x00102000u + (fills & 1) * 0x1000u;
+        for (uint32_t i = 0; i < 320; ++i) qilin::rt::poke16(0x80000000u + buffer + i * 2, static_cast<uint16_t>(fills));
+        ++fills;
+        ranges[0].write(c, 0xCC005030, buffer >> 16, 2), ranges[0].write(c, 0xCC005032, buffer & 0xFFFF, 2);
     }
     return true;
 }
@@ -117,7 +130,7 @@ int main(int argc, char** argv) {
     check(interrupts == 3, "after a stall the next buffer is asked for at once");
     check(next_deadline() == now + ms(5), "and the next period starts at that moment");
     const auto recovered = played.size();
-    check(recovered == 320, "the buffer the stall overran isn't played");
+    check(recovered == 640 && played[320] == 300 && played[321] == 400, "the buffer the stall overran is played: the next goes on from it");
     advance(c, ms(5));
     check(interrupts == 4 && played.size() == recovered + 320 && played[recovered] == 100 && played[recovered + 1] == 200,
           "the buffer loaded at the recovery plays as ever");
@@ -136,6 +149,32 @@ int main(int argc, char** argv) {
     check(slow_answers == 0 && interrupts >= 107 && played.size() == recovered + (interrupts - 3) * 320,
           "a long catching up isn't taken for a stuck interrupt, and each buffer brings one interrupt");
     check(played_in_handler == 0, "no buffer is played while the handler that names it still runs");
+    // A game that numbers its buffers, two in turn: every number is heard once and in order, wherever
+    // a stall of 150 ms falls: between two interrupts, before one is answered, and in its handler.
+    {
+        fills = 1;
+        advance(c, ms(5)), advance(c, ms(5)), advance(c, ms(5));
+        const size_t from = played.size();
+        const auto stalls = [&](const char* where, auto stall) {
+            const size_t before = played.size();
+            stall();
+            for (unsigned i = 0; i < 4; ++i) advance(c, ms(5));
+            bool whole = played.size() >= before + 4 * 320;
+            for (size_t i = before; i < played.size(); i += 320) whole &= played[i] == played[i - 320] + 1;
+            check(whole, (std::string("no buffer is lost or heard twice over a stall ") + where).c_str());
+        };
+        stalls("between two interrupts", [&] { now += ms(150), deliver(c); });
+        stalls("before the game answers", [&] {
+            now = next_deadline();
+            for (auto& s : sources) s.first();  // (raised, not delivered)
+            now += ms(150);
+            for (auto& s : sources) s.first();
+            deliver(c);
+        });
+        stalls("in the handler, before it names the next buffer", [&] { stalled_answers = 1, now = next_deadline(), deliver(c); });
+        check(played.size() > from && stalled_answers == 0, "(all three were)");
+        fills = 0;
+    }
     if (stuck) {  // stops the program (the test expects that)
         never_answers = true;
         now = next_deadline();
@@ -214,7 +253,9 @@ int main(int argc, char** argv) {
         ai_write(0x42);  // the stream at 48 kHz, stopped; the DMA at 32 kHz
         ranges[1].write(c, 0xCC006C04, 0x80FF, 4);  // left 255, right 128
         write(0x36, 0x8000 | 20);
+        rt::g_refuse_threads = 2;  // no thread for the disc's bytes, twice
         avf::disc_stream_expect(0x8000, 0x8000);
+        check(!avf::disc_stream_ready() && rt::g_refuse_threads == 0, "without a thread to be had, the stream isn't ready");
         ready();
         check(!avf::disc_stream_playing(), "a track expected is fetched, and doesn't play");
         avf::disc_stream_prepare(0x8000, 0x8000);

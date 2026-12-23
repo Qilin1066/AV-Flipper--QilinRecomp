@@ -58,6 +58,7 @@
 #include "qilin/path.hpp"
 #include "qilin/rt/file.hpp"
 #include "qilin/rt/system.hpp"
+#include "qilin/rt/thread.hpp"
 #include "shaders.inc"
 #include "pipeline_seed.inc"  // kPipelineSeed: pipelines.keys as this build's runs left it
 
@@ -2022,13 +2023,13 @@ struct Renderer::Impl {
             // pipelines go on drawing everything.
             try {
                 spec_workers.reserve(n);
-                for (unsigned i = 0; i < n; ++i) spec_workers.emplace_back([this] { compile_specialized(); });
+                for (unsigned i = 0; i < n; ++i) spec_workers.push_back(rt::start_thread([this] { compile_specialized(); }));
             } catch (const std::system_error& e) {
                 rt::log("render: %zu of %u threads to compile pipelines (%s)", spec_workers.size(), n, e.what());
             }
         }
         try {
-            if (specialize != Specialize::kOff) saver = std::thread([this] { save_loop(); });
+            if (specialize != Specialize::kOff) saver = rt::start_thread([this] { save_loop(); });
         } catch (const std::system_error& e) {
             rt::log("render: no thread to save the pipelines with: they aren't kept for the next start (%s)", e.what());
         }
@@ -2194,7 +2195,7 @@ struct Renderer::Impl {
     // buffers are left alone until finish_writing.
     void post_writing(const gx::Frame& f, Slot& s) {
         if (!writer.joinable()) try {
-            writer = std::thread([this] {
+            writer = rt::start_thread([this] {
                 set_this_thread_priority(Priority::high);  // (a frame's submission waits for it)
                 std::unique_lock lock(writer_lock);
                 for (;;) {

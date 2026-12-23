@@ -26,6 +26,8 @@
 #include <mmreg.h>
 #include <propidl.h>
 
+#include "qilin/rt/thread.hpp"
+
 namespace qilin::host::wasapi {
 
 namespace {
@@ -289,7 +291,7 @@ std::unique_ptr<Exclusive> Exclusive::open(const std::string& device, const SDL_
     std::promise<Opened> ready;
     std::future<Opened> answer = ready.get_future();
     try {
-        out->state_->thread = std::thread(run, out->state_.get(), device, source, std::move(ready));
+        out->state_->thread = rt::start_thread(run, out->state_.get(), device, source, std::move(ready));
     } catch (const std::system_error&) {  // (shared through SDL then, as where the device refuses)
         why = "no thread to be had for the device";
         return nullptr;

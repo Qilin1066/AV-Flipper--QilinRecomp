@@ -7,6 +7,7 @@
 
 #include "qilin/rt/file.hpp"
 #include "qilin/rt/system.hpp"
+#include "qilin/rt/thread.hpp"
 
 namespace avf::triforce {
 namespace {
@@ -35,8 +36,9 @@ std::string HostRam::open(const std::filesystem::path& file, std::size_t size) {
     bytes_.assign(size, 0);
     if (there) std::memcpy(bytes_.data(), found.data(), size);
     try {
-        thread_ = std::thread([this] { run(); });
+        thread_ = qilin::rt::start_thread([this] { run(); });
     } catch (const std::system_error& e) {
+        bytes_.clear();  // (not opened: nothing is written)
         return std::string("there is no thread to save it with: ") + e.what();
     }
     return {};

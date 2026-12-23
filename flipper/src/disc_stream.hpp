@@ -23,6 +23,8 @@
 #include <utility>
 #include <vector>
 
+#include "qilin/rt/thread.hpp"
+
 namespace avf {
 
 // One channel of the drive's ADPCM.
@@ -90,7 +92,7 @@ private:
     void start() {
         if (s_->running || !s_->reader || s_->wanted.empty()) return;
         try {
-            std::thread([s = s_] { fetch(*s); }).detach();
+            qilin::rt::start_thread([s = s_] { fetch(*s); }).detach();
             s_->running = true;
         } catch (const std::system_error&) {
         }
