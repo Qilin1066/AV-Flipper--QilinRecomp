@@ -1,0 +1,151 @@
+@TITLE@ QilinRecomp for Linux (64-bit)
+=======================================
+
+Raspberry Pi: this needs the 64-bit Raspberry Pi OS. On the 32-bit one,
+"Play @TITLE@" can't start (the system says it can't execute it, or that
+the file isn't found). In a terminal, "getconf LONG_BIT" says 64 on a
+64-bit system.
+
+Super Monkey Ball (2001), Super Monkey Ball 2 (2002), F-Zero GX (2003) and the
+arcade game F-Zero AX (2003), recompiled to run natively: each game's own
+program translated into C++ and compiled for your computer, drawn with Vulkan.
+One download for the four: it lists them, and builds each game you have the
+disc for.
+
+What works now
+--------------
+@STATE@
+
+The project's README says how far each game gets.
+
+
+Your games
+----------
+No game data is included. You need your own copy of each game, in this
+release:
+
+@GAME_LIST@
+
+Another region or revision is recognised, but can't be built. The disc is an
+image (.iso, .gcm, .ciso, .gcz, .rvz or .wia) or the folder it was extracted
+into, the one holding sys and files. This download reads them all itself:
+nothing needs installing, and nothing is uploaded. Convert NKit images back
+to full images with NKit.
+
+
+Playing
+-------
+1. Unpack the download anywhere you can write to (your home folder is
+   fine): double-click it in your file manager, or in a terminal
+   "tar xzf @PACKAGE@-*.tar.gz". Building a game needs about 2 GB free.
+2. Open the @PACKAGE@ folder and double-click "Play @TITLE@" (if your file
+   manager asks, choose Execute or Run). From a terminal: ./"Play @TITLE@"
+3. The window lists the four games. Click a game's "Choose your
+   disc" and pick its image or extracted folder, or drag any of them onto
+   the window: it finds which game it is and sets that one up. It says so if
+   the disc isn't one of the four, or is another region or revision.
+4. Wait for that game's first build: a few minutes on a desktop PC. One game
+   builds at a time. Your game files never leave your computer.
+5. Click the game's Play. The window hides while the game runs. "Add to the
+   applications menu" beside a game puts it in your desktop's menu.
+
+After that, Play @TITLE@ remembers each game's disc (even in a new
+download folder). After an update it builds the games you've set up again
+first, recompiling only what changed.
+
+"Remove" beside a game deletes its built game and its build's cache. Its
+saves and settings stay; choosing its disc again builds it again.
+
+Each game's output is in work/<game>/run.log and run-errors.log, and its
+build's in work/<game>/build.log (<game> is supermonkeyball,
+supermonkeyball2, fzerogx or fzeroax). Send them, with <game>.log (below),
+when reporting a problem.
+
+Needs: a 64-bit Linux on x86-64 (the linux-x86_64 download) or ARM64 (the
+linux-arm64 download) with glibc 2.35 or later (Ubuntu 22.04, Debian 12,
+Fedora 36, Raspberry Pi OS Bookworm or later), and a graphics driver with
+Vulkan 1.3: Mesa's Vulkan drivers (on Debian and Ubuntu, the
+mesa-vulkan-drivers package) or NVIDIA's. Before building, Play @TITLE@
+checks that there is one and says what to install if not. Updates use
+curl (or wget) and tar, which nearly every Linux has.
+
+
+Raspberry Pi
+------------
+- The 64-bit Raspberry Pi OS (see the top of this file), on a Raspberry Pi
+  4 or 5 with 2 GB of memory or more. Use the linux-arm64 download.
+- Vulkan 1.3 for the Pi's graphics arrived with Mesa 24.3: Raspberry Pi OS
+  Trixie (October 2025) or later has it. On an older Raspberry Pi OS, Play
+  @TITLE@ says so before building: update Raspberry Pi OS.
+- The first build compiles a whole game on the Pi itself, so it takes a
+  while (about an hour on a Pi 4), and longer on a 2 GB Pi, which compiles
+  one file at a time. Leave it running. Later builds take compiled files
+  from the cache.
+
+
+Controls
+--------
+GameCube controllers. Controllers take the ports in the order each first has
+a button pressed; the keyboard plays the first.
+
+  GameCube controller   Xbox controller      Keyboard (player 1)
+  A                     A (bottom)           X
+  B                     X (left)             Z
+  X                     B (right)            C
+  Y                     Y (top)              S
+  Z                     RB or LB             D
+  L, R                  LT, RT               A, Space
+  Start                 Start                Enter
+  Control stick         left stick           arrows
+  C-stick               right stick          I K J L
+  D-pad                 D-pad                T G F H
+
+A PlayStation controller's buttons are the Xbox ones in the same places. A
+Switch Pro controller's or Joy-Cons' A, B, X and Y are the GameCube's
+buttons of the same letter.
+
+F-Zero AX is an arcade game: this list is the GameCube games', and AX's own
+controls (coin, start, wheel and pedals) aren't settled yet.
+
+Back + Start together, or F1 or Esc: the settings menu (the game pauses):
+controls for each player (set by pressing them), the picture (size, render
+resolution, SMAA, FSR 1, a CRT look), full screen, sound.
+F3: frame times. F9: capture frames for a bug report. Alt+Enter or F11:
+full screen.
+
+Each game's settings, saves and log (<game>.ini, <game>.log) are kept in
+~/.local/share/qilin/<game> (or $XDG_DATA_HOME/qilin/<game>), with the disc
+you chose for it and its build's cache of compiled files (build-cache). No
+game shares them with another.
+
+
+What's in here
+--------------
+Play @TITLE@        lists the games, builds each from your disc (once)
+                    and starts it
+kit/qilin-disc      reads your disc: copies its @BOOT@ out
+kit/qilin           the recompiler: turns @BOOT@ and the disc's REL modules
+                    into C++, and says whether a disc is a right one
+kit/qilin-dsp       the same for the sound processor's program in @BOOT@
+kit/plans           each game's plan (by disc ID): which parts are
+                    recompiled, and which run natively
+kit/games           each game's description for the launcher
+kit/lib, include    the prebuilt rest of the games: their shared runtime, the
+                    renderer, sound, the window and controls (SDL3), the menu
+                    (Dear ImGui), and each game's own small part
+kit/toolchain/zig   zig, which compiles the games' C++ (Clang inside)
+kit/files.txt       every file this release holds
+work/<game>/        made when building a game: the game (<game>),
+                    the recompiled code, the build's files and the logs
+LICENSES/           the licences of everything included
+
+Source, changes and issues: https://github.com/@REPO@
+
+
+Updates
+-------
+"Check for updates" in Play @TITLE@ asks GitHub for a newer release (it
+sends nothing about you or your computer), downloads it and swaps in the new
+kit and launcher, then builds the games you've set up for it. If anything
+fails on the way, the old version is left as it was. Your saves and
+settings are never in this folder.

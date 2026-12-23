@@ -1,0 +1,500 @@
+// The controller ports (input.hpp) and the bindings that fill them (input_map.hpp).
+#include "input.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdlib>
+#include <utility>
+#include <iterator>
+#include <mutex>
+#include <string_view>
+
+#include "cabinet_pad.hpp"
+#include "input_map.hpp"
+#include "qilin/host/analog.hpp"
+#include "qilin/host/script_timing.hpp"
+#include "qilin/rt/options.hpp"
+
+namespace avf {
+namespace host = qilin::host;
+
+namespace {
+
+// A port's pad in one word, so a reader never sees half of one: buttons (bit
+// 15, which the SDK doesn't use, is "connected"), then the six analogue bytes.
+std::atomic<uint64_t> g_pads[kGcPorts];
+std::atomic<bool> g_motor[kGcPorts];
+
+uint64_t pack(const GcPad& p) {
+    return uint64_t((p.buttons & 0x7FFFu) | (p.connected ? 0x8000u : 0u)) | uint64_t(uint8_t(p.stick_x)) << 16 |
+           uint64_t(uint8_t(p.stick_y)) << 24 | uint64_t(uint8_t(p.c_x)) << 32 | uint64_t(uint8_t(p.c_y)) << 40 |
+           uint64_t(p.l) << 48 | uint64_t(p.r) << 56;
+}
+GcPad unpack(uint64_t v) {
+    GcPad p{};
+    p.connected = (v & 0x8000u) != 0;
+    p.buttons = uint16_t(v & 0x7FFFu);
+    p.stick_x = int8_t(uint8_t(v >> 16)), p.stick_y = int8_t(uint8_t(v >> 24));
+    p.c_x = int8_t(uint8_t(v >> 32)), p.c_y = int8_t(uint8_t(v >> 40));
+    p.l = uint8_t(v >> 48), p.r = uint8_t(v >> 56);
+    return p;
+}
+
+constexpr struct {
+    Control control;
+    uint16_t bit;
+} kButtons[] = {{kCtlA, kGcA}, {kCtlB, kGcB}, {kCtlX, kGcX}, {kCtlY, kGcY}, {kCtlZ, kGcZ}, {kCtlStart, kGcStart},
+                {kCtlUp, kGcUp}, {kCtlDown, kGcDown}, {kCtlLeft, kGcLeft}, {kCtlRight, kGcRight}};
+
+// How far a pad's input is pressed, 0 to 1: a trigger or a stick's direction by its travel
+// (the sticks with their dead zone gone), a button all or nothing.
+float pad_amount(uint32_t bit, const host::PadState& pad, float lx, float ly, float rx, float ry) {
+    switch (bit) {
+        case host::kPadLT: return pad.lt;
+        case host::kPadRT: return pad.rt;
+        case host::kPadLSUp: return std::max(ly, 0.0f);
+        case host::kPadLSDown: return std::max(-ly, 0.0f);
+        case host::kPadLSLeft: return std::max(-lx, 0.0f);
+        case host::kPadLSRight: return std::max(lx, 0.0f);
+        case host::kPadRSUp: return std::max(ry, 0.0f);
+        case host::kPadRSDown: return std::max(-ry, 0.0f);
+        case host::kPadRSLeft: return std::max(-rx, 0.0f);
+        case host::kPadRSRight: return std::max(rx, 0.0f);
+        default: return (pad.buttons & bit) ? 1.0f : 0.0f;
+    }
+}
+
+// A stick's two axes for the console, from how far each direction is pressed.
+void gc_stick(float right, float up, int8_t& x, int8_t& y) {
+    const float m = std::sqrt(right * right + up * up);
+    if (m <= 0.0f) {
+        x = y = 0;
+        return;
+    }
+    // (Two keys held make a diagonal of length 1.4: the corner, at the edge's distance.)
+    const float reach = float(kGcStickDead) + std::min(m, 1.0f) * float(kGcStickFull - kGcStickDead);
+    x = int8_t(std::clamp(std::lround(right / m * reach), -128L, 127L));
+    y = int8_t(std::clamp(std::lround(up / m * reach), -128L, 127L));
+}
+
+}  // namespace
+
+GcPad gc_pad(int port) {
+    if (port < 0 || port >= kGcPorts) return GcPad{};
+    return unpack(g_pads[port].load(std::memory_order_relaxed));
+}
+void gc_rumble(int port, bool on) {
+    if (port >= 0 && port < kGcPorts) g_motor[port].store(on, std::memory_order_relaxed);
+}
+void set_gc_pad(int port, const GcPad& pad) {
+    if (port >= 0 && port < kGcPorts) g_pads[port].store(pack(pad), std::memory_order_relaxed);
+}
+bool gc_rumble_wanted(int port) { return port >= 0 && port < kGcPorts && g_motor[port].load(std::memory_order_relaxed); }
+
+GcPad map_gc_pad(const BoundControls& bound, const host::PadState& pad, const KeySource& keys, unsigned stick_deadzone,
+                 unsigned trigger_threshold, uint8_t& clicks) {
+    float lx = pad.lx, ly = pad.ly, rx = pad.rx, ry = pad.ry;
+    host::stick_deadzone(lx, ly, stick_deadzone);
+    host::stick_deadzone(rx, ry, stick_deadzone);
+    // How far a control is pressed: the furthest of its inputs.
+    const auto amount = [&](Control c) {
+        float most = 0.0f;
+        for (const BoundInput& in : bound.controls[c]) {
+            const float a = in.kind == Binding::kPad     ? (pad.connected ? pad_amount(in.pad, pad, lx, ly, rx, ry) : 0.0f)
+                            : in.kind == Binding::kMouse ? (keys.mouse ? 1.0f : 0.0f)
+                                                         : (keys.key_down && in.key >= 0 && keys.key_down(in.key) ? 1.0f : 0.0f);
+            most = std::max(most, a);
+        }
+        return std::min(most, 1.0f);
+    };
+    GcPad out{};
+    // A button: a stick's direction or a trigger bound to one presses it where the display says it's
+    // pressed (its threshold and hysteresis), which is what pad.buttons holds.
+    for (const auto& b : kButtons)
+        for (const BoundInput& in : bound.controls[b.control]) {
+            const bool on = in.kind == Binding::kPad     ? pad.connected && (pad.buttons & in.pad) != 0
+                            : in.kind == Binding::kMouse ? keys.mouse
+                                                         : keys.key_down && in.key >= 0 && keys.key_down(in.key);
+            if (on) out.buttons |= b.bit;
+        }
+    gc_stick(amount(kCtlStickRight) - amount(kCtlStickLeft), amount(kCtlStickUp) - amount(kCtlStickDown), out.stick_x, out.stick_y);
+    gc_stick(amount(kCtlCRight) - amount(kCtlCLeft), amount(kCtlCUp) - amount(kCtlCDown), out.c_x, out.c_y);
+    const float press = float(std::clamp(trigger_threshold, 5u, 95u)) / 100.0f;
+    const auto trigger = [&](Control c, uint8_t held, uint16_t bit, uint8_t& value) {
+        const float t = amount(c);
+        value = t < 0.02f ? uint8_t(0) : uint8_t(std::lround(float(kGcTriggerDead) + t * float(kGcTriggerFull - kGcTriggerDead)));
+        if (t > ((clicks & held) ? press - 0.05f : press) || t >= 1.0f) clicks |= held, out.buttons |= bit;
+        else clicks &= uint8_t(~held);
+    };
+    trigger(kCtlL, 1, kGcL, out.l);
+    trigger(kCtlR, 2, kGcR, out.r);
+    return out;
+}
+
+// ---- F-Zero AX's cabinet (cabinet_pad.hpp)
+namespace {
+constexpr struct {
+    CabinetControl control;
+    uint32_t pad;
+    const char* key;
+} kCabinetDefaults[] = {{kCabLeft, host::kPadLSLeft, "Left"}, {kCabRight, host::kPadLSRight, "Right"},
+                        {kCabDown, host::kPadLSDown, "Down"}, {kCabUp, host::kPadLSUp, "Up"},
+                        {kCabAccelerator, host::kPadRT, "X"}, {kCabBrake, host::kPadLT, "Z"},
+                        {kCabPaddleLeft, host::kPadLB, "A"},  {kCabPaddleRight, host::kPadRB, "S"},
+                        {kCabBoost, host::kPadA, "Space"},    {kCabStart, host::kPadStart, "Return"},
+                        {kCabView1, host::kPadUp, "1"},       {kCabView2, host::kPadDown, "2"},
+                        {kCabView3, host::kPadLeft, "3"},     {kCabView4, host::kPadRight, "4"},
+                        {kCabCoin, host::kPadBack, "5"},      {kCabService, 0, "9"},
+                        {kCabTest, 0, "F2"},                  {kCabCard, host::kPadY, "C"}};
+// The buttons of an Inputs, so that they can be gone through.
+constexpr bool triforce::Inputs::* kCabinetButtons[] = {&triforce::Inputs::paddle_left, &triforce::Inputs::paddle_right, &triforce::Inputs::boost,
+                                                        &triforce::Inputs::start,       &triforce::Inputs::coin,         &triforce::Inputs::service,
+                                                        &triforce::Inputs::test,        &triforce::Inputs::card};
+void press_too(triforce::Inputs& into, const triforce::Inputs& from) {
+    for (const auto button : kCabinetButtons) into.*button = into.*button || from.*button;
+    for (size_t i = 0; i < into.view.size(); ++i) into.view[i] = into.view[i] || from.view[i];
+}
+std::mutex g_cabinet_lock;
+triforce::Inputs g_cabinet, g_cabinet_pressed;  // under it: as it is now; what was pressed since the game looked
+}  // namespace
+
+triforce::Inputs wire_cabinet(triforce::Inputs in, const CabinetWiring& wiring) {
+    if (wiring.reverse_steering) in.steering = -in.steering;
+    if (wiring.swap_paddles) std::swap(in.paddle_left, in.paddle_right);
+    if (wiring.swap_pedals) std::swap(in.accelerator, in.brake);
+    return in;
+}
+
+CabinetControls cabinet_controls(const std::function<int(const char*)>& key_code) {
+    CabinetControls out;
+    for (const auto& d : kCabinetDefaults) {
+        if (d.pad) out.controls[d.control].push_back({Binding::kPad, d.pad, -1});
+        if (const int key = key_code ? key_code(d.key) : -1; key >= 0) out.controls[d.control].push_back({Binding::kKey, 0, key});
+    }
+    return out;
+}
+
+triforce::Inputs map_cabinet(const CabinetControls& bound, const host::PadState& pad, const KeySource& keys, unsigned stick_deadzone,
+                             double seconds, CabinetRamp& ramp) {
+    float lx = pad.lx, ly = pad.ly, rx = pad.rx, ry = pad.ry;
+    host::stick_deadzone(lx, ly, stick_deadzone);
+    host::stick_deadzone(rx, ry, stick_deadzone);
+    // How far a control is pressed by the controller, and whether a key holds it.
+    const auto by_pad = [&](CabinetControl c) {
+        float most = 0.0f;
+        for (const BoundInput& in : bound.controls[c])
+            if (in.kind == Binding::kPad && pad.connected) most = std::max(most, pad_amount(in.pad, pad, lx, ly, rx, ry));
+        return std::min(most, 1.0f);
+    };
+    const auto by_key = [&](CabinetControl c) {
+        return std::any_of(bound.controls[c].begin(), bound.controls[c].end(), [&](const BoundInput& in) {
+            return in.kind == Binding::kMouse ? keys.mouse : in.kind == Binding::kKey && keys.key_down && in.key >= 0 && keys.key_down(in.key);
+        });
+    };
+    const auto pedal = [&](CabinetControl c) { return by_key(c) ? 1.0f : by_pad(c); };
+    const auto button = [&](CabinetControl c) { return by_key(c) || by_pad(c) >= 0.5f; };
+    const float step = float(std::clamp(seconds, 0.0, 1.0) / 0.15);
+    const auto axis = [&](CabinetControl less, CabinetControl more, float& at) {
+        const float to = float(by_key(more)) - float(by_key(less));
+        at = at < to ? std::min(at + step, to) : std::max(at - step, to);
+        return std::clamp(at + by_pad(more) - by_pad(less), -1.0f, 1.0f);
+    };
+    triforce::Inputs in;
+    in.steering = axis(kCabLeft, kCabRight, ramp.steering);
+    in.pitch = axis(kCabDown, kCabUp, ramp.pitch);
+    in.accelerator = pedal(kCabAccelerator);
+    in.brake = pedal(kCabBrake);
+    in.paddle_left = button(kCabPaddleLeft);
+    in.paddle_right = button(kCabPaddleRight);
+    in.boost = button(kCabBoost);
+    in.start = button(kCabStart);
+    in.view = {button(kCabView1), button(kCabView2), button(kCabView3), button(kCabView4)};
+    in.coin = button(kCabCoin);
+    in.service = button(kCabService);
+    in.test = button(kCabTest);
+    in.card = button(kCabCard);
+    return in;
+}
+
+triforce::Inputs cabinet_from_pad(const GcPad& p) {
+    triforce::Inputs in;
+    if (!p.connected) return in;
+    const auto held = [&](uint16_t bit) { return (p.buttons & bit) != 0; };
+    const auto stick = [](int8_t v) {
+        const float far = float(std::clamp(std::abs(int{v}) - kGcStickDead, 0, kGcStickFull - kGcStickDead)) / float(kGcStickFull - kGcStickDead);
+        return v < 0 ? -far : far;
+    };
+    const auto trigger = [](uint8_t v) {
+        return float(std::clamp(int{v} - kGcTriggerDead, 0, kGcTriggerFull - kGcTriggerDead)) / float(kGcTriggerFull - kGcTriggerDead);
+    };
+    constexpr int kFar = 60;  // the C stick pushed well over
+    in.steering = stick(p.stick_x);
+    in.pitch = stick(p.stick_y);
+    in.accelerator = held(kGcR) ? 1.0f : trigger(p.r);
+    in.brake = held(kGcL) ? 1.0f : trigger(p.l);
+    in.paddle_left = p.c_x <= -kFar;
+    in.paddle_right = p.c_x >= kFar;
+    in.boost = held(kGcA);
+    in.start = held(kGcStart);
+    in.view = {held(kGcUp), held(kGcDown), held(kGcLeft), held(kGcRight)};
+    in.test = held(kGcZ) && p.c_y >= kFar;
+    in.coin = held(kGcZ) && !in.test;
+    in.card = held(kGcY);
+    return in;
+}
+
+triforce::Inputs merge_cabinet(const triforce::Inputs& a, const triforce::Inputs& b) {
+    const auto further = [](float x, float y) { return std::abs(x) >= std::abs(y) ? x : y; };
+    triforce::Inputs out = a;
+    out.steering = further(a.steering, b.steering);
+    out.pitch = further(a.pitch, b.pitch);
+    out.accelerator = std::max(a.accelerator, b.accelerator);
+    out.brake = std::max(a.brake, b.brake);
+    press_too(out, b);
+    return out;
+}
+
+void set_cabinet(const triforce::Inputs& in) {
+    const std::lock_guard l(g_cabinet_lock);
+    g_cabinet = in;
+    press_too(g_cabinet_pressed, in);
+}
+triforce::Inputs cabinet_inputs() {
+    const std::lock_guard l(g_cabinet_lock);
+    triforce::Inputs out = g_cabinet;
+    press_too(out, g_cabinet_pressed);
+    g_cabinet_pressed = {};
+    return wire_cabinet(out, kCabinetWiring);
+}
+
+bool parse_input_script(const std::string& text, std::vector<ScriptStep>& out, std::string& error) {
+    static constexpr struct {
+        const char* name;
+        uint16_t bit;
+    } kNames[] = {{"A", kGcA}, {"B", kGcB}, {"X", kGcX}, {"Y", kGcY}, {"Z", kGcZ}, {"L", kGcL}, {"R", kGcR}, {"Start", kGcStart},
+                  {"Up", kGcUp}, {"Down", kGcDown}, {"Left", kGcLeft}, {"Right", kGcRight}};
+    if (text.find('\0') != std::string::npos) {
+        error = "input script contains an embedded NUL";
+        return false;
+    }
+    std::vector<ScriptStep> parsed;
+    size_t at = 0;
+    int mark = -1;  // the last Mark read
+    while (at < text.size()) {
+        const size_t end = std::min(text.find(',', at), text.size());
+        // (Spaces around an item are allowed: "Start@12, A@14" was refused, its second item " A".)
+        const std::string item(qilin::rt::trim_number(std::string_view(text).substr(at, end - at)));
+        at = end + 1;
+        if (item.empty()) continue;
+        const auto fail = [&](const char* why) {
+            error = "\"" + item + "\": " + why;
+            return false;
+        };
+        const size_t sep = item.find('@');
+        if (sep == std::string::npos || sep == 0) return fail("expected what@seconds");
+        ScriptStep step;
+        char* rest = nullptr;
+        step.at = std::strtod(item.c_str() + sep + 1, &rest);
+        if (rest == item.c_str() + sep + 1 || !std::isfinite(step.at) || step.at < 0) return fail("expected a time in seconds after @");
+        if (*rest == '+') {
+            const char* from = rest + 1;
+            step.duration = std::strtod(from, &rest);
+            if (rest == from || !std::isfinite(step.duration) || step.duration <= 0) return fail("expected a duration in seconds after +");
+        }
+        // A repeat: *n/gap, n presses `gap` seconds apart, the first at the time given.
+        unsigned repeats = 1;
+        double gap = 0;
+        if (*rest == '*') {
+            const char* from = rest + 1;
+            const long n = std::strtol(from, &rest, 10);
+            if (rest == from || n < 1 || n > 10000 || *rest != '/') return fail("a repeat is *count/seconds apart");
+            from = rest + 1;
+            gap = std::strtod(from, &rest);
+            if (rest == from || !std::isfinite(gap) || gap <= 0) return fail("a repeat is *count/seconds apart");
+            repeats = unsigned(n);
+        }
+        if (*rest) return fail("unexpected text after the time");
+        if (!std::isfinite(step.at + (repeats - 1) * gap + step.duration)) return fail("the last press must end at a finite time");
+        const std::string what = item.substr(0, sep);
+        // A whole number in a range, from `from` up to a ':' or the end.
+        const auto number = [&](size_t from, long lo, long hi, long& value, size_t& next) {
+            char* stop = nullptr;
+            if (from >= what.size()) return false;
+            value = std::strtol(what.c_str() + from, &stop, 10);
+            next = size_t(stop - what.c_str());
+            return stop != what.c_str() + from && value >= lo && value <= hi;
+        };
+        const size_t colon = what.find(':');
+        const std::string head = what.substr(0, colon);
+        if (head == "Mark" || head == "Poke") {
+            const std::string_view rest_text = std::string_view(what).substr(colon == what.npos ? what.size() : colon + 1);
+            const size_t eq = rest_text.find('=');
+            constexpr auto syntax = "a mark is Mark:address=value or Mark:address!=value, a poke Poke:address=value, in hexadecimal";
+            if (eq == rest_text.npos) return fail(syntax);
+            const bool unequal = head == "Mark" && eq > 0 && rest_text[eq - 1] == '!';
+            auto path = rest_text.substr(0, unequal ? eq - 1 : eq);
+            auto next = path.find('>');
+            const auto address = qilin::rt::parse_integer<uint32_t>(path.substr(0, next), 16);
+            const auto value = qilin::rt::parse_hex_offset(rest_text.substr(eq + 1));
+            if (!address || !value) return fail(syntax);
+            step.mark_address = *address;
+            // A mark's address may go on through pointers (as AVF_WATCH): 807372F8>10 is the word 0x10
+            // past where the word at 807372F8 points.
+            while (next != path.npos) {
+                if (head != "Mark" || step.mark_depth == std::size(step.mark_offsets))
+                    return fail("only a mark can follow pointers with >offset, up to 3");
+                path.remove_prefix(next + 1);
+                next = path.find('>');
+                const auto offset = qilin::rt::parse_hex_offset(path.substr(0, next));
+                if (!offset) return fail("a mark's pointer offsets must be hexadecimal");
+                step.mark_offsets[step.mark_depth++] = *offset;
+            }
+            step.mark_value = *value;
+            (head == "Mark" ? step.mark : step.poke) = true;
+            step.mark_unequal = unequal;
+            step.duration = 0;
+        } else if (head == "Walk") {
+            long deg = 0, n = 100;
+            size_t next = 0;
+            if (!number(colon + 1, -360, 360, deg, next) || (next != what.size() && (what[next] != ':' || !number(next + 1, 0, 127, n, next) ||
+                                                                                      next != what.size())))
+                return fail("a walk is Walk:degrees or Walk:degrees:how-far, -360 to 360 and 0 to 127");
+            step.walk = true;
+            step.yaw = float(deg) * 0.017453292f;
+            step.x = int8_t(n);
+        } else if (head == "Goto") {
+            long gx = 0, gz = 0, r = 15;
+            size_t next = 0;
+            if (!number(colon + 1, -100000, 100000, gx, next) || next >= what.size() || what[next] != ':' ||
+                !number(next + 1, -100000, 100000, gz, next) ||
+                (next != what.size() && (what[next] != ':' || !number(next + 1, 1, 100000, r, next) || next != what.size())))
+                return fail("a goto is Goto:x:z or Goto:x:z:within, whole numbers");
+            step.go = true;
+            step.to[0] = float(gx), step.to[1] = float(gz), step.near = float(r);
+        } else if (what == "Reset") {
+            step.reset = true;
+        } else if (colon == std::string::npos) {
+            for (const auto& n : kNames)
+                if (what == n.name) step.buttons = n.bit;
+            if (!step.buttons) return fail("isn't a button (A B X Y Z L R Start Up Down Left Right), Stick:x:y, C:x:y, LT:n, RT:n, Walk:deg, Goto:x:z, Mark:address=value, Poke:address=value or Reset");
+        } else if (head == "Stick" || head == "C") {
+            long x = 0, y = 0;
+            size_t next = 0;
+            if (!number(colon + 1, -128, 127, x, next) || next >= what.size() || what[next] != ':' ||
+                !number(next + 1, -128, 127, y, next) || next != what.size())
+                return fail("a stick is Stick:x:y or C:x:y, each from -128 to 127");
+            (head == "C" ? step.c : step.stick) = true;
+            step.x = int8_t(x), step.y = int8_t(y);
+        } else if (head == "LT" || head == "RT") {
+            long n = 0;
+            size_t next = 0;
+            if (!number(colon + 1, 0, 255, n, next) || next != what.size()) return fail("a trigger is LT:n or RT:n, from 0 to 255");
+            (head == "LT" ? step.lt : step.rt) = true;
+            step.trigger = uint8_t(n);
+        } else {
+            return fail("isn't a button (A B X Y Z L R Start Up Down Left Right), Stick:x:y, C:x:y, LT:n, RT:n, Walk:deg, Goto:x:z, Mark:address=value, Poke:address=value or Reset");
+        }
+        step.after = mark;  // (a Mark's own time counts from the Mark before it)
+        if (step.mark) {
+            if (repeats != 1) return fail("a mark can't repeat");
+            mark = int(parsed.size());
+        }
+        const double first = step.at;
+        for (unsigned i = 0; i < repeats; ++i) {
+            const double start = std::fma(double(i), gap, first);
+            if (!std::isfinite(start) || (i != 0 && start <= step.at))
+                return fail("repeat times must be finite and strictly increasing");
+            if (step.duration != 0.0 && !qilin::input::valid_press_interval(start, step.duration))
+                return fail("the press must end at a finite time after it starts");
+            step.at = start;
+            parsed.push_back(step);
+        }
+    }
+    out = std::move(parsed);
+    error.clear();
+    return true;
+}
+
+namespace {
+// When a step starts, its Mark's time added; false while its Mark hasn't come.
+bool step_start(const std::vector<ScriptStep>& script, const ScriptStep& s, double& start) {
+    start = s.at;
+    if (s.after < 0) return std::isfinite(start);
+    const size_t index = static_cast<size_t>(s.after);
+    if (index >= script.size() || !script[index].mark) return false;
+    const double came = script[index].came;
+    start += came;
+    return came >= 0 && std::isfinite(start);
+}
+}  // namespace
+
+bool update_script_marks(std::vector<ScriptStep>& script, double now, uint32_t (*peek)(uint32_t), void (*poke)(uint32_t, uint32_t)) {
+    if (!std::isfinite(now)) return false;
+    bool any = false;
+    for (ScriptStep& s : script) {
+        double start;
+        if (!(s.mark ? peek != nullptr : s.poke && poke) || s.came >= 0 || !step_start(script, s, start) || now < start) continue;
+        if (s.poke) poke(s.mark_address, s.mark_value), s.came = now, any = true;
+        else {
+            uint32_t a = s.mark_address;
+            for (uint8_t i = 0; i < s.mark_depth; ++i) a = peek(a) + s.mark_offsets[i];  // (peek reads a wild address as 0)
+            if ((peek(a) != s.mark_value) == s.mark_unequal) s.came = now, any = true;
+        }
+    }
+    return any;
+}
+
+void apply_input_script(const std::vector<ScriptStep>& script, double now, GcPad& pad, const ScriptWorld* world) {
+    // A direction in the world (x, z, normalised) against the camera's: ahead is the heading,
+    // right is it turned a quarter clockwise seen from above (y up, x right, z toward the viewer).
+    const auto steer = [&](float dx, float dz, float how_far) {
+        const float* h = world->heading;
+        const float ahead = dx * h[0] + dz * h[1], right = dz * h[0] - dx * h[1];
+        if (!std::isfinite(ahead) || !std::isfinite(right)) return;
+        pad.stick_x = int8_t(std::lround(std::clamp(right * how_far, -128.0f, 127.0f)));
+        pad.stick_y = int8_t(std::lround(std::clamp(ahead * how_far, -128.0f, 127.0f)));
+    };
+    uint16_t scripted_buttons = 0;
+    for (const ScriptStep& s : script) {
+        double start;
+        if (!step_start(script, s, start) || !(now >= start && now < start + s.duration)) continue;
+        scripted_buttons |= s.buttons;
+        if (s.stick) pad.stick_x = s.x, pad.stick_y = s.y;
+        if (s.walk && world && world->camera) steer(std::sin(s.yaw), std::cos(s.yaw), float(s.x));
+        if (s.go && world && world->camera && world->player) {
+            const double dx = double{s.to[0]} - world->at[0], dz = double{s.to[1]} - world->at[1];
+            const double d = std::hypot(dx, dz);
+            if (std::isfinite(d) && d > std::max(0.0f, s.near))
+                steer(static_cast<float>(dx / d), static_cast<float>(dz / d), 100.0f);
+        }
+        if (s.c) pad.c_x = s.x, pad.c_y = s.y;
+        if (s.lt) pad.l = s.trigger;
+        if (s.rt) pad.r = s.trigger;
+    }
+    pad.buttons |= scripted_buttons;
+    // A scripted trigger click uses full travel even when a partial pull overlaps it.
+    if (scripted_buttons & kGcL) pad.l = 255;
+    if (scripted_buttons & kGcR) pad.r = 255;
+}
+
+bool script_reset(const std::vector<ScriptStep>& script, double now) {
+    for (const ScriptStep& s : script) {
+        double start;
+        if (s.reset && step_start(script, s, start) && now >= start && now < start + s.duration) return true;
+    }
+    return false;
+}
+
+bool reset_held(const std::vector<BoundInput>& bound, const host::PadState* pads, unsigned count, const KeySource& keys) {
+    for (const BoundInput& in : bound) {
+        if (in.kind == Binding::kMouse && keys.mouse) return true;
+        if (in.kind == Binding::kKey && keys.key_down && in.key >= 0 && keys.key_down(in.key)) return true;
+        if (in.kind == Binding::kPad)
+            for (unsigned p = 0; p < count; ++p)
+                if (pads[p].connected && (pads[p].buttons & in.pad)) return true;
+    }
+    return false;
+}
+
+}  // namespace avf

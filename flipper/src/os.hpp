@@ -1,0 +1,199 @@
+// What the replacements share: the interrupt model and calls into guest code.
+//
+// The guest's interrupt handlers (a DVD read finishing, an alarm, the
+// retrace) run its callbacks on whichever thread was interrupted, with
+// interrupts off. Here, completions are queued and delivered at safe points:
+// whenever the guest enables interrupts, and inside every replacement that
+// waits or polls. Only replaced calls can see a delivery, and each one is
+// entered with the guest's registers written back, which makes a delivery the
+// same as an interrupt arriving at that instruction.
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <string_view>
+#include <vector>
+
+#include "qilin/rt/system.hpp"
+
+namespace avf {
+
+// What the SDKs the games link lay out or start differently (all else the natives touch is at
+// the same offsets in the four: the code of each was compared). One row per build, in os.cpp.
+struct SdkFacts {
+    std::string_view disc_id;
+    uint32_t thread_size;     // an OSThread, in bytes: what OSCreateThread may write
+    uint32_t error_handlers;  // __OSErrorTable's entries: a 17th is the floating-point one
+    // OSInit leaves the arena as it finds it and doesn't start the disc drive (the game calls
+    // DVDInit itself), or clears the arena and starts it.
+    bool init_starts_drive;
+};
+const SdkFacts& sdk();  // the running build's; stops for a build without a row
+
+// Run just before the program ends without destructors (the game leaving,
+// a reset, the window closing): main.cpp saves the pipeline cache there.
+inline void (*g_before_exit)() = nullptr;
+// The same for the sound dump (AVF_AUDIO_DUMP, dsp_trace.cpp): its WAV header finished, as the
+// atexit it registered never runs past std::_Exit (up to 5 s of sound were left out of the header).
+inline void (*g_before_exit_audio)() = nullptr;
+inline void before_exit() {
+    if (g_before_exit) g_before_exit();
+    if (g_before_exit_audio) g_before_exit_audio();
+}
+// Run as the program starts itself again (restart.cpp), after before_exit: main.cpp lets go of
+// the data folder's lock there, which the new process waits for.
+inline void (*g_before_restart)() = nullptr;
+
+// The refresh of the display the window is on, in Hz (0 when unknown or
+// without vsync), and whether the retraces are locked to it: for the F3 overlay.
+inline std::atomic<double> g_display_hz{0};
+
+// Queue an interrupt's work; it runs with interrupts off, at the next safe point.
+void post_interrupt(std::function<void(qilin::rt::Cpu&)> work);
+// A source of timed interrupts (the retrace, alarms): `poll` is called at
+// every safe point to post whatever has come due by the host clock;
+// `deadline` says when the next one is due (UINT64_MAX: none), so a wait with
+// every thread blocked knows how long to sleep. `exact`: with every thread
+// blocked, its deadline is met to within tens of microseconds (idle_sleep's
+// on_time: the retrace that paces frames, the game's alarms); the others (a
+// DMA's end, a sample of the pads) may then come as late as the OS's timer
+// slack, which spares a core the yielding before each. (A lifted loop polling
+// the hardware, poll_loop, meets every deadline on time: it may be timing it.)
+void add_timer_source(std::function<void()> poll, std::function<uint64_t()> deadline, bool exact = false);
+uint64_t next_timer_deadline();
+uint64_t next_timer_deadline(bool& exact);  // and whether the soonest is an exact one's
+// (It also publishes that deadline to the poll clock: start_poll_clock.)
+// Sleep up to `ns` while every guest thread waits, or until another host
+// thread calls wake_idle because it has something for a timer source to
+// post (the GPU thread, reaching a draw-done command). `on_time`: the end is a
+// timer's deadline (a retrace), so it is met to within tens of microseconds:
+// the OS sleeps until shortly before it, and the rest is spent yielding.
+// Otherwise the end is only an upper bound and the OS's timer slack is fine.
+void idle_sleep(uint64_t ns, bool on_time = true);
+void wake_idle();
+// The time spent in idle_sleep so far (the guest with nothing to run), for the report: the rest is work.
+uint64_t idle_time_ns();
+// Of that, the time spent yielding just before exact deadlines (a core kept busy), for the report.
+uint64_t idle_spin_ns();
+
+// Called when the guest writes WPAR (PPCMtwpar), which resets the write-gather
+// pipe; the GPU (gpu.cpp) installs it.
+void on_wpar_write(void (*reset)());
+// The guest's time base: 40.5 MHz (a quarter of the bus clock), counted from
+// 1 January 2000, 00:00 local time as on the console, less the time the game
+// spent paused and the stretches the host didn't run it (asleep, stopped in a
+// debugger): guest_clock.hpp.
+uint64_t time_base();
+// A time-base value as the steady clock's (ns since its epoch): what the guest's timers mean on the host.
+uint64_t steady_ns_at(uint64_t time_base_value);
+// Tests only (AVF_SPEED, runs without a window or sound): the guest's clock
+// runs `speed` times the host's, and every wait for a guest deadline is that
+// much shorter, so a scripted run reaches a stage sooner. The game sees the
+// same frames; only the host does their work faster than real time. Set
+// before the clock is first read (the boot).
+void set_clock_speed(double speed);
+// Whether a component cable is plugged in (VIGetDTVStatus): always, as progressive scan is
+// always on (vi.cpp, ask_progressive).
+inline std::atomic<bool> g_component_cable{true};
+// SRAM's sound mode once the game itself changed it (OSSetSoundMode): 0 or 1 once it has, -1
+// otherwise. The main loop takes it (exchange with -1) and writes it to the settings file, as the
+// console keeps it in SRAM.
+inline std::atomic<int> g_game_set_stereo{-1};
+// The same for SRAM's EuRGB60 flag (OSSetEuRgb60Mode: a PAL build's 50 or 60 Hz).
+inline std::atomic<int> g_game_set_eurgb60{-1};
+// The console's reset switch, held or not: the host sets it; the game reads
+// it through OSGetResetSwitchState.
+inline std::atomic<bool> g_reset_button{false};
+
+// Pausing the game for the settings menu. The main thread asks; the guest's
+// running thread parks at the next retrace (vi.cpp), and since only one
+// guest thread runs at a time the whole game stands still. The time base
+// stops while it's parked, so its clock, alarms and audio go on from where
+// they were.
+void request_pause(bool on);
+// The same for the app in the background (iPadOS: main.cpp), a reason of its
+// own: the game stays parked until neither asks.
+void request_background_pause(bool on);
+bool game_parked();
+// The guest's clock stands still from hold_clock (true) to release_clock, both on the guest's
+// thread, while it waits for our own side to catch up. False: already standing still, or a pause
+// is asked for (pause_asked: end the wait then, so that the game can park).
+bool hold_clock();
+void release_clock();
+bool pause_asked();
+void park_if_requested();  // the guest's thread, at each retrace
+// Days since 1970-01-01 of a Gregorian date, and back.
+int64_t days_from_civil(int64_t y, unsigned m, unsigned d);
+void civil_from_days(int64_t days, int64_t& y, unsigned& m, unsigned& d);
+
+// Start the program again with its original command line (the game's reset).
+// main sets it up; it doesn't return.
+void set_command_line(int argc, char** argv);
+[[noreturn]] void restart_program();
+// What a restart the game chose hands to the program started next, as the console's memory and
+// reset register keep it over a reset: OSGetResetCode's answer, and the bytes the game asked to
+// be kept (OSSetSaveRegion). Set just before restart_program; read once, at the start (a start
+// by the player, or by the menu, finds none: a cold boot). Kept where the program starts itself
+// again; the iPad's and Android's apps can't hand it on, so theirs is always a cold boot.
+struct ResetHandover {
+    uint32_t code = 0;          // 0: a cold boot
+    uint32_t region_start = 0;  // the kept bytes' guest address; 0: none
+    std::vector<uint8_t> region;
+};
+void hand_over_reset(const ResetHandover& h);
+const ResetHandover& reset_handover();
+inline constexpr uint64_t kTimerHz = 40500000;
+// A safe point: run what's queued if interrupts are on, then switch threads
+// if that woke one of higher priority (threads.cpp).
+void deliver_interrupts(qilin::rt::Cpu& c);
+// The same with interrupts taken as on, without switching: for the wait loop
+// that runs while every thread is blocked. True if anything ran.
+bool deliver_interrupts_idle(qilin::rt::Cpu& c);
+bool has_pending_interrupts();
+// The back edge of a lifted poll loop (rt::set_idle): deliver what's due, or
+// sleep until the next timed event (a millisecond at most).
+void poll_loop(qilin::rt::Cpu& c);
+// A status the game polls (DVDGetDriveStatus, DVDGetCommandBlockStatus): a safe
+// point, and where the same caller asks the same again within a millisecond (`what`:
+// the block asked about, or 0), a loop of the game's own waiting on it: poll_loop's
+// wait then, not a spin.
+void status_poll(qilin::rt::Cpu& c, uint32_t what = 0);
+// The back edge of any other lifted loop, when rt::g_poll_due is set
+// (rt::set_poll): a safe point like the others, so a loop that calls nothing
+// (a file being decompressed, a movie frame decoded) can't hold the sound's
+// interrupt back. start_poll_clock's thread sets the flag when the next timer
+// deadline the guest's thread published (next_timer_deadline publishes it)
+// has come, every millisecond while it stays due undelivered, and 4 ms after
+// the last publication in case a timer was set since; AVF_POLL=ms sets it
+// every millisecond instead, AVF_POLL=0 never.
+void poll_point(qilin::rt::Cpu& c);
+// A timer due at `t` was just set (an alarm): the poll clock hears of it now
+// if it's sooner than what it waits for.
+void note_deadline(uint64_t t);
+uint64_t poll_point_count();  // how many times it has run (the report's)
+uint64_t poll_clock_count();  // how many times the clock has set the flag
+void start_poll_clock();
+bool interrupts_enabled();
+uint32_t interrupt_mask();  // the OS's: bit 31-n set masks interrupt n
+void set_interrupts_enabled(bool on);  // a thread switch restores the new thread's
+bool in_interrupt();                   // inside an interrupt's work
+
+// Raise OS interrupt `n` (__OS_INTERRUPT_*, listed in os.cpp: 5 audio DMA,
+// 6 ARAM, 7 DSP, 9-16 EXI, 17 CP, 18 PE token, 19 PE finish, 20 SI ...): its
+// registered handler runs as an interrupt, if unmasked; a masked one is held
+// until the OS unmasks it.
+void raise_interrupt(uint32_t n);
+// Inside an interrupt's work: run OS interrupt `n`'s handler now. False if
+// the OS has it masked (nothing ran). For level-triggered sources (the DSP).
+bool call_interrupt_handler(qilin::rt::Cpu& c, uint32_t n);
+
+// threads.cpp: after an interrupt's work, switch if it readied a thread of
+// higher priority than the one running.
+void preempt(qilin::rt::Cpu& c);
+
+// Call guest function `fn` with r3, r4 as if from an interrupt: on a fresh
+// frame below the current stack, with every register restored afterwards.
+void guest_callback(qilin::rt::Cpu& c, uint32_t fn, uint32_t a0, uint32_t a1);
+
+}  // namespace avf

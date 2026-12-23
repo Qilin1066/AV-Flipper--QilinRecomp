@@ -1,0 +1,263 @@
+// Between the game and the devices: the few library functions of F-Zero AX through which
+// everything arcade goes. The library above them (its packets, records and state machines) stays
+// the game's own.
+#include "triforce/triforce.hpp"
+
+#include <algorithm>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <system_error>
+#include <vector>
+
+#include "os.hpp"
+#include "qilin/rt/file.hpp"
+#include "triforce/host_ram.hpp"
+
+namespace avf {
+namespace rt = qilin::rt;
+using rt::Cpu;
+
+namespace triforce {
+namespace {
+
+constexpr std::size_t kBackupBytes = 0x10000;  // what its sixteen-bit addresses reach
+// The end of the media board's memory, which the game keeps its rankings in, and where this one
+// says it is.
+constexpr std::size_t kMediaBytes = 0x300000;
+constexpr uint32_t kMediaBase = 0x0F000000;
+
+struct Cabinet {
+    std::mutex mutex;
+    Baseboard board;
+    HostRam backup, media;
+    std::filesystem::path card_file;
+    Inputs (*source)() = nullptr;
+    Outputs outputs;
+    bool card_was_down = false;
+    bool busy = false;  // an exchange whose end the game hasn't been told (its thread only)
+};
+Cabinet& cabinet() {
+    static Cabinet it;
+    return it;
+}
+
+// A guest range in main memory, for `bytes` bytes.
+uint8_t* guest_range(Cpu& c, uint32_t address, uint32_t bytes, const char* what) {
+    const uint32_t at = address & 0x3FFFFFFF;
+    if (address < 0x80000000u || at >= 0x01800000u || bytes > 0x01800000u - at)
+        rt::fatal(&c, "%s: %u bytes at %08X are not in memory", what, bytes, address);
+    return rt::guest_ptr(address);
+}
+
+// The player's card back as its file. A card the machine sold doesn't replace the one there:
+// that one moves aside, under the first free number.
+bool store_card(const std::filesystem::path& file, const LicenceCard& card, bool is_new) {
+    std::error_code ec;
+    if (is_new && std::filesystem::exists(file, ec)) {
+        for (int n = 1; n < 1000; ++n) {
+            std::filesystem::path aside = file.parent_path() / ("licence-card-" + std::to_string(n) + ".bin");
+            if (std::filesystem::exists(aside, ec)) continue;
+            if (!ec) rt::rename_file(file, aside, ec);
+            break;
+        }
+        if (ec || std::filesystem::exists(file, ec)) {
+            rt::log("arcade card: the old licence card couldn't be moved aside, so the new one wasn't saved");
+            return false;
+        }
+    }
+    const std::vector<uint8_t> bytes = card_to_bytes(card);
+    if (rt::write_file_atomically(file, {reinterpret_cast<const char*>(bytes.data()), bytes.size()}, &ec)) return true;
+    rt::log("arcade card: the licence card couldn't be saved (%s)", ec.message().c_str());
+    return false;
+}
+
+// The card button: take the card in the mouth, or put the player's own there.
+void use_card(Cabinet& cab) {
+    CardReader& reader = cab.board.card_reader();
+    const bool is_new = reader.card_is_new();
+    if (const auto card = reader.take()) {
+        store_card(cab.card_file, *card, is_new);
+        return;
+    }
+    std::string bytes;
+    if (!rt::read_file(cab.card_file, bytes)) return;  // (the player has none yet)
+    const auto card = card_from_bytes({reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()});
+    if (card) reader.insert(*card);
+    else rt::log("arcade card: licence-card.bin isn't a card; it is left alone");
+}
+
+// (channel, out, out bytes, in, in bytes, callback, delay) -> BOOL.
+void Transfer(Cpu& c) {
+    const uint32_t channel = c.r[3], out = c.r[4], out_bytes = c.r[5], in = c.r[6], in_bytes = c.r[7], callback = c.r[8];
+    Cabinet& cab = cabinet();
+    if (channel != 0) rt::fatal(&c, "SITransfer on channel %u: the arcade board is on channel 0 and nothing on the others", channel);
+    if (cab.busy) {
+        c.r[3] = 0;
+        return;
+    }
+    const uint8_t* const request = guest_range(c, out, out_bytes, "SITransfer");
+    uint8_t* const answer = guest_range(c, in, in_bytes, "SITransfer");
+    if (out_bytes == 1 && request[0] == 0 && in_bytes == Baseboard::kType.size()) {
+        std::copy(Baseboard::kType.begin(), Baseboard::kType.end(), answer);
+    } else if (out_bytes == kPacketBytes && in_bytes == kPacketBytes) {
+        Packet packet;
+        std::memcpy(packet.data(), request, packet.size());
+        const Inputs inputs = cab.source ? cab.source() : Inputs{};
+        std::string problem;
+        {
+            const std::scoped_lock lock(cab.mutex);
+            if (inputs.card && !cab.card_was_down) use_card(cab);
+            cab.card_was_down = inputs.card;
+            packet = cab.board.exchange(packet, inputs);
+            CardReader& reader = cab.board.card_reader();
+            const bool is_new = reader.card_is_new();
+            if (const auto card = reader.taken()) store_card(cab.card_file, *card, is_new);
+            cab.outputs = cab.board.outputs();
+            problem = cab.board.problem();
+        }
+        if (!problem.empty()) rt::fatal(&c, "%s", problem.c_str());
+        std::memcpy(answer, packet.data(), packet.size());
+    } else {
+        rt::fatal(&c, "SITransfer sends %u bytes (%02X...) for %u: not a packet the arcade board has", out_bytes,
+                  out_bytes ? request[0] : 0u, in_bytes);
+    }
+    cab.busy = true;
+    post_interrupt([callback, channel](Cpu& cpu) {
+        cabinet().busy = false;
+        if (callback) guest_callback(cpu, callback, channel, 0);  // 0: no error
+    });
+    c.r[3] = 1;
+}
+// (channel) -> BOOL. The game waits on it, so it is where the end of the exchange arrives.
+void Busy(Cpu& c) {
+    if (cabinet().busy) status_poll(c);
+    c.r[3] = cabinet().busy ? 1 : 0;
+}
+
+// (channel, device) -> BOOL: the board's EXI side is there.
+void Identify(Cpu& c) {
+    if (c.r[3] != 0 || c.r[4] != 2) rt::fatal(&c, "the arcade board was looked for on EXI %u, device %u; it is on 0, device 2", c.r[3], c.r[4]);
+    c.r[3] = 1;
+}
+void backup(Cpu& c, uint32_t at, uint8_t* bytes, uint32_t n, bool write) {
+    HostRam& ram = cabinet().backup;
+    if (!ram.opened()) rt::fatal(&c, "the arcade board's backup memory was used before triforce::start");
+    if (!(write ? ram.write(at, bytes, n) : ram.read(at, bytes, n)))
+        rt::fatal(&c, "%u bytes at %X are outside the arcade board's backup memory", n, at);
+    c.r[3] = 1;
+}
+// (channel, device, address, buffer, bytes, async) -> BOOL. Done when it returns, either way.
+void BackupWrite(Cpu& c) { backup(c, c.r[5] & 0xFFFF, guest_range(c, c.r[6], c.r[7], "backup write"), c.r[7], true); }
+void BackupRead(Cpu& c) { backup(c, c.r[5] & 0xFFFF, guest_range(c, c.r[6], c.r[7], "backup read"), c.r[7], false); }
+// (channel, device, address, byte) and (channel, device, address, byte*) -> BOOL.
+void BackupWriteByte(Cpu& c) {
+    uint8_t b = static_cast<uint8_t>(c.r[6]);
+    backup(c, c.r[5] & 0xFFFF, &b, 1, true);
+}
+void BackupReadByte(Cpu& c) { backup(c, c.r[5] & 0xFFFF, guest_range(c, c.r[6], 1, "backup read"), 1, false); }
+void BackupWait(Cpu&) {}
+
+// The media board's interrupt: with no network board it never has one, so its mask is only taken.
+// (channel, device, command) -> BOOL.
+void MediaControl(Cpu& c) { c.r[3] = 1; }
+// (channel, device, command, buffer, bytes) -> BOOL: nothing pending, nothing masked.
+void MediaStatus(Cpu& c) {
+    std::memset(guest_range(c, c.r[6], c.r[7], "media status"), 0, c.r[7]);
+    c.r[3] = 1;
+}
+void MediaInterrupt(Cpu& c) { c.r[3] = 0; }  // (the handler before: none)
+
+// The media board's side of the drive library: the disc's identity, the first twelve bytes of
+// memory, kept at the start and put back before the console restarts.
+constexpr uint32_t kDiscId = 0x80000000;
+uint8_t g_disc_id[12];
+void MediaInit(Cpu&) { std::memcpy(g_disc_id, rt::guest_ptr(kDiscId), sizeof g_disc_id); }
+void MediaRestoreDiskID(Cpu&) { std::memcpy(rt::guest_ptr(kDiscId), g_disc_id, sizeof g_disc_id); }
+
+// The media board. Its type is 0, none, so the library's own start for it (which would send it a
+// program from the disc, and look for a network) ends at once; the memory the game keeps its
+// rankings in is answered here.
+void MediaType(Cpu& c) { c.r[3] = 0; }
+void MediaReady(Cpu& c) { c.r[3] = 1; }
+void MediaBase(Cpu& c) { c.r[3] = kMediaBase; }
+void media(Cpu& c, uint32_t at, uint32_t buffer, bool write) {
+    const uint32_t n = c.r[5];
+    uint8_t* const bytes = guest_range(c, buffer, n, "media board memory");
+    HostRam& ram = cabinet().media;
+    if (!ram.opened()) rt::fatal(&c, "the media board's memory was used before triforce::start");
+    if (at < kMediaBase || !(write ? ram.write(at - kMediaBase, bytes, n) : ram.read(at - kMediaBase, bytes, n)))
+        rt::fatal(&c, "%u bytes at %08X are outside the media board's ranking memory", n, at);
+}
+void MediaWrite(Cpu& c) { media(c, c.r[4], c.r[3], true); }   // (buffer, address, bytes)
+void MediaRead(Cpu& c) { media(c, c.r[3], c.r[4], false); }  // (address, buffer, bytes)
+// (block, argument) -> result: run a program in the board's memory, or go back to the disc. Asked
+// only as the game restarts itself, with no board: there is nothing to run.
+void MediaExecute(Cpu& c) { c.r[3] = 0; }
+// Anything else for the board goes through this.
+void MediaSend(Cpu& c) { rt::fatal(&c, "a write of %u bytes to the media board at %08X: only its ranking memory is there", c.r[5], c.r[6]); }
+
+constexpr rt::Provided kReplacements[] = {
+    {0x80191480, "SITransfer", Transfer},
+    {0x801904B4, "SIIsChanBusy", Busy},
+    {0x801ADB64, "arcade board: identify", Identify},
+    {0x801ADBD4, "arcade board: backup write byte", BackupWriteByte},
+    {0x801ADDD8, "arcade board: backup read byte", BackupReadByte},
+    {0x801ADFE4, "arcade board: backup write", BackupWrite},
+    {0x801AE2C0, "arcade board: backup read", BackupRead},
+    {0x801AE5DC, "arcade board: backup wait", BackupWait},
+    {0x801AE614, "media board: interrupt control", MediaControl},
+    {0x801AE730, "media board: interrupt status", MediaStatus},
+    {0x801AEA4C, "media board: interrupt handler", MediaInterrupt},
+    {0x80185238, "media_Init", MediaInit},
+    {0x801861CC, "media_RestoreDiskID", MediaRestoreDiskID},
+    {0x8018638C, "media_WriteAsync", MediaSend},
+    {0x801863F8, "media_Inquiry", MediaType},
+    {0x801864CC, "media_Execute", MediaExecute},
+    {0x801B6C24, "media board: memory write", MediaWrite},
+    {0x801B6D94, "media board: memory read", MediaRead},
+    {0x801BBC88, "media board: memory base", MediaBase},
+    {0x801BBCFC, "media board: ready", MediaReady},
+};
+
+}  // namespace
+
+void start(const std::filesystem::path& folder, Region region) {
+    Cabinet& cab = cabinet();
+    cab.board = Baseboard(region);
+    cab.card_file = folder / "licence-card.bin";
+    const auto open = [&](HostRam& ram, const char* name, std::size_t bytes) {
+        const std::string why = ram.open(folder / name, bytes);
+        if (!why.empty()) rt::fatal(nullptr, "%s in the data folder: %s", name, why.c_str());
+    };
+    open(cab.backup, "arcade-backup.bin", kBackupBytes);
+    open(cab.media, "arcade-rankings.bin", kMediaBytes);
+}
+
+bool flush() {
+    Cabinet& cab = cabinet();
+    bool ok = true;
+    {
+        const std::scoped_lock lock(cab.mutex);
+        CardReader& reader = cab.board.card_reader();
+        // The program ends with a card in the reader: the player has it back.
+        if (const auto card = reader.recall()) ok = store_card(cab.card_file, *card, reader.card_is_new());
+    }
+    if (cab.backup.opened()) ok = cab.backup.flush() && ok;
+    if (cab.media.opened()) ok = cab.media.flush() && ok;
+    return ok;
+}
+
+void set_input_source(Inputs (*source)()) { cabinet().source = source; }
+
+Outputs outputs() {
+    Cabinet& cab = cabinet();
+    const std::scoped_lock lock(cab.mutex);
+    return cab.outputs;
+}
+
+}  // namespace triforce
+
+std::span<const rt::Provided> triforce_replacements() { return triforce::kReplacements; }
+
+}  // namespace avf

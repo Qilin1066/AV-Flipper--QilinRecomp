@@ -1,0 +1,79 @@
+plugins { id 'com.android.application' }
+def deviceBuilder = providers.gradleProperty('qilinDeviceBuilder').orNull
+// The on-device builder (build-android-apk.sh) is one app for the four games, its game chosen
+// from the player's disc. A personal APK from a PC (build-apk.py) is one game's: qilinGame is its
+// name (its library, lib/lib<game>.a) and qilinTitle its title.
+def game = providers.gradleProperty('qilinGame').getOrElse('')
+def title = providers.gradleProperty('qilinTitle').getOrElse('AV-Flipper')
+if (deviceBuilder == null && !(game ==~ /[a-z0-9]+/))
+    throw new GradleException('no game chosen: give -PqilinGame=<game> (build-apk.py does)')
+android {
+    namespace 'io.github.qilin1066.avf'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+    ndkVersion '29.0.14206865'
+    if (providers.gradleProperty('qilinNdk').isPresent()) ndkPath providers.gradleProperty('qilinNdk').get()
+    defaultConfig {
+        applicationId deviceBuilder != null ? 'io.github.qilin1066.avf' : 'io.github.qilin1066.' + game
+        resValue 'string', 'app_name', title
+        resValue 'string', 'qilin_game', deviceBuilder == null ? game : ''
+        minSdk 33
+        targetSdk 35
+        // From the release's version, x.y.z as x*1000000 + y*1000 + z: each release
+        // installs over the one before it.
+        versionCode providers.gradleProperty('qilinVersionCode').getOrElse('1').toInteger()
+        versionName providers.gradleProperty('qilinVersion').getOrElse('development')
+        manifestPlaceholders = [qilinGameProcess: ':game']
+        // arm64-v8a for phones; x86_64 only for CI's self-test APK of the on-device builder,
+        // which the emulator runs natively
+        ndk { abiFilters providers.gradleProperty('qilinAbi').getOrElse('arm64-v8a') }
+        if (deviceBuilder == null) externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_STL=c++_static', '-DQILIN_GAME=' + game
+                // The Android plugin runs ninja without -j: a compile pool keeps
+                // to build-apk.py's --jobs (about 1.5 GB of RAM each).
+                if (providers.gradleProperty('qilinJobs').isPresent())
+                    arguments "-DCMAKE_JOB_POOLS=compile=${providers.gradleProperty('qilinJobs').get()}", '-DCMAKE_JOB_POOL_COMPILE=compile'
+                targets 'main'
+            }
+        }
+    }
+    if (deviceBuilder == null) {
+        externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.31.6' } }
+    } else {
+        defaultConfig.applicationIdSuffix '.device'
+        sourceSets.main.assets.srcDir rootProject.file("${deviceBuilder}/assets")
+        sourceSets.main.jniLibs.srcDir rootProject.file("${deviceBuilder}/jniLibs")
+        // The on-device builder's release key, the same for every release,
+        // from the environment CI sets from its secrets; without it the release APK is unsigned.
+        def keystore = System.getenv('QILIN_KEYSTORE')
+        if (keystore) {
+            signingConfigs {
+                release {
+                    storeFile file(keystore)
+                    storePassword System.getenv('QILIN_KEYSTORE_PASSWORD')
+                    keyAlias System.getenv('QILIN_KEY_ALIAS')
+                    keyPassword System.getenv('QILIN_KEY_PASSWORD')
+                }
+            }
+        }
+    }
+    buildFeatures { buildConfig true }
+    // Keep each player's existing local key, so updates preserve their app
+    // data. This is a non-debuggable personal build, never a shared APK/key.
+    buildTypes {
+        release {
+            debuggable false
+            minifyEnabled false
+            if (deviceBuilder == null) signingConfig signingConfigs.debug
+            else if (System.getenv('QILIN_KEYSTORE')) signingConfig signingConfigs.release
+        }
+    }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = deviceBuilder != null
+            if (deviceBuilder != null) keepDebugSymbols += ['**/*.so']
+        }
+    }
+}
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }

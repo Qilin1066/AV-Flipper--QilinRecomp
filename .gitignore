@@ -1,21 +1,53 @@
 /build/
 /build-*/
 /ROMs/
+/ROM/
 /local/
 /out/
+/generated/
+/qilin-data/
 /CMakeUserPresets.json
 __pycache__/
 /.pytest_cache/
 /Testing/
+/.vs/
 
-# Local disc images, archives, and extracted executables.
+# Disc images, archives, executables and the games' own files, in any case
+# (.github/scripts/check_no_game_data.py looks at what is inside, too).
 *.[iI][sS][oO]
 *.[gG][cC][mM]
 *.[rR][vV][zZ]
 *.[wW][iI][aA]
 *.[cC][iI][sS][oO]
 *.[gG][cC][zZ]
-*.[dD][oO][lL]
+*.[wW][bB][fF][sS]
+*.[nN][kK][iI][tT]
 *.[cC][hH][dD]
+*.[dD][oO][lL]
+*.[rR][eE][lL]
+*.[eE][lL][fF]
 *.[zZ][iI][pP]
 *.7[zZ]
+*.gci
+*.raw
+*.tpl
+*.gma
+*.lz
+*.ahx
+*.adx
+*.adp
+*.sfd
+*.dff
+*.log
+
+# The Android kit (tools/player-kit/android): personal APKs, keys, Gradle's and the NDK's files.
+*.apk
+*.aab
+*.keystore
+*.jks
+local.properties
+.gradle/
+.cxx/
+
+# Check controls' and performance.bat's reports from a source checkout (check-controls.ps1).
+/Hardware checks/

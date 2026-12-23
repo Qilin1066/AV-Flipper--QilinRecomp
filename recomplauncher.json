@@ -1,0 +1,397 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "AV-Flipper",
+  "repo": "Qilin1066/AV-Flipper--QilinRecomp",
+  "inputs": [
+    {
+      "id": "supermonkeyball",
+      "label": "Super Monkey Ball (GMBE8P, USA) - in development",
+      "help": "Your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia), or the folder you extracted the disc into (the one holding sys and files). Read on this computer; nothing is uploaded. Keep it for play and updates. The game is in development: it can be built, but isn't playable yet.",
+      "role": "disc",
+      "formats": [
+        {
+          "type": "folder"
+        },
+        {
+          "type": "file",
+          "extensions": [
+            "iso",
+            "gcm",
+            "ciso",
+            "gcz",
+            "rvz",
+            "wia"
+          ]
+        }
+      ],
+      "check": {
+        "ids": [
+          "GMBE8P"
+        ]
+      }
+    },
+    {
+      "id": "supermonkeyball2",
+      "label": "Super Monkey Ball 2 (GM2E8P, USA) - in development",
+      "help": "Your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia), or the folder you extracted the disc into (the one holding sys and files). Read on this computer; nothing is uploaded. Keep it for play and updates. The game is in development: it can be built, but isn't playable yet.",
+      "role": "disc",
+      "formats": [
+        {
+          "type": "folder"
+        },
+        {
+          "type": "file",
+          "extensions": [
+            "iso",
+            "gcm",
+            "ciso",
+            "gcz",
+            "rvz",
+            "wia"
+          ]
+        }
+      ],
+      "check": {
+        "ids": [
+          "GM2E8P"
+        ]
+      }
+    },
+    {
+      "id": "fzerogx",
+      "label": "F-Zero GX (GFZE01, USA) - in development",
+      "help": "Your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia), or the folder you extracted the disc into (the one holding sys and files). Read on this computer; nothing is uploaded. Keep it for play and updates. The game is in development: it can be built, but isn't playable yet.",
+      "role": "disc",
+      "formats": [
+        {
+          "type": "folder"
+        },
+        {
+          "type": "file",
+          "extensions": [
+            "iso",
+            "gcm",
+            "ciso",
+            "gcz",
+            "rvz",
+            "wia"
+          ]
+        }
+      ],
+      "check": {
+        "ids": [
+          "GFZE01"
+        ]
+      }
+    },
+    {
+      "id": "fzeroax",
+      "label": "F-Zero AX (GFZJ8P, Japan) - in development",
+      "help": "Your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia), or the folder you extracted the disc into (the one holding sys and files). Read on this computer; nothing is uploaded. Keep it for play and updates. The game is in development: it can be built, but isn't playable yet.",
+      "role": "disc",
+      "formats": [
+        {
+          "type": "folder"
+        },
+        {
+          "type": "file",
+          "extensions": [
+            "iso",
+            "gcm",
+            "ciso",
+            "gcz",
+            "rvz",
+            "wia"
+          ]
+        }
+      ],
+      "check": {
+        "ids": [
+          "GFZJ8P"
+        ]
+      }
+    }
+  ],
+  "start": {
+    "program": [
+      "Play AV-Flipper.exe",
+      "Play AV-Flipper",
+      "AV-Flipper.app"
+    ],
+    "args": [
+      "--recomplauncher-play",
+      "--save-env=AVF_SAVE_DIR"
+    ]
+  },
+  "prepare": {
+    "program": [
+      "Play AV-Flipper.exe",
+      "Play AV-Flipper",
+      "AV-Flipper.app"
+    ],
+    "args": [
+      "--recomplauncher-prepare",
+      "--save-env=AVF_SAVE_DIR",
+      "--disc=supermonkeyball:{input:supermonkeyball}",
+      "--disc=supermonkeyball2:{input:supermonkeyball2}",
+      "--disc=fzerogx:{input:fzerogx}",
+      "--disc=fzeroax:{input:fzeroax}"
+    ],
+    "label": "Build the recomp from your game files"
+  },
+  "config": [
+    {
+      "id": "supermonkeyball",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{data}/supermonkeyball/supermonkeyball.ini"
+        }
+      ]
+    },
+    {
+      "id": "supermonkeyball2",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{data}/supermonkeyball2/supermonkeyball2.ini"
+        }
+      ]
+    },
+    {
+      "id": "fzerogx",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{data}/fzerogx/fzerogx.ini"
+        }
+      ]
+    },
+    {
+      "id": "fzeroax",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{data}/fzeroax/fzeroax.ini"
+        }
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "id": "supermonkeyball_fullscreen",
+      "label": "Fullscreen",
+      "in": "supermonkeyball",
+      "group": "Super Monkey Ball",
+      "defaults": {
+        "display/fullscreen": "false"
+      },
+      "choices": [
+        {
+          "label": "Windowed",
+          "set": {
+            "display/fullscreen": "false"
+          }
+        },
+        {
+          "label": "Fullscreen",
+          "set": {
+            "display/fullscreen": "true"
+          }
+        }
+      ]
+    },
+    {
+      "id": "supermonkeyball_volume",
+      "label": "Volume",
+      "in": "supermonkeyball",
+      "group": "Super Monkey Ball",
+      "slider": {
+        "key": "sound/volume",
+        "min": 0,
+        "max": 100,
+        "step": 1
+      }
+    },
+    {
+      "id": "supermonkeyball2_fullscreen",
+      "label": "Fullscreen",
+      "in": "supermonkeyball2",
+      "group": "Super Monkey Ball 2",
+      "defaults": {
+        "display/fullscreen": "false"
+      },
+      "choices": [
+        {
+          "label": "Windowed",
+          "set": {
+            "display/fullscreen": "false"
+          }
+        },
+        {
+          "label": "Fullscreen",
+          "set": {
+            "display/fullscreen": "true"
+          }
+        }
+      ]
+    },
+    {
+      "id": "supermonkeyball2_volume",
+      "label": "Volume",
+      "in": "supermonkeyball2",
+      "group": "Super Monkey Ball 2",
+      "slider": {
+        "key": "sound/volume",
+        "min": 0,
+        "max": 100,
+        "step": 1
+      }
+    },
+    {
+      "id": "fzerogx_fullscreen",
+      "label": "Fullscreen",
+      "in": "fzerogx",
+      "group": "F-Zero GX",
+      "defaults": {
+        "display/fullscreen": "false"
+      },
+      "choices": [
+        {
+          "label": "Windowed",
+          "set": {
+            "display/fullscreen": "false"
+          }
+        },
+        {
+          "label": "Fullscreen",
+          "set": {
+            "display/fullscreen": "true"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fzerogx_volume",
+      "label": "Volume",
+      "in": "fzerogx",
+      "group": "F-Zero GX",
+      "slider": {
+        "key": "sound/volume",
+        "min": 0,
+        "max": 100,
+        "step": 1
+      }
+    },
+    {
+      "id": "fzeroax_fullscreen",
+      "label": "Fullscreen",
+      "in": "fzeroax",
+      "group": "F-Zero AX",
+      "defaults": {
+        "display/fullscreen": "false"
+      },
+      "choices": [
+        {
+          "label": "Windowed",
+          "set": {
+            "display/fullscreen": "false"
+          }
+        },
+        {
+          "label": "Fullscreen",
+          "set": {
+            "display/fullscreen": "true"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fzeroax_volume",
+      "label": "Volume",
+      "in": "fzeroax",
+      "group": "F-Zero AX",
+      "slider": {
+        "key": "sound/volume",
+        "min": 0,
+        "max": 100,
+        "step": 1
+      }
+    }
+  ],
+  "games": [
+    {
+      "id": "supermonkeyball",
+      "name": "Super Monkey Ball (in development)",
+      "args": [
+        "--game=supermonkeyball"
+      ],
+      "inputs": [
+        "supermonkeyball"
+      ],
+      "saves": [
+        "{data}/supermonkeyball/card-a",
+        "{data}/supermonkeyball/card-b"
+      ]
+    },
+    {
+      "id": "supermonkeyball2",
+      "name": "Super Monkey Ball 2 (in development)",
+      "args": [
+        "--game=supermonkeyball2"
+      ],
+      "inputs": [
+        "supermonkeyball2"
+      ],
+      "saves": [
+        "{data}/supermonkeyball2/card-a",
+        "{data}/supermonkeyball2/card-b"
+      ]
+    },
+    {
+      "id": "fzerogx",
+      "name": "F-Zero GX (in development)",
+      "args": [
+        "--game=fzerogx"
+      ],
+      "inputs": [
+        "fzerogx"
+      ],
+      "saves": [
+        "{data}/fzerogx/card-a",
+        "{data}/fzerogx/card-b"
+      ]
+    },
+    {
+      "id": "fzeroax",
+      "name": "F-Zero AX (in development)",
+      "args": [
+        "--game=fzeroax"
+      ],
+      "inputs": [
+        "fzeroax"
+      ],
+      "saves": [
+        "{data}/fzeroax/card-a",
+        "{data}/fzeroax/card-b"
+      ]
+    }
+  ],
+  "folders": {
+    "logs": [
+      {
+        "path": "{data}/supermonkeyball"
+      },
+      {
+        "path": "{data}/supermonkeyball2"
+      },
+      {
+        "path": "{data}/fzerogx"
+      },
+      {
+        "path": "{data}/fzeroax"
+      }
+    ]
+  }
+}

@@ -1,0 +1,29 @@
+# The library plan: which code is lifted, replaced or dropped.
+# Super Monkey Ball 2 (USA, GM2E8P rev 0). Its SDK is the one of April 2002 or before: older than Billy Hatcher's
+# and Mario Kart's. Every boundary is a function's start, read in this main.dol. Everything not listed is lifted.
+# start	end	plan	library
+80000000	81800000	lift	GameCube MEM1
+80003100	800033A8	replace	.init: OS start-up (__start, __init_registers, __init_data, __init_hardware, __flush_cache)
+800034E4	80003538	drop	MetroTRK's memset and memcpy (debugger stub)
+80003538	80005570	drop	.init: debugger stub and exception vectors
+8000BD90	8000BE80	replace	dolphin/base (CPU registers: HID, MMCR, PMC, WPAR ...)
+8000BE80	8000CF04	replace	dolphin/os (OSAlloc, OSArena and __OSInitAudioSystem after it are lifted)
+8000D7B0	8000E6D0	replace	dolphin/os (__OSStopAudioSystem, caches, contexts; OSReport after it is lifted)
+8000E750	8000EA98	replace	dolphin/os (OSPanic, OSSetErrorHandler; OSFont after it is lifted)
+8000FC3C	800104A8	replace	dolphin/os (interrupts; OSLink after it is lifted)
+80010C20	80013A48	replace	dolphin/os (reset, SRAM, threads, time)
+80013ADC	800152C4	replace	dolphin/si
+800152C4	80016B90	replace	dolphin/exi
+80016B90	80016E00	replace	dolphin/exi: EXIUart (the debug serial port)
+80016E00	80016EEC	replace	dolphin/db (debugger hooks)
+800175AC	8001BF20	replace	dolphin/dvd
+8001BF20	8001D870	replace	dolphin/vi
+8001D870	8001F464	replace	dolphin/pad
+8001FD9C	80020964	replace	dolphin/ar (ARAM; ARQ after it is lifted)
+800223B4	80028B68	replace	dolphin/card
+80076920	8007D468	drop	MetroTRK (debugger stub)
+8007D8A0	8007DA18	replace	MetroTRK: console procedures behind MSL's FILE (no debugger)
+8007DA18	8007F1A0	drop	debugger links over EXI2 (OdemuExi2, amcstubs, the NDEV one)
+80010730	80010980	wrap	dolphin/os: OSLink (where the game linked a module: rel_module.cpp)
+80010B8C	80010C20	wrap	dolphin/os: OSUnlink
+80031ECC	80031F08	replace	dolphin/gx: GXLoadPosMtxImm (mtxtag.cpp: tagged matrix loads, for pictures between frames)

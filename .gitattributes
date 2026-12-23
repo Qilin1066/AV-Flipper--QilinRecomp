@@ -1,8 +1,18 @@
 * text=auto
+*.ico binary
+*.png binary
+*.bat text eol=crlf
+*.sh text eol=lf
 *.py text eol=lf
 *.yml text eol=lf
 *.cpp text eol=lf
 *.hpp text eol=lf
+*.inc text eol=lf
+*.cmake text eol=lf
+*.in text eol=lf
 *.vert text eol=lf
 *.frag text eol=lf
+*.glsl text eol=lf
+*.comp text eol=lf
+*.tsv text eol=lf
 *.md text eol=lf

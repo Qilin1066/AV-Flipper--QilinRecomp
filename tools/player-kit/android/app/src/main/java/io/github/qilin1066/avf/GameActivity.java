@@ -1,0 +1,139 @@
+package io.github.qilin1066.avf;
+
+import org.libsdl.app.SDLActivity;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.graphics.Insets;
+import android.graphics.Color;
+import android.content.res.ColorStateList;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.widget.Button;
+import android.widget.RelativeLayout;
+
+// The game: SDL's activity, with the touch controller over it and a Settings
+// button for the settings menu (flipper/src/android_touch.cpp's JNI side).
+public final class GameActivity extends SDLActivity {
+    // The game to start (DeviceRecipe.games) and whether the touch controls are shown, from LauncherActivity:
+    // this process never reads the launcher's settings file (each process holds its own copy of one).
+    static final String GAME = "io.github.qilin1066.avf.game", TOUCH = "io.github.qilin1066.avf.touch";
+    // How long the game's own ending (its last save written) is waited for when the screen closes,
+    // before the process ends. LauncherActivity waits longer for the process (DeviceBuild.endGameProcess).
+    static final long EXIT_WAIT_MS = 5000;
+    static native void nativeTouch(int buttons, int x, int y, int cameraX, int cameraY);
+    static native void nativeConfigure(boolean touch);
+    static native void nativeResumed(boolean resumed);
+    static native int nativeUiState();
+    static native void nativeSettings();
+    private TouchControls controls;
+    private Button settings;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable refresh = new Runnable() {
+        @Override public void run() {
+            if (controls == null || isFinishing()) return;
+            boolean open = (nativeUiState() & 1) != 0;
+            controls.setState(open);
+            String caption=open ? "Close" : "Settings";
+            if (!caption.contentEquals(settings.getText())) settings.setText(caption);
+            handler.postDelayed(this,33);
+        }
+    };
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        if (mBrokenLibraries || mLayout == null) return;
+        boolean enabled = getIntent().getBooleanExtra(TOUCH, true);
+        nativeConfigure(enabled);
+        controls = new TouchControls(this, enabled);
+        mLayout.addView(controls, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        float density=getResources().getDisplayMetrics().density;
+        settings=new Button(this); settings.setText("Settings"); settings.setAllCaps(false); settings.setTextSize(12);
+        settings.setFocusable(false); settings.setTextColor(Color.WHITE);
+        settings.setBackgroundTintList(ColorStateList.valueOf(Color.argb(185,24,28,35)));
+        RelativeLayout.LayoutParams position=new RelativeLayout.LayoutParams(Math.round(96*density),Math.round(48*density));
+        position.addRule(RelativeLayout.ALIGN_PARENT_TOP); position.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
+        position.topMargin=Math.round(8*density); position.rightMargin=Math.round(12*density);
+        mLayout.addView(settings,position);
+        settings.setOnClickListener(view -> openSettings());
+        settings.setOnApplyWindowInsetsListener((view,insets) -> {
+            Insets safe=insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            RelativeLayout.LayoutParams p=(RelativeLayout.LayoutParams)view.getLayoutParams();
+            p.topMargin=safe.top+Math.round(8*density); p.rightMargin=safe.right+Math.round(12*density);
+            view.setLayoutParams(p); return insets;
+        });
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        if (controls != null) { nativeResumed(true); handler.post(refresh); }
+    }
+    @Override protected void onPause() {
+        handler.removeCallbacks(refresh);
+        if (controls != null) { controls.release(); nativeResumed(false); }
+        super.onPause();
+    }
+    @Override protected void onDestroy() {
+        // The game's own process (the manifest's :game, both APKs) ends with its screen: SDL runs its
+        // main once per process, so the next Play, of this game or another, starts a fresh one. The
+        // game is told to end and given EXIT_WAIT_MS to do so before SDL's onDestroy, which waits 1 s
+        // only and then frees what a running SDL thread would use.
+        boolean ending = isFinishing();
+        Thread main = mSDLThread;
+        if (ending && !mBrokenLibraries && main != null && main.isAlive()) {
+            nativeSendQuit();
+            try {
+                main.join(EXIT_WAIT_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            if (!main.isAlive()) mSDLThread = null;  // (SDL's onDestroy then doesn't tell it again)
+        }
+        super.onDestroy();
+        if (ending) android.os.Process.killProcess(android.os.Process.myPid());
+    }
+    // Back (the edge swipe, easy to make by accident) opens or closes the settings menu,
+    // which pauses the game and has Quit the game, instead of closing the game at once, unsaved
+    // progress and all. SDL's surface holds the focus and takes Back as a key of its own
+    // (SDLActivity.handleKeyEvent: onBackPressed never came): it is taken here first, on its
+    // release. A controller's Back stays the game's button, and a mouse's (a right click on some
+    // devices) SDL's. With the game not started (SDL failed), Back closes as before.
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && controls != null && !isFinishing() && navigationBack(event)) {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) openSettings();
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+    private static boolean navigationBack(KeyEvent event) {
+        int source = event.getSource();
+        return !org.libsdl.app.SDLControllerManager.isDeviceSDLJoystick(event.getDeviceId())
+            && (source & InputDevice.SOURCE_GAMEPAD) != InputDevice.SOURCE_GAMEPAD
+            && (source & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK
+            && (source & InputDevice.SOURCE_MOUSE) != InputDevice.SOURCE_MOUSE;
+    }
+    // (Kept for a Back that reaches the activity some other way.)
+    @Override public void onBackPressed() {
+        if (controls == null || isFinishing()) { super.onBackPressed(); return; }
+        openSettings();
+    }
+    private void openSettings() {
+        controls.release();
+        nativeSettings();
+    }
+    private String game() {
+        String game = getIntent().getStringExtra(GAME);
+        return game != null ? game : DeviceRecipe.games(this).get(0);
+    }
+    @Override protected String[] getLibraries() { return new String[] { "main" }; }
+    @Override public void loadLibraries() {
+        if (DeviceBuild.installed(this)) System.load(getMainSharedObject());
+        else super.loadLibraries();
+    }
+    @Override protected String getMainSharedObject() {
+        return DeviceBuild.installed(this) ? DeviceBuild.library(this, game()).getAbsolutePath() : super.getMainSharedObject();
+    }
+    @Override protected String[] getArguments() {
+        return new String[] { LauncherActivity.discFile(this, game()).getAbsolutePath() };
+    }
+}

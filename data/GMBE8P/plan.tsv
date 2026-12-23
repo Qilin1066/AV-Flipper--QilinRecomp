@@ -1,0 +1,43 @@
+# The library plan: which code is lifted, replaced or dropped.
+# Super Monkey Ball (USA, GMBE8P rev 0), from a reading of its own code; its SDK is of 2001.
+# Everything not listed is lifted.
+# start	end	plan	library
+80000000	81800000	lift	GameCube MEM1
+80003100	80003320	replace	.init: OS start-up (__start, __init_registers, __init_data, __init_hardware, __flush_cache)
+80003464	8000540C	drop	.init: MetroTRK's memory routines, the debugger stub and exception vectors
+80017FCC	80018128	wrap	game: the HUD's own camera (flipper/games/supermonkeyball.cpp: the wider picture, pictures between frames)
+80018330	80018648	wrap	game: a camera applied (supermonkeyball.cpp)
+80018680	800188A8	wrap	game: a camera applied without its viewport (supermonkeyball.cpp)
+800188D4	8001898C	wrap	game: the first camera's projection (supermonkeyball.cpp)
+80020AB8	80020DB4	wrap	game: the culling planes (supermonkeyball.cpp)
+80069454	80069560	wrap	game: a banana's detail by its distance (supermonkeyball.cpp: the draw distance)
+8006BC34	8006BE7C	wrap	game: a bumper drawn (supermonkeyball.cpp: the draw distance)
+8006C1EC	8006C3E4	wrap	game: a stage's own bumpers drawn (supermonkeyball.cpp: the draw distance)
+80084A40	800855CC	wrap	game: the map drawn (supermonkeyball.cpp)
+8009AA24	8009AAB0	replace	game: a position matrix and its normal matrix loaded (mtxtag.cpp: tagged matrix loads)
+800A5CA0	800A5F28	wrap	game: the stage viewer drawn (supermonkeyball.cpp)
+800A7084	800A71B0	wrap	game: the stage viewer's camera (supermonkeyball.cpp)
+800C1700	800C17AC	replace	dolphin/base (CPU registers: MSR, HID2, WPAR, performance counters ...)
+800C17AC	800C2620	replace	dolphin/os: OS, OSAlarm
+800C2F1C	800C3C20	replace	dolphin/os: OSCache, OSContext
+800C3CA0	800C3F5C	replace	dolphin/os: OSError after OSReport (OSReport is lifted, over MSL's vprintf)
+800C3F5C	800C5588	replace	dolphin/exi
+800C60BC	800C68DC	replace	dolphin/os: OSInterrupt (OSFont before it is lifted: the game draws with the IPL font)
+800C6B64	800C6D64	wrap	dolphin/os: OSLink (where the game linked a module: rel_module.cpp)
+800C6F70	800C7004	wrap	dolphin/os: OSUnlink
+800C701C	800C84F8	replace	dolphin/os: OSMemory, OSMutex, OSReboot, OSReset, OSResetSW, OSRtc
+800C84F8	800C8B80	replace	dolphin/si
+800C8B80	800C9DA0	replace	dolphin/os: OSThread, OSTime
+800C9DA0	800C9FF0	replace	dolphin/exi: OSUartExi2 (the debug serial port)
+800CA084	800CA170	replace	dolphin/db (debugger hooks)
+800CA6F0	800CA7C0	wrap	dolphin/mtx: C_MTXPerspective (supermonkeyball.cpp)
+800CA8DC	800CEDEC	replace	dolphin/dvd
+800CEDEC	800D05A0	replace	dolphin/vi
+800D05A0	800D28E4	replace	dolphin/pad
+800D322C	800D43E4	replace	dolphin/ar (ARAM)
+800D51C0	800DBAE4	replace	dolphin/card
+800DBAE4	800DBF90	drop	dolphin/hio (the development kit's link to a PC)
+800E4580	800E45BC	replace	dolphin/gx: GXLoadPosMtxImm (mtxtag.cpp: tagged matrix loads, for pictures between frames)
+80106C20	80106D00	replace	MSL: __read_console (no debugger to read from)
+80109894	8010E0E8	drop	MetroTRK (debugger stub)
+8010E0E8	8010F860	drop	AmcExi2, OdemuExi2 (debugger link over EXI2) and their stubs

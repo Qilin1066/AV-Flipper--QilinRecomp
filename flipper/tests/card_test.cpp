@@ -1,0 +1,519 @@
+// The memory card replacements (card.cpp) over synthetic guest memory and a
+// temporary user folder, through the calls AV-Flipper's SDK has: CARD is
+// asynchronous only there (each call's result by callback, CARDGetResultCode
+// meanwhile). The card's file system as the SDK presents it (results, free
+// blocks, permissions), the time calls take, the order asynchronous calls
+// finish in, safe writes and the save history.
+#include <chrono>
+#include <cstddef>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <random>
+#include <string>
+#include <vector>
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
+
+#include "boot.hpp"
+#include "card.hpp"
+#include "save_history.hpp"
+#include "device_harness.hpp"
+#include "builds.hpp"
+
+namespace rt = qilin::rt;
+namespace fs = std::filesystem;
+using namespace harness;
+
+namespace {
+fs::path folder;
+constexpr uint64_t kSeconds = 123456;
+void os_get_time(rt::Cpu& c) {  // the OS's clock, where card.cpp calls it
+    const uint64_t t = kSeconds * avf::kTimerHz + 17;
+    c.r[3] = static_cast<uint32_t>(t >> 32);
+    c.r[4] = static_cast<uint32_t>(t);
+}
+// OSGetTime of the builds tested, in address order.
+const rt::FunctionEntry kFunctions[] = {{0x800C997Cu, os_get_time}, {0x8018DF14u, os_get_time}, {0x801D98B8u, os_get_time}};
+}  // namespace
+namespace qilin::host {
+fs::path user_folder() { return folder; }
+}
+
+int main() {
+    qilin::set_running_build(qilin::pinned_build());  // (the places of GEZE8P, the build these tests are written for: builds.cpp)
+    // A data folder named outside the system's code page (Japanese, accents), as a player's own
+    // %LOCALAPPDATA% can be, and no UTF-8 manifest in this test: every card file and message goes
+    // through it.
+    folder = fs::temp_directory_path() / u8"avf-card-メモリーカード-Ærø-";
+    folder += std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(std::random_device{}());
+    fs::create_directories(folder);
+    rt::init({kFunctions, {}});
+    auto cpu = rt::new_cpu();
+    std::memcpy(rt::guest_ptr(0x80000000u), "GEZE8P", 6);
+    constexpr uint32_t name = 0x80100000, name2 = 0x80100040, info = 0x80100100, info2 = 0x80100120, out = 0x80100200,
+                       stat = 0x80100300, buffer = 0x80110000, buffer2 = 0x80120000, cb = 0x80200000, cb2 = 0x80200040,
+                       detach_cb = 0x80200080, done = 0x802000C0;
+    const auto call = [&](const char* fn, uint32_t a = 0, uint32_t b = 0, uint32_t c = 0, uint32_t d = 0, uint32_t e = 0) {
+        cpu.r[3] = a, cpu.r[4] = b, cpu.r[5] = c, cpu.r[6] = d, cpu.r[7] = e;
+        for (const auto& r : avf::card_replacements())
+            if (std::strcmp(fn, r.name) == 0) { r.fn(cpu); return static_cast<int32_t>(cpu.r[3]); }
+        std::fprintf(stderr, "unknown replacement: %s\n", fn);
+        ++failures;
+        return -999;
+    };
+    // An asynchronous call made with `done` as its callback, waited for as the game's card
+    // code waits: a refusal is its return; otherwise the callback's result, `took` after.
+    uint64_t took = 0;
+    int busy_seen = 0, agreed = 0;
+    const auto wait = [&](int32_t returned, uint32_t slot) {
+        if (returned != 0) return returned;
+        if (call("CARDGetResultCode", slot) == -1) ++busy_seen;
+        const uint64_t from = now;
+        for (int i = 0; i < 10000; ++i) {
+            for (size_t k = 0; k < callbacks.size(); ++k)
+                if (callbacks[k].fn == done) {
+                    const Callback got = callbacks[k];
+                    callbacks.erase(callbacks.begin() + static_cast<std::ptrdiff_t>(k));
+                    took = got.at - from;
+                    const auto result = static_cast<int32_t>(got.a1);
+                    if (got.a0 == slot && call("CARDGetResultCode", slot) == result) ++agreed;
+                    return result;
+                }
+            advance(cpu, ms(1));
+        }
+        std::fprintf(stderr, "FAIL no callback came\n");
+        ++failures;
+        return -999;
+    };
+    const auto mount = [&](uint32_t slot, uint32_t detach = 0) { return wait(call("CARDMountAsync", slot, buffer, detach, done), slot); };
+    const auto create = [&](uint32_t slot, uint32_t at, uint32_t size, uint32_t i) { return wait(call("CARDCreateAsync", slot, at, size, i, done), slot); };
+    const auto read = [&](uint32_t i, uint32_t to, uint32_t length, uint32_t offset) {
+        return wait(call("CARDReadAsync", i, to, length, offset, done), rt::peek32(i) & 1);
+    };
+    const auto write = [&](uint32_t i, uint32_t from, uint32_t length, uint32_t offset) {
+        return wait(call("CARDWriteAsync", i, from, length, offset, done), rt::peek32(i) & 1);
+    };
+    const auto set_status = [&](uint32_t slot, uint32_t no) { return wait(call("CARDSetStatusAsync", slot, no, stat, done), slot); };
+    const auto remove = [&](uint32_t slot, uint32_t at) { return wait(call("CARDDeleteAsync", slot, at, done), slot); };
+    const auto set = [&](uint32_t at, const char* text) { std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(at)), text); };
+    const auto tmp_of = [](fs::path p) { p += ".tmp"; return p; };  // (not through string(): the folder's name)
+    const auto bytes = [&](const fs::path& p) { std::ifstream in(p, std::ios::binary); return std::string(std::istreambuf_iterator<char>(in), {}); };
+    const auto free_bytes = [&] { return call("CARDFreeBlocks", 0, out, out + 4) == 0 ? static_cast<int32_t>(rt::peek32(out)) : -1; };
+    const auto free_files = [&] { return rt::peek32(out + 4); };
+    const fs::path save = folder / "card-a" / "GEZE8P-AV-Flipper.gci";
+
+    // ---- cards and slots
+    call("CARDInit");
+    check(fs::is_directory(folder / "card-a") && !fs::exists(folder / "card-b"), "slot A's card is made; slot B stays empty");
+    check(call("CARDProbeEx", 0, out, out + 4) == 0 && rt::peek32(out) == 16 && rt::peek32(out + 4) == 8192,
+          "slot A: a 16-megabit card with 8 KiB sectors");
+    check(call("CARDProbeEx", 1, out, out + 4) == -3 && call("CARDProbeEx", 2, out, out + 4) == -128, "slot B: no card; slot 2: no such slot");
+    callbacks.clear();
+    check(call("CARDFreeBlocks", 0, out, out + 4) == -3 && call("CARDMountAsync", 1, buffer, 0, done) == -3 && callbacks.empty(),
+          "an unmounted card and an empty slot: no card, and no callback");
+    check(call("CARDGetResultCode", 1) == -3 && call("CARDGetResultCode", 5) == -128, "CARDGetResultCode: the last call's result; no slot 5");
+    check(call("CARDGetResultCode", 0) == 0, "a call refused for want of a mounted card leaves the result code alone");
+    check(call("CARDMountAsync", 0, buffer, 0, done) == 0 && call("CARDGetResultCode", 0) == -1 && call("CARDProbeEx", 0, out, out + 4) == -1 &&
+              call("CARDFreeBlocks", 0, out, out + 4) == -1,
+          "a mount under way: BUSY to the result code, a probe and other calls");
+    check(wait(0, 0) == 0 && took == ms(300), "mounting takes 300 ms, then the callback says READY");
+    check(free_bytes() == 251 * 8192 && free_files() == 127 && wait(call("CARDCheckAsync", 0, done), 0) == 0,
+          "an empty card: 251 blocks, 127 files, sound");
+
+    // ---- the game's save: 3 blocks
+    set(name, "AV-Flipper");
+    check(call("CARDOpen", 0, name, info) == -4, "opening a file that isn't there");
+    check(call("CARDCreateAsync", 0, name, 100, info, done) == -128 && call("CARDCreateAsync", 0, name, 252 * 8192, info, done) == -9,
+          "a size that isn't whole sectors is refused outright; one past the card's room for lack of space");
+    set(name2, "a name of thirty-three characters");
+    check(call("CARDCreateAsync", 0, name2, 8192, info, done) == -12 && call("CARDGetResultCode", 0) == -9,
+          "a name over 32 characters is too long, refused before the card is taken: the result code stays INSSPACE");
+    check(call("CARDReadAsync", info, buffer, 0x100, 0, done) == -128 && call("CARDGetResultCode", 0) == -9,
+          "so is a read of part of a segment");
+    check(create(0, name, 0x6000, info) == 0 && took == ms(300), "creating writes the block map and the directory");
+    check(rt::peek32(info) == 0 && rt::peek32(info + 4) == 0 && rt::peek32(info + 12) == 0x6000, "the new file is open: slot 0, file 0");
+    check(free_bytes() == 248 * 8192 && free_files() == 126, "3 blocks and a directory entry are taken");
+    check(call("CARDCreateAsync", 0, name, 0x6000, info2, done) == -7, "a second file of the same name: exists");
+    // ---- a host disk nearly full: a full card to the game (free blocks, INSSPACE), not an I/O error
+    // partway through a save. Each block needs room twice on the disk while it's written, and a sector more.
+    static uint64_t disk_bytes = 0;
+    avf::set_disk_space_query([](const fs::path&) -> std::optional<uint64_t> { return disk_bytes; });
+    disk_bytes = 8192 + 2 * 2 * 8192;
+    set(name2, "Second");
+    check(free_bytes() == 2 * 8192, "a disk with room for 2 blocks: 2 blocks free on the card");
+    check(call("CARDCreateAsync", 0, name2, 0x6000, info2, done) == -9 && !fs::exists(folder / "card-a" / "GEZE8P-Second.gci"),
+          "a 3-block file is refused for lack of space (INSSPACE), and nothing is written");
+    disk_bytes = 8191;
+    check(free_bytes() == 0, "a full disk: no blocks free");
+    avf::set_disk_space_query([](const fs::path&) -> std::optional<uint64_t> { return std::nullopt; });
+    check(free_bytes() == 248 * 8192, "a disk that can't be asked: the card's own count");
+    avf::set_disk_space_query(nullptr);
+    check(free_bytes() == 248 * 8192 && free_files() == 126, "the system's disk, with room: the card's own count");
+    std::string image = bytes(save);
+    check(image.size() == 64 + 0x6000 && image.compare(0, 6, "GEZE8P") == 0 && image.compare(8, 11, std::string("AV-Flipper") + '\0') == 0 &&
+          image[0x38] == 0 && image[0x39] == 3 && image[0x34] == 4 && static_cast<uint8_t>(image[64]) == 0xFF,
+          "the host file is a .gci: the entry (game, name, 3 blocks, public), then erased blocks");
+    for (uint32_t i = 0; i < 0x2000; ++i) rt::poke8(buffer + i, static_cast<uint8_t>(i * 3 + 1));
+    check(call("CARDWriteAsync", info, buffer, 0x2000, 0x1000, done) == -128 && call("CARDWriteAsync", info, buffer, 0x2000, 0x6000, done) == -11 &&
+          call("CARDWriteAsync", info, buffer, 0x4000, 0x4000, done) == -11, "writes are whole sectors inside the file");
+    check(write(info, buffer, 0x2000, 0x2000) == 0 && took == ms(300), "writing a sector: the sector, then the directory");
+    check(call("CARDReadAsync", info, buffer2, 0x200, 0x2100, done) == -128 && call("CARDReadAsync", info, buffer2, 0x200, 0x6000, done) == -11,
+          "reads are whole 512-byte segments inside the file");
+    check(read(info, buffer2, 0x400, 0x2200) == 0 && std::memcmp(rt::guest_ptr(buffer2), rt::guest_ptr(buffer + 0x200), 0x400) == 0,
+          "what was written is read back");
+    check(avf::save_backups(folder).empty(), "a new file's first contents leave nothing to keep");
+
+    // ---- status: the banner, icons and comment
+    check(call("CARDGetStatus", 0, 0, stat) == 0 && rt::peek32(stat + 0x20) == 0x6000 && rt::peek32(stat + 0x24) == kSeconds &&
+          std::memcmp(rt::guest_ptr(stat + 0x28), "GEZE8P", 6) == 0 && rt::peek32(stat + 0x30) == 0xFFFFFFFFu &&
+          rt::peek32(stat + 0x3C) == 0xFFFFFFFFu && rt::peek32(stat + 0x68) == 0,
+          "a new file's status: its size, time and game, no banner or icons");
+    rt::poke8(stat + 0x2E, 1);        // an 8-bit banner
+    rt::poke32(stat + 0x30, 0x40);    // pictures from 0x40
+    rt::poke16(stat + 0x34, 0x0015);  // three 8-bit icons
+    rt::poke16(stat + 0x36, 0x002A);
+    rt::poke32(stat + 0x38, 0);       // the comment at the start
+    check(set_status(0, 0) == 0 && took == ms(150) && call("CARDGetStatus", 0, 0, stat) == 0, "the status is set (one sector's time) and read back");
+    check(rt::peek32(stat + 0x3C) == 0x40 && rt::peek32(stat + 0x40) == 0x40 + 3072 && rt::peek32(stat + 0x44) == 0x40 + 3584 &&
+          rt::peek32(stat + 0x4C) == 0x40 + 3584 + 2048 && rt::peek32(stat + 0x50) == 0xFFFFFFFFu &&
+          rt::peek32(stat + 0x64) == 0x40 + 3584 + 3072 && rt::peek32(stat + 0x68) == 0x40 + 3584 + 3072 + 512,
+          "the banner, its palette, the icons and theirs follow one another");
+    image = bytes(save);
+    check(image[7] == 1 && image[0x31] == 0x15 && image[0x33] == 0x2A && image[0x2F] == 0x40, "the .gci's entry holds the new status");
+    rt::poke32(stat + 0x30, 512);
+    check(call("CARDSetStatusAsync", 0, 0, stat, done) == -128, "pictures must start in the first 512 bytes");
+    rt::poke32(stat + 0x30, 0x40);
+    check(call("CARDClose", info) == 0 && rt::peek32(info) == 0xFFFFFFFFu && call("CARDReadAsync", info, buffer2, 0x200, 0, done) == -128,
+          "a closed file's info names no card");
+    check(call("CARDGetStatus", 0, 5, stat) == -4 && call("CARDGetStatus", 0, 127, stat) == -128, "the status of an empty entry; of no entry");
+    check(call("CARDOpen", 0, name, info) == 0 && rt::peek32(info + 4) == 0, "opened again by name");
+
+    // ---- the save history: the file as it was before the first change since it was opened
+    const std::string before = bytes(save);
+    std::memset(rt::guest_ptr(buffer), 0x11, 0x2000);
+    check(write(info, buffer, 0x2000, 0) == 0 && avf::save_backups(folder).size() == 1 &&
+          bytes(avf::save_backups(folder)[0].file) == before, "the first write after opening keeps the old file");
+    check(write(info, buffer, 0x2000, 0x4000) == 0 && set_status(0, 0) == 0 && avf::save_backups(folder).size() == 1,
+          "the rest of that save adds nothing to the history");
+    check(avf::save_backups(folder)[0].label.starts_with("Card A: GEZE8P-AV-Flipper / "), "the history names the card and the file");
+
+    // ---- safe writes
+    const std::string good = bytes(save);
+    { std::ofstream cut(tmp_of(save), std::ios::binary); cut << "half a save"; }
+    check(call("CARDUnmount", 0) == 0 && call("CARDFreeBlocks", 0, out, out + 4) == -3 && call("CARDUnmount", 0) == -3, "unmounting; then there is no card to ask");
+    check(mount(0) == 0 && !fs::exists(tmp_of(save)) && bytes(save) == good && free_bytes() == 248 * 8192,
+          "a write cut short by a crash is discarded at the next mount: the save before it stands");
+    check(call("CARDOpen", 0, name, info) == 0 && rt::peek32(info + 4) == 0, "the file keeps its number across a mount");
+    fs::rename(folder / "save-backups", folder / "saved-history");
+    { std::ofstream obstruction(folder / "save-backups"); obstruction << "blocked"; }
+    std::memset(rt::guest_ptr(buffer), 0x22, 0x2000);
+    check(avf::take_card_problem().empty(), "no save has failed yet: nothing to tell the player");
+    check(write(info, buffer, 0x2000, 0) == -5 && bytes(save) == good, "if the old save can't be kept, the write fails and the save stays");
+    check(avf::take_card_problem().find("save-backups") != std::string::npos && avf::take_card_problem().empty(),
+          "and the player is told why (once), not only avf.log");
+    fs::remove(folder / "save-backups");
+    fs::rename(folder / "saved-history", folder / "save-backups");
+    check(write(info, buffer, 0x2000, 0) == 0 && avf::save_backups(folder).size() == 2, "with the history back, the write goes through");
+
+    // ---- other games' files
+    {
+        std::string other(64 + 2 * 8192, '\x33');
+        std::memset(other.data(), 0, 64);
+        std::memcpy(other.data(), "GZLE01", 6);
+        std::memcpy(other.data() + 8, "gczelda", 7);
+        other[0x34] = 4, other[0x39] = 2;
+        std::ofstream(folder / "card-a" / "public.gci", std::ios::binary) << other;
+        std::memcpy(other.data() + 8, "private", 7);
+        other[0x34] = 0;
+        std::ofstream(folder / "card-a" / "private.gci", std::ios::binary) << other;
+        std::ofstream(folder / "card-a" / "broken.gci", std::ios::binary) << "not a card file";
+    }
+    call("CARDUnmount", 0);
+    check(mount(0) == 0 && free_bytes() == 244 * 8192 && free_files() == 124, "files dropped into the folder are on the card; a malformed one isn't");
+    // (new files take the free entries in the order of their host names: private.gci entry 1, public.gci entry 2)
+    set(name2, "gczelda");
+    check(call("CARDOpen", 0, name2, info2) == -4 && call("CARDDeleteAsync", 0, name2, done) == -4,
+          "another game's file can't be opened or deleted by name");
+    check(call("CARDGetStatus", 0, 2, stat) == 0 && std::memcmp(rt::guest_ptr(stat), "gczelda", 8) == 0 &&
+              std::memcmp(rt::guest_ptr(stat + 0x28), "GZLE01", 6) == 0,
+          "a public one's status can be read by number");
+    check(call("CARDGetStatus", 0, 1, stat) == -10 && call("CARDSetStatusAsync", 0, 2, stat, done) == -10, "a private one's can't; nor can either be changed");
+
+    // ---- deleting
+    const size_t history = avf::save_backups(folder).size();
+    const std::string the_save = bytes(save);
+    check(remove(0, name) == 0 && took == ms(300) && !fs::exists(save) && free_bytes() == 247 * 8192 && remove(0, name) == -4,
+          "deleting, once: the directory, then the block map");
+    check(avf::save_backups(folder).size() == history + 1 && bytes(avf::save_backups(folder)[0].file) == the_save,
+          "a deleted save goes to the history first");
+    std::string error;
+    check(avf::request_save_restore(folder, avf::save_backups(folder)[0].file, error) && avf::apply_save_restore(folder, error) &&
+          bytes(save) == the_save, "and can be restored from it");
+    call("CARDUnmount", 0);
+    check(mount(0) == 0 && call("CARDOpen", 0, name, info) == 0 && rt::peek32(info + 4) == 0, "the restored save is on the card at the next mount");
+
+    // ---- calls on two cards at once: back at once, the result by callback when each card is done
+    callbacks.clear();
+    uint64_t t = now;
+    check(call("CARDReadAsync", info, buffer2, 0x200, 0x100, cb) == -128 && callbacks.empty(), "a refused call returns its error and never calls back");
+    check(!avf::card_saving(0), "no save under way before the write");
+    check(call("CARDWriteAsync", info, buffer, 0x2000, 0, cb) == 0 && now == t && callbacks.empty(), "an accepted one returns READY at once");
+    check(avf::card_saving(0), "a save is under way while it writes (a quit waits for it)");
+    check(call("CARDFreeBlocks", 0, out, out + 4) == -1 && call("CARDReadAsync", info, buffer2, 0x200, 0, cb) == -1, "the card is busy meanwhile");
+    fs::create_directories(folder / "card-b");
+    check(call("CARDProbeEx", 1, out, out + 4) == 0 && call("CARDMountAsync", 1, buffer, detach_cb, cb2) == 0, "a card put in slot B mounts while A writes");
+    advance(cpu, ms(299));
+    check(callbacks.empty(), "nothing is done before its time");
+    advance(cpu, ms(2));
+    check(callbacks.size() == 2 && callbacks[0] == Callback{cb, 0, 0, t + ms(300)} && callbacks[1] == Callback{cb2, 1, 0, t + ms(300)},
+          "both finish at 300 ms, in the order they began");
+    check(!avf::card_saving(0) && avf::card_saving(60'000'000'000), "after it, nothing under way, but it ended just now");
+    callbacks.clear();
+    t = now;
+    set(name, "ghost");
+    check(call("CARDCreateAsync", 1, name, 5 * 8192, info2, cb2) == 0 && call("CARDReadAsync", info, buffer2, 0x2000, 0, cb) == 0, "a create on B, then a read on A");
+    advance(cpu, ms(400));
+    check(callbacks.size() == 2 && callbacks[0] == Callback{cb, 0, 0, t + ms(6)} && callbacks[1] == Callback{cb2, 1, 0, t + ms(300)},
+          "the short read finishes first");
+    check(*rt::guest_ptr(buffer2) == 0x22, "the read's data is there");
+    callbacks.clear();
+    check(call("CARDCheckExAsync", 1, out, cb) == 0 && callbacks.empty(), "a check with nothing to repair still answers by callback");
+    advance(cpu, 1);
+    check(callbacks.size() == 1 && callbacks[0].a0 == 1 && callbacks[0].a1 == 0 && rt::peek32(out) == 0, "at the next chance");
+
+    // ---- a card pulled out while it writes: NOCARD, and the file as it was
+    const fs::path ghost = folder / "card-b" / "GEZE8P-ghost.gci", ghost_out = folder / "card-b-out" / "GEZE8P-ghost.gci";
+    const std::string ghost_before = bytes(ghost);
+    const size_t history_before = avf::save_backups(folder).size();
+    std::memset(rt::guest_ptr(buffer), 0x44, 0x2000);
+    callbacks.clear();
+    t = now;
+    check(call("CARDWriteAsync", info2, buffer, 0x2000, 0, cb) == 0, "a write to card B begins");
+    advance(cpu, ms(100));
+    fs::rename(folder / "card-b", folder / "card-b-out");
+    advance(cpu, ms(300));
+    check(callbacks.size() == 2 && callbacks[0] == Callback{cb, 1, 0xFFFFFFFDu, t + ms(300)} &&
+              callbacks[1] == Callback{detach_cb, 1, 0xFFFFFFFDu, t + ms(300)},
+          "pulled out 100 ms into it: the write's callback says NOCARD, then the detach callback");
+    check(call("CARDGetResultCode", 1) == -3, "and so does the result code");
+    check(bytes(ghost_out) == ghost_before && !fs::exists(tmp_of(ghost_out)) && avf::save_backups(folder).size() == history_before,
+          "the card holds the file as it was, and the history has nothing new");
+    fs::rename(folder / "card-b-out", folder / "card-b");
+    callbacks.clear();
+    check(call("CARDFreeBlocks", 1, out, out + 4) == -3 && mount(1, detach_cb) == 0 && call("CARDOpen", 1, name, info2) == 0 &&
+              read(info2, buffer2, 0x200, 0) == 0 && *rt::guest_ptr(buffer2) == 0xFF,
+          "put back, the card must be mounted again; the file reads as before the write");
+#if defined(_WIN32)
+    _putenv_s("AVF_CARD_PULL_AT", "1");
+#else
+    setenv("AVF_CARD_PULL_AT", "1", 1);
+#endif
+    call("CARDInit");  // (the hook counts the writes from here)
+    const fs::path pulled = folder / "card-a.pulled" / save.filename();
+    const std::string save_before = bytes(save);
+    std::memset(rt::guest_ptr(buffer), 0x55, 0x2000);
+    check(write(info, buffer, 0x2000, 0x2000) == -3 && took == ms(300),
+          "AVF_CARD_PULL_AT=1: card A pulled out halfway through a write, which says NOCARD when its time is over");
+    check(bytes(pulled) == save_before && !fs::exists(tmp_of(pulled)) && callbacks.empty() &&
+              call("CARDProbeEx", 0, out, out + 4) == -3,
+          "the file is as it was; no detach callback (none was given); the slot is empty");
+    fs::rename(folder / "card-a.pulled", folder / "card-a");
+    set(name, "AV-Flipper");
+    check(mount(0) == 0 && call("CARDOpen", 0, name, info) == 0 && read(info, buffer2, 0x2000, 0x2000) == 0 &&
+              std::memcmp(rt::guest_ptr(buffer2), save_before.data() + 64 + 0x2000, 0x2000) == 0,
+          "put back and mounted: the old contents");
+
+    // ---- a card pulled out; a card formatted
+    callbacks.clear();
+    fs::remove_all(folder / "card-b");
+    t = now;
+    check(call("CARDFreeBlocks", 1, out, out + 4) == -3, "a card pulled out is gone for the next call");
+    advance(cpu, 1);
+    check(callbacks.size() == 1 && callbacks[0] == Callback{detach_cb, 1, 0xFFFFFFFDu, t}, "and its detach callback says so");
+    callbacks.clear();
+    check(call("CARDFormatAsync", 1, done) == -3 && call("__CARDFormatRegionAsync", 1, 0, done) == -3, "there's no formatting an empty slot");
+    std::vector<std::string> held;  // (a file the same as its newest backup already is in the history)
+    for (const auto& e : fs::directory_iterator(folder / "card-a"))
+        if (e.path().extension() == ".gci" && e.path().filename() != "broken.gci") held.push_back(bytes(e.path()));
+    check(wait(call("CARDFormatAsync", 0, done), 0) == 0 && took == ms(750) && free_bytes() == 251 * 8192 && free_files() == 127 &&
+          !fs::exists(folder / "card-a" / "public.gci") && !fs::exists(save), "formatting empties the card");
+    bool all_kept = !held.empty();
+    for (const std::string& file : held) {
+        bool found = false;
+        for (const auto& b : avf::save_backups(folder)) found |= bytes(b.file) == file;
+        all_kept &= found;
+    }
+    check(all_kept && fs::exists(folder / "card-a" / "broken.gci"), "each file it held is in the history; what wasn't a card file is left alone");
+    check(create(0, name, 0x2000, info) == 0 && wait(call("__CARDFormatRegionAsync", 0, 0, done), 0) == 0 && took == ms(750) &&
+              free_bytes() == 251 * 8192,
+          "__CARDFormatRegionAsync (with the encoding) formats as well");
+    check(busy_seen >= 20 && agreed == busy_seen, "each accepted call showed BUSY to CARDGetResultCode, then its callback's result");
+
+    // ---- two copies of one save (a download beside the game's own): the game's is the one on the card
+    {
+        std::string save_file(64 + 8192, '\x11');
+        std::memset(save_file.data(), 0, 64);
+        std::memcpy(save_file.data(), "GEZE8P", 6);
+        std::memcpy(save_file.data() + 8, "Copied", 6);
+        save_file[0x34] = 4, save_file[0x39] = 1;
+        std::ofstream(folder / "card-a" / "GEZE8P-Copied.gci", std::ios::binary) << save_file;
+        save_file[64] = '\x22';
+        std::ofstream(folder / "card-a" / "Copied (download).gci", std::ios::binary) << save_file;
+    }
+    call("CARDUnmount", 0);
+    set(name2, "Copied");
+    check(mount(0) == 0 && free_bytes() == 250 * 8192 && free_files() == 126 && call("CARDOpen", 0, name2, info) == 0 &&
+              read(info, buffer2, 0x200, 0) == 0 && *rt::guest_ptr(buffer2) == 0x11,
+          "a second file of the same name is left out, and the one under the game's own name is kept");
+    check(wait(call("CARDDeleteAsync", 0, name2, done), 0) == 0 && call("CARDOpen", 0, name2, info) == -4 &&
+              fs::exists(folder / "card-a" / "Copied (download).gci"),
+          "deleting the save deletes it once; the copy left out stays in the folder");
+
+    // ---- a save whose extension is in capitals (SAVE.GCI, from a card manager) is on the card too;
+    // another manager's format (.gcs, .sav) is said and left alone
+    {
+        std::string save_file(64 + 8192, '\x66');
+        std::memset(save_file.data(), 0, 64);
+        std::memcpy(save_file.data(), "GEZE8P", 6);
+        std::memcpy(save_file.data() + 8, "Loud", 4);
+        save_file[0x34] = 4, save_file[0x39] = 1;
+        std::ofstream(folder / "card-a" / "LOUD.GCI", std::ios::binary) << save_file;
+        std::ofstream(folder / "card-a" / "other.gcs", std::ios::binary) << "a .gcs header and then a save";
+    }
+    call("CARDUnmount", 0);
+    set(name2, "Loud");
+    check(mount(0) == 0 && call("CARDOpen", 0, name2, info) == 0 && read(info, buffer2, 0x200, 0) == 0 && *rt::guest_ptr(buffer2) == 0x66,
+          "a .GCI file is read as a .gci");
+    check(wait(call("CARDDeleteAsync", 0, name2, done), 0) == 0 && !fs::exists(folder / "card-a" / "LOUD.GCI") &&
+              fs::exists(folder / "card-a" / "other.gcs"),
+          "and deleted as one; the .gcs is left in the folder");
+
+#if !defined(_WIN32)
+    // ---- a card folder that can't be listed (its permissions changed, a network share's hiccup): the
+    // saves stay as last seen, rather than the card reading as empty and the game offering a new save.
+    // (Not as root, whom permissions don't stop.)
+    if (geteuid() != 0) {
+        call("CARDUnmount", 0);
+        set(name2, "Copied");
+        check(mount(0) == 0 && call("CARDOpen", 0, name2, info) == 0 && read(info, buffer2, 0x200, 0) == 0 &&
+                  *rt::guest_ptr(buffer2) == 0x22,
+              "mounted again: the copy left out is now the save");
+        call("CARDUnmount", 0);
+        fs::permissions(folder / "card-a", fs::perms::none);
+        const bool mounted = mount(0) == 0, opened = call("CARDOpen", 0, name2, info) == 0;
+        fs::permissions(folder / "card-a", fs::perms::owner_all);
+        check(mounted && opened, "a card folder that can't be listed keeps the saves it was last seen with");
+    }
+#endif
+
+    // ---- the calls Super Monkey Ball links: some synchronous, by a file's number, and renaming
+    const auto fresh_card = [&](const char* id, const char* disc_code) {
+        call("CARDUnmount", 0);
+#if defined(_WIN32)
+        _putenv("AVF_CARD_PULL_AT=");  // (the test above of a card pulled out is over)
+#else
+        unsetenv("AVF_CARD_PULL_AT");
+#endif
+        qilin::set_running_build(*qilin::region_for(id, 0));
+        std::memcpy(rt::guest_ptr(0x80000000u), disc_code, 6);
+        fs::remove_all(folder / "card-a");
+        fs::remove_all(folder / "card-b");
+        fs::remove_all(folder / "save-backups");
+        call("CARDInit");
+        callbacks.clear();
+    };
+    fresh_card("GMBE8P", "GMBE8P");
+    uint64_t start = now;
+    check(call("CARDMount", 0, buffer, 0) == 0 && now - start == ms(300) && callbacks.empty(), "CARDMount sleeps its caller until the card is mounted");
+    set(name, "super_monkey_ball.sys");
+    check(create(0, name, 8192, info) == 0 && fs::exists(folder / "card-a" / "GMBE8P-super_monkey_ball.sys.gci"), "the game's save is a file of its own name");
+    const uint32_t number = rt::peek32(info + 4);
+    std::memset(rt::guest_ptr(buffer), 0x31, 8192);
+    check(write(info, buffer, 8192, 0) == 0 && call("CARDFastOpen", 0, number, info2) == 0 && rt::peek32(info2 + 4) == number &&
+              read(info2, buffer2, 0x200, 0) == 0 && *rt::guest_ptr(buffer2) == 0x31,
+          "CARDFastOpen opens it by its number");
+    check(call("CARDFastOpen", 0, number + 1, info2) == -4 && rt::peek32(info2) == 0xFFFFFFFFu && call("CARDFastOpen", 0, 127, info2) == -128,
+          "an empty number has no file; there are 127");
+    call("CARDFastOpen", 0, number, info);
+    call("CARDFastOpen", 0, number, info2);
+    std::memset(rt::guest_ptr(buffer), 0x32, 8192);
+    check(call("CARDCancel", info) == 0 && call("CARDWriteAsync", info, buffer, 8192, 0, done) == 0 && call("CARDCancel", info2) == 0 &&
+              call("CARDCancel", info) == -14 && rt::peek32(info + 12) == 0xFFFFFFFFu && wait(0, 0) == -14,
+          "CARDCancel stops only the write under way for that file, which ends as cancelled");
+    call("CARDFastOpen", 0, number, info);
+    check(read(info, buffer2, 0x200, 0) == 0 && *rt::guest_ptr(buffer2) == 0x31, "and the save is as it was");
+    std::memset(rt::guest_ptr(buffer), 0x33, 8192);
+    check(write(info, buffer, 8192, 0) == 0, "the next write goes through");
+    set(name2, "super_monkey_ball.000");
+    check(wait(call("CARDRenameAsync", 0, name, name2, done), 0) == 0 && call("CARDOpen", 0, name, info) == -4 && call("CARDOpen", 0, name2, info) == 0 &&
+              fs::exists(folder / "card-a" / "GMBE8P-super_monkey_ball.000.gci") && !fs::exists(folder / "card-a" / "GMBE8P-super_monkey_ball.sys.gci"),
+          "CARDRenameAsync renames the file, on the host too");
+    check(fs::exists(folder / "save-backups/card-a/GMBE8P-super_monkey_ball.000.gci.history") &&
+              !fs::exists(folder / "save-backups/card-a/GMBE8P-super_monkey_ball.sys.gci.history"),
+          "with its history");
+    check(create(0, name, 8192, info) == 0 && call("CARDRename", 0, name, name2) == -7 && call("CARDRename", 0, name, 0x80100080) == -128,
+          "not over another file, nor to an empty name");
+    set(0x80100080, "missing");
+    check(call("CARDRename", 0, 0x80100080, name2) == -4, "nor a file that isn't there");
+    check(call("CARDDelete", 0, name) == 0 && call("CARDOpen", 0, name, info) == -4 && call("CARDOpen", 0, name2, info) == 0 &&
+              wait(call("CARDFastDeleteAsync", 0, rt::peek32(info + 4), done), 0) == 0 && free_files() <= 127 && free_bytes() == 251 * 8192,
+          "CARDDelete by name and CARDFastDeleteAsync by number leave the card empty");
+
+    // ---- F-Zero AX: everything F-Zero GX's saves on the card need (attributes, serial number, progress),
+    // and slot B's files under another disc's code
+    fresh_card("GFZJ8P", "GFZJ8P");
+    check(call("CARDMount", 0, buffer, 0) == 0 && call("CARDCheck", 0) == 0, "a card is mounted and checked");
+    const auto font = static_cast<uint32_t>(call("__CARDGetFontEncode"));
+    check(font < 2 && static_cast<uint32_t>(call("__CARDSetFontEncode", font ^ 1)) == font && static_cast<uint32_t>(call("__CARDSetFontEncode", 2)) == (font ^ 1) &&
+              static_cast<uint32_t>(call("__CARDGetFontEncode")) == (font ^ 1),
+          "the cards' character set is changed, and only to one there is");
+    const auto moved = [&](uint32_t slot) { return static_cast<uint32_t>(call("CARDGetXferredBytes", slot)); };
+    const uint32_t moved_before = moved(0);
+    set(name, "f_zero.dat");
+    check(call("CARDCreate", 0, name, 3 * 8192, info) == 0 && moved(0) == moved_before + 2 * 8192, "CARDCreate, and the sectors it wrote");
+    std::memset(rt::guest_ptr(buffer), 0x44, 3 * 8192);
+    call("CARDWriteAsync", info, buffer, 3 * 8192, 0, done);
+    advance(cpu, ms(300));
+    check(moved(0) == moved_before + 4 * 8192 && wait(0, 0) == 0 && moved(0) == moved_before + 6 * 8192, "a write's progress counts up with its time");
+    check(call("CARDWrite", info, buffer, 8192, 0) == 0 && call("CARDRead", info, buffer2, 0x200, 0x200) == 0 && *rt::guest_ptr(buffer2) == 0x44,
+          "CARDWrite and CARDRead");
+    const auto permission = [&] { return static_cast<uint8_t>(bytes(folder / "card-a" / "GFZJ8P-f_zero.dat.gci")[0x34]); };
+    check(permission() == 4 && wait(call("CARDSetAttributesAsync", 0, rt::peek32(info + 4), 0x18, done), 0) == 0 && permission() == 0x18 &&
+              call("CARDSetAttributes", 0, rt::peek32(info + 4), 4) == 0 && permission() == 4 && call("CARDSetAttributes", 0, 99, 4) == -4,
+          "CARDSetAttributes sets the entry's permissions");
+    check(call("CARDGetStatus", 0, rt::peek32(info + 4), stat) == 0 && call("CARDSetStatus", 0, rt::peek32(info + 4), stat) == 0, "CARDSetStatus");
+    const uint32_t serial = 0x80100400;
+    check(call("CARDGetSerialNo", 0, serial) == 0 && call("CARDGetSerialNo", 1, serial + 8) == -3, "a card has a serial number; an empty slot none");
+    fs::create_directories(folder / "card-b");
+    check(call("CARDMount", 1, buffer2, 0) == 0 && call("CARDGetSerialNo", 1, serial + 8) == 0 &&
+              std::memcmp(rt::guest_ptr(serial), rt::guest_ptr(serial + 8), 8) != 0,
+          "and each card its own");
+    {
+        std::string gx(64 + 8192, '\x55');
+        std::memset(gx.data(), 0, 64);
+        std::memcpy(gx.data(), "GMBE8P", 6);
+        std::memcpy(gx.data() + 8, "f_zero.dat", 10);
+        gx[0x34] = 0, gx[0x39] = 1;
+        std::ofstream(folder / "card-b" / "gx.gci", std::ios::binary) << gx;
+    }
+    call("CARDUnmount", 1);
+    call("CARDMount", 1, buffer2, 0);
+    constexpr uint32_t gx_id = 0x80100420;
+    std::memcpy(rt::guest_ptr(gx_id), "GMBE8P", 6);
+    const uint32_t disc_id = 0x80000000u;
+    check(call("CARDOpen", 1, name, info2) == -4 && static_cast<uint32_t>(call("CARDGetDiskID", 1)) == disc_id && call("CARDSetDiskID", 1, gx_id) == 0 &&
+              static_cast<uint32_t>(call("CARDGetDiskID", 1)) == gx_id && call("CARDOpen", 1, name, info2) == 0 &&
+              call("CARDRead", info2, buffer2, 0x200, 0) == 0 && *rt::guest_ptr(buffer2) == 0x55,
+          "slot B looked at under another game's code, as the game does for F-Zero GX's: its save is found and read");
+    check(call("CARDOpen", 0, name, info) == 0, "slot A still under the game's own");
+    call("CARDSetDiskID", 1, 0);
+    check(static_cast<uint32_t>(call("CARDGetDiskID", 1)) == disc_id && call("CARDOpen", 1, name, info2) == -4, "and a null code is the disc's again");
+
+    fs::remove_all(folder);
+    std::printf("%s\n", failures ? "FAILED" : "all passed");
+    return failures ? 1 : 0;
+}

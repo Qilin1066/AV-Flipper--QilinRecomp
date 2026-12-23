@@ -1,134 +1,546 @@
 cmake_minimum_required(VERSION 3.25)
-project(AVFlipper VERSION 0.1.0 LANGUAGES C CXX)
-
-include(FetchContent)
-FetchContent_Declare(VulkanHeaders
-    GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
-    GIT_TAG 6802bb4733b63ed5efd3adb308a6c885ef180ea1
-)
-FetchContent_Declare(volk
-    GIT_REPOSITORY https://github.com/zeux/volk.git
-    GIT_TAG 54fc0d7a72887cbfc5b030d26897b2b40ac53fb8
-)
-set(VOLK_PULL_IN_VULKAN OFF)
-FetchContent_MakeAvailable(VulkanHeaders volk)
-target_link_libraries(volk PUBLIC Vulkan::Headers)
+# iPadOS and iOS (-DCMAKE_SYSTEM_NAME=iOS, tools/player-kit/ios.cmake): iOS 16,
+# the oldest the iOS kit is built for (tools/player-kit/ios/README-ios.txt.in).
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET 16.0 CACHE STRING "oldest iOS the runtime runs on")
+endif()
+project(AVFlipperQilinRecomp VERSION 0.5.4 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
-set(CMAKE_CXX_STANDARD_REQUIRED YES)
-set(CMAKE_CXX_EXTENSIONS NO)
-
-add_library(av-flipper-dol-loader STATIC src/dol.cpp)
-target_include_directories(av-flipper-dol-loader PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-
-add_library(av-flipper-guest-memory STATIC src/guest_memory.cpp)
-target_include_directories(av-flipper-guest-memory PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-
-add_library(av-flipper-guest-bus STATIC src/guest_bus.cpp)
-target_link_libraries(av-flipper-guest-bus PUBLIC av-flipper-guest-memory)
-
-add_executable(av-flipper-dol src/dol_main.cpp)
-target_link_libraries(av-flipper-dol PRIVATE av-flipper-dol-loader)
-if(MINGW)
-    target_link_options(av-flipper-dol PRIVATE -municode)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+# No C++ modules anywhere: without this, Ninja builds scan every C++ source for them with
+# clang-scan-deps (a second pass over each lifted file), which zig's Clang doesn't have.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+# The oldest compilers with the C++23 language and library features used (std::expected,
+# std::print, std::format): GCC 14, Clang 19, Xcode 16 (AppleClang 16), Visual Studio 2022 17.10.
+# Said here rather than by an error deep in a standard header.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 14)
+    message(FATAL_ERROR "GCC ${CMAKE_CXX_COMPILER_VERSION} is too old: C++23 <print> needs GCC 14 or newer")
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 19)
+    message(FATAL_ERROR "Clang ${CMAKE_CXX_COMPILER_VERSION} is too old: needs Clang 19 or newer")
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 16)
+    message(FATAL_ERROR "AppleClang ${CMAKE_CXX_COMPILER_VERSION} is too old: needs Xcode 16 or newer")
+elseif(MSVC AND MSVC_VERSION LESS 1940)
+    message(FATAL_ERROR "MSVC ${MSVC_VERSION} is too old: needs Visual Studio 2022 17.10 or newer")
+endif()
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "QilinRecomp requires a 64-bit host")
+endif()
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-add_executable(av-flipper-vulkan src/vulkan_probe.cpp)
-target_link_libraries(av-flipper-vulkan PRIVATE volk::volk)
-foreach(target IN ITEMS av-flipper-dol-loader av-flipper-guest-memory av-flipper-guest-bus
-                        av-flipper-dol av-flipper-vulkan)
+option(QILIN_VULKAN "Build the Vulkan 1.3 host" ON)
+option(QILIN_NATIVE "Optimize for the local CPU with GCC/Clang" OFF)
+option(QILIN_WERROR "Treat warnings in this project's own code as errors (CI)" OFF)
+# Symbols for AVF_PROFILE's report on Windows (tools/analysis/profile_report.py): with MSVC,
+# everything is compiled with /Zi and linked with /DEBUG, beside the executable's PDB. /OPT:REF
+# and /OPT:ICF, which /DEBUG would turn off, are kept, so the code is the release build's. Off:
+# the builds that are shipped have none.
+option(QILIN_PROFILE_SYMBOLS "MSVC: a PDB for the profiler's report (/Zi, /DEBUG; the same code)" OFF)
+if(MSVC AND QILIN_PROFILE_SYMBOLS)
+    add_compile_options(/Zi)
+    add_link_options(/DEBUG /OPT:REF /OPT:ICF)
+endif()
+# Sanitizers (GCC and Clang): -DQILIN_SANITIZE=address,undefined builds everything with them, and
+# the first report stops the program. The code lifted from the game is left out unless
+# QILIN_SANITIZE_LIFTED is on (48 or more large files a game: several times the build time); the lifter's output
+# is covered either way by the differential tests, whose lifted code always gets them. (As Mario
+# Kart: Double Dash!! QilinRecomp's; CI's sanitize and tsan jobs use it.)
+set(QILIN_SANITIZE "" CACHE STRING "Sanitizers to build with, e.g. address,undefined (GCC, Clang)")
+option(QILIN_SANITIZE_LIFTED "With QILIN_SANITIZE: the game's lifted code too" OFF)
+if(QILIN_SANITIZE)
     if(MSVC)
-        target_compile_options(${target} PRIVATE /W4)
+        message(FATAL_ERROR "QILIN_SANITIZE is for GCC and Clang")
+    endif()
+    add_compile_options(-fsanitize=${QILIN_SANITIZE} -fno-sanitize-recover=all -fno-omit-frame-pointer -g)
+    add_link_options(-fsanitize=${QILIN_SANITIZE})
+endif()
+# iPadOS and iOS: the game's runtime only (the iOS kit, for the Mac download's
+# "Play on iPad"), for a device or the Simulator. QILIN_IOS is defined for every
+# compile: the host layer's iOS side (host/src/ios.cpp), the disc from the app's
+# Documents (flipper/src/main.cpp). Other systems are unchanged.
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(QILIN_IOS ON)
+    add_compile_definitions(QILIN_IOS=1)
+else()
+    set(QILIN_IOS OFF)
+endif()
+# Android (the NDK's toolchain): the experimental Android kit only, arm64-v8a
+# (tools/player-kit/android.cmake), or x86_64 for the on-device builder's
+# self-test APK, which CI runs in an x86_64 emulator (build-android-apk.sh). QILIN_ANDROID is defined for every compile: the
+# host layer's Android side (the app's files folder, the whole screen), the game's
+# own thread and touch controller (flipper/src/main.cpp, android_touch.cpp).
+if(ANDROID)
+    if(NOT CMAKE_ANDROID_ARCH_ABI MATCHES "^(arm64-v8a|x86_64)$")
+        message(FATAL_ERROR "the experimental Android kit supports arm64-v8a (and x86_64, for CI's self-test) only")
+    endif()
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    add_compile_definitions(QILIN_ANDROID=1)
+endif()
+include(CTest)
+find_package(Threads REQUIRED)
+
+# The guest has explicit fused instructions. Preserve the rounding of ordinary
+# multiplies and adds even in an optimized host build.
+add_library(qilin_warnings INTERFACE)
+if(MSVC)
+    target_compile_options(qilin_warnings INTERFACE /W4 /permissive- /utf-8 /Zc:__cplusplus /Zc:preprocessor /fp:precise)
+    target_compile_definitions(qilin_warnings INTERFACE _CRT_SECURE_NO_WARNINGS)
+    if(QILIN_WERROR)
+        target_compile_options(qilin_warnings INTERFACE /WX)
+    endif()
+else()
+    target_compile_options(qilin_warnings INTERFACE -Wall -Wextra -Wpedantic -Wshadow -ffp-contract=off)
+    if(QILIN_WERROR)
+        target_compile_options(qilin_warnings INTERFACE -Werror)
+    endif()
+    if(QILIN_NATIVE)
+        if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+            target_compile_options(qilin_warnings INTERFACE -mcpu=native)
+        else()
+            target_compile_options(qilin_warnings INTERFACE -march=native)
+        endif()
+    endif()
+endif()
+
+add_library(qilin_dol STATIC recomp/src/dol.cpp recomp/src/sha256.cpp recomp/src/builds.cpp recomp/src/sdk_match.cpp)
+target_include_directories(qilin_dol PUBLIC recomp/src)
+target_link_libraries(qilin_dol PRIVATE qilin_warnings)
+
+# ---- Compressed disc images (compressed_disc.hpp): GCZ, WIA and RVZ, read in place ----
+# The decompressors come from libchdr (BSD-3-Clause) v0.3.0, fetched and
+# pinned as in Toy Commander, of which only the libraries it bundles are built:
+# the LZMA SDK's decoder (public domain; LZMA, and LZMA2's chunks on top of
+# it), miniz (Unlicense; zlib, for GCZ) and zstd's decompressor (taken under
+# its BSD licence; RVZ). Its own CMake project is added by hand (SOURCE_SUBDIR
+# points nowhere) so its test programs stay out of the build; its CHD library
+# is never built (nothing links it). Runtime code: no std::format.
+include(FetchContent)
+FetchContent_Declare(libchdr
+    URL https://github.com/rtissera/libchdr/archive/93d8c239ff0d4e8d7722985992649fce12d2463b.tar.gz
+    URL_HASH SHA256=f38fb1b3e907c8927271a57ad6e3c02347eaa2d5803f910880b4b3c3021b3657
+    SOURCE_SUBDIR no-cmake)
+FetchContent_MakeAvailable(libchdr)
+set(qilin_saved_shared ${BUILD_SHARED_LIBS})
+set(BUILD_SHARED_LIBS OFF)
+set(WITH_SYSTEM_ZLIB OFF CACHE BOOL "" FORCE)
+set(WITH_SYSTEM_ZSTD OFF CACHE BOOL "" FORCE)
+set(WITH_LZMA_ASM OFF CACHE BOOL "" FORCE)  # plain C: no assembler needed on any target
+add_subdirectory(${libchdr_SOURCE_DIR} ${libchdr_BINARY_DIR} EXCLUDE_FROM_ALL SYSTEM)
+set(BUILD_SHARED_LIBS ${qilin_saved_shared})
+# bzip2 is a separate dependency for WIA and RVZ. Build the library only.
+FetchContent_Declare(bzip2
+    URL https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz
+    URL_HASH SHA256=ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269
+    SOURCE_SUBDIR no-cmake)
+FetchContent_MakeAvailable(bzip2)
+add_library(qilin_bzip2 STATIC
+    ${bzip2_SOURCE_DIR}/blocksort.c ${bzip2_SOURCE_DIR}/huffman.c
+    ${bzip2_SOURCE_DIR}/crctable.c ${bzip2_SOURCE_DIR}/randtable.c
+    ${bzip2_SOURCE_DIR}/compress.c ${bzip2_SOURCE_DIR}/decompress.c
+    ${bzip2_SOURCE_DIR}/bzlib.c)
+target_include_directories(qilin_bzip2 SYSTEM PUBLIC ${bzip2_SOURCE_DIR})
+# bzlib.h uses DLL function pointers on Windows unless BZ_EXPORT is defined.
+target_compile_definitions(qilin_bzip2 PUBLIC
+    $<$<PLATFORM_ID:Windows>:BZ_EXPORT;NOMINMAX>)
+configure_file("${bzip2_SOURCE_DIR}/LICENSE" "${CMAKE_BINARY_DIR}/_deps/bzip2-LICENSE.txt" COPYONLY)
+set(QILIN_DECOMPRESSORS chdr-lzma miniz zstd qilin_bzip2)
+foreach(library IN LISTS QILIN_DECOMPRESSORS)
+    set_target_properties(${library} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    if(MSVC)
+        target_compile_options(${library} PRIVATE /W0)  # third-party code: its warnings aren't ours
     else()
-        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+        target_compile_options(${library} PRIVATE -w)
     endif()
 endforeach()
+add_library(qilin_compressed STATIC disc/src/compressed_disc.cpp disc/src/zip_member.cpp)
+target_include_directories(qilin_compressed PUBLIC disc/src)
+target_include_directories(qilin_compressed SYSTEM PRIVATE ${libchdr_SOURCE_DIR}/deps/lzma-25.01/include
+                           ${libchdr_SOURCE_DIR}/deps/miniz-3.1.1 ${libchdr_SOURCE_DIR}/deps/zstd-1.5.7)
+target_link_libraries(qilin_compressed PRIVATE ${QILIN_DECOMPRESSORS} qilin_warnings)
+set_target_properties(qilin_compressed PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# What the disc library adds to the player kit's archive (its kit_libraries).
+set(QILIN_DISC_LIBRARIES qilin_compressed ${QILIN_DECOMPRESSORS})
+# zstd's licence text, which libchdr's copy of its code doesn't carry: for the
+# downloads' LICENSES folder (libchdr's LICENSE.txt, the LZMA SDK's LICENSE and
+# miniz's notice at the top of miniz.c are in ${libchdr_SOURCE_DIR}).
+set(QILIN_ZSTD_LICENSE "${CMAKE_BINARY_DIR}/_deps/zstd-LICENSE.txt")
+if(NOT EXISTS "${QILIN_ZSTD_LICENSE}")
+    file(DOWNLOAD https://raw.githubusercontent.com/facebook/zstd/v1.5.7/LICENSE "${QILIN_ZSTD_LICENSE}"
+         EXPECTED_HASH SHA256=7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8)
+endif()
 
-include(CTest)
+add_library(qilin_disc STATIC disc/src/disc.cpp disc/src/file.cpp disc/src/tools.cpp)
+target_include_directories(qilin_disc PUBLIC disc/include)
+target_link_libraries(qilin_disc PRIVATE qilin_compressed qilin_warnings)
+
+add_library(qilin_identify STATIC recomp/src/identify.cpp)
+target_include_directories(qilin_identify PUBLIC recomp/src)
+target_link_libraries(qilin_identify PUBLIC qilin_dol qilin_disc PRIVATE qilin_compressed qilin_warnings)
+
+add_library(qilin_core STATIC recomp/src/dol_json.cpp recomp/src/decoder.cpp
+    recomp/src/cfg.cpp recomp/src/lift.cpp recomp/src/idle.cpp recomp/src/rel.cpp)
+target_link_libraries(qilin_core PUBLIC qilin_dol PRIVATE qilin_warnings)
+
+# A module's own loader, run at build time (module_loader.hpp), and the interpreter it runs on, which
+# the lifter's tests use as their reference (its floating point is the runtime's: cpu.hpp).
+add_library(qilin_ref STATIC recomp/tests/difftest/ref.cpp recomp/src/module_loader.cpp)
+target_include_directories(qilin_ref PUBLIC recomp/tests/difftest)
+target_link_libraries(qilin_ref PUBLIC qilin_core qilin_rt PRIVATE qilin_warnings)
+
+add_library(qilin_rt STATIC runtime/src/memory.cpp runtime/src/system.cpp runtime/src/report.cpp runtime/src/file.cpp)
+target_include_directories(qilin_rt PUBLIC runtime/include)
+target_link_libraries(qilin_rt PRIVATE qilin_warnings)
+if(ANDROID)
+    target_link_libraries(qilin_rt PUBLIC log)  # (system.cpp: the log's lines to logcat as well)
+endif()
+
+add_executable(qilin recomp/src/main.cpp)
+target_compile_definitions(qilin PRIVATE QILIN_VERSION="${PROJECT_VERSION}")
+target_link_libraries(qilin PRIVATE qilin_core qilin_ref qilin_identify qilin_warnings)
+
+add_executable(qilin-dsp recomp/src/dsp/dsplift.cpp)
+target_link_libraries(qilin-dsp PRIVATE qilin_dol qilin_warnings)
+
+add_library(qilin_dsp_core STATIC host/src/dsp_core.cpp host/src/dsp_ax.cpp)
+target_include_directories(qilin_dsp_core PUBLIC host/src)
+target_link_libraries(qilin_dsp_core PRIVATE qilin_warnings)
+
+add_executable(qilin_disc_tool disc/src/main.cpp)
+set_target_properties(qilin_disc_tool PROPERTIES OUTPUT_NAME qilin-disc)
+target_link_libraries(qilin_disc_tool PRIVATE qilin_disc qilin_dol qilin_warnings)
+if(WIN32)
+    target_link_libraries(qilin PRIVATE shell32)
+    target_link_libraries(qilin_disc_tool PRIVATE shell32)
+endif()
+
+# ---- The games ----
+# One runtime (flipper/), four programs: each is that runtime with the code lifted from its own
+# disc, which only the person building it has. An option names the disc: an image (.iso, .gcm,
+# .ciso, .gcz, .wia, .rvz, or a .zip of one) or the folder it was extracted into. Any of them together; with none,
+# everything that needs no game is built and tested. What tells the games apart at run time is
+# flipper/games/<exe>.cpp and recomp/src/builds.hpp.
+set(QILIN_SMB_DISC "" CACHE FILEPATH "Your own Super Monkey Ball disc (USA, GMBE8P)")
+set(QILIN_SMB2_DISC "" CACHE FILEPATH "Your own Super Monkey Ball 2 disc (USA, GM2E8P)")
+set(QILIN_GX_DISC "" CACHE FILEPATH "Your own F-Zero GX disc (USA, GFZE01)")
+set(QILIN_AX_DISC "" CACHE FILEPATH "Your own F-Zero AX disc (Triforce, GFZJ8P)")
+if(QILIN_DISC_IMAGE)
+    message(FATAL_ERROR "QILIN_DISC_IMAGE names no game: use QILIN_SMB_DISC, QILIN_SMB2_DISC, QILIN_GX_DISC or QILIN_AX_DISC")
+endif()
+set(AVF_GAMES)        # every game's program, whether its disc is given or not
+set(AVF_DISC_GAMES)   # those whose disc is given: built by flipper.cmake
+
+# avf_game(<exe> <disc ID> <disc option> <files> <title of its build>)
+#
+# One game. With its disc: main.dol out of it, that and the disc's REL modules lifted with the
+# build's plan (data/<disc ID>/plan.tsv), and the DSP microcode in main.dol, all in
+# <build>/games/<exe>, for flipper.cmake's avf_game_program(<exe>). <files>: how many files the
+# lifted code is split into (each takes its compiler up to about 1.5 GB).
+function(avf_game exe id option files build_title)
+    set(AVF_GAMES ${AVF_GAMES} ${exe} PARENT_SCOPE)
+    set(AVF_${exe}_ID "${id}" PARENT_SCOPE)
+    set(AVF_${exe}_BUILD "${build_title}" PARENT_SCOPE)
+    set(disc "${${option}}")
+    if(NOT disc)
+        return()
+    endif()
+    if(NOT EXISTS "${disc}")
+        message(FATAL_ERROR "${option}: there is no ${disc}")
+    endif()
+    set(plan "${CMAKE_CURRENT_SOURCE_DIR}/data/${id}/plan.tsv")
+    if(NOT EXISTS "${plan}")
+        message(FATAL_ERROR "${option}: ${build_title} has no plan yet (data/${id}/plan.tsv)")
+    endif()
+    set(disc_files "${disc}")
+    if(IS_DIRECTORY "${disc}")  # (a folder's own time says nothing of the files in it)
+        set(disc_files "${disc}/sys/main.dol" "${disc}/sys/fst.bin")
+    endif()
+    set(dir "${CMAKE_CURRENT_BINARY_DIR}/games/${exe}")
+    set(dol "${dir}/main.dol")
+    add_custom_command(OUTPUT "${dol}"
+        COMMAND qilin identify "${disc}" --json --build "${build_title}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${dir}"
+        COMMAND qilin_disc_tool dol "${disc}" "${dol}"
+        DEPENDS qilin qilin_disc_tool ${disc_files} VERBATIM)
+    add_custom_command(OUTPUT "${dir}/dsp_ucode.cpp"
+        COMMAND qilin-dsp lift "${dol}" -o "${dir}/dsp_ucode.cpp"
+        DEPENDS qilin-dsp "${dol}" VERBATIM)
+    set(sources "${dir}/game/table.cpp" "${dir}/game/replaced.cpp")
+    math(EXPR last "${files} - 1")
+    foreach(index RANGE 0 ${last})
+        string(LENGTH "${index}" digits)
+        math(EXPR zeros "3 - ${digits}")
+        string(REPEAT "0" ${zeros} padding)
+        list(APPEND sources "${dir}/game/lifted_${padding}${index}.cpp")
+    endforeach()
+    add_custom_command(OUTPUT "${dir}/game/complete.stamp"
+        BYPRODUCTS "${dir}/game/functions.hpp" ${sources}
+        COMMAND qilin lift "${dol}" -o "${dir}/game" --files ${files} --plans "${CMAKE_CURRENT_SOURCE_DIR}/data" --rel-disc "${disc}"
+        COMMAND "${CMAKE_COMMAND}" -E touch "${dir}/game/complete.stamp"
+        DEPENDS qilin "${dol}" "${plan}" ${disc_files} VERBATIM)
+    add_custom_target(${exe}_lift DEPENDS "${dir}/game/complete.stamp")
+    set(AVF_DISC_GAMES ${AVF_DISC_GAMES} ${exe} PARENT_SCOPE)
+    set(AVF_${exe}_SOURCES ${sources} PARENT_SCOPE)
+    if(BUILD_TESTING)
+        add_test(NAME ${exe}_identify COMMAND qilin identify "${disc}" --json --build "${build_title}")
+        # Its table against its main.dol (made by ${exe}_lift).
+        add_test(NAME ${exe}_build_test COMMAND qilin_build_test "${dol}")
+    endif()
+endfunction()
+# (The numbers of files are the downloads' too: tools/player-kit/games.sh.)
+avf_game(supermonkeyball GMBE8P QILIN_SMB_DISC 48 "Super Monkey Ball (USA)")
+avf_game(supermonkeyball2 GM2E8P QILIN_SMB2_DISC 48 "Super Monkey Ball 2 (USA)")
+avf_game(fzerogx GFZE01 QILIN_GX_DISC 48 "F-Zero GX (USA)")
+avf_game(fzeroax GFZJ8P QILIN_AX_DISC 64 "F-Zero AX (Japan)")
+
+if(QILIN_VULKAN)
+    include(FetchContent)
+    FetchContent_Declare(VulkanHeaders
+        GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
+        GIT_TAG vulkan-sdk-1.4.363.0 GIT_SHALLOW ON)
+    FetchContent_Declare(volk
+        GIT_REPOSITORY https://github.com/zeux/volk.git
+        GIT_TAG vulkan-sdk-1.4.363.0 GIT_SHALLOW ON SOURCE_SUBDIR no-cmake)
+    FetchContent_MakeAvailable(VulkanHeaders volk)
+    add_library(qilin_volk STATIC "${volk_SOURCE_DIR}/volk.c")
+    target_include_directories(qilin_volk SYSTEM PUBLIC "${volk_SOURCE_DIR}")
+    target_compile_definitions(qilin_volk PUBLIC VK_NO_PROTOTYPES)
+    target_link_libraries(qilin_volk PUBLIC Vulkan::Headers ${CMAKE_DL_LIBS})
+    if(QILIN_IOS)
+        # MoltenVK is linked in statically (an iOS app can't load a library of
+        # its own), and its library defines every Vulkan function under its own
+        # name: volk's pointers of the same names go into namespace volk
+        # (VOLK_NAMESPACE, which compiles volk.c as C++), and volk is given
+        # MoltenVK's vkGetInstanceProcAddr (host/src/moltenvk.cpp). The window's
+        # surface is a Metal layer's (VK_EXT_metal_surface).
+        set_source_files_properties("${volk_SOURCE_DIR}/volk.c" PROPERTIES LANGUAGE CXX)
+        target_compile_definitions(qilin_volk PUBLIC VOLK_NAMESPACE VK_USE_PLATFORM_METAL_EXT)
+    endif()
+    # A GLSL compiler for tools/build_shaders.py (the SPIR-V is committed: only
+    # someone changing a shader needs one). Off by default; with it on, the
+    # qilin_shader_compiler target builds Khronos's, pinned to the version that
+    # compiled the committed SPIR-V, and the script finds it.
+    option(QILIN_SHADER_COMPILER "Build glslang, to regenerate the committed SPIR-V" OFF)
+    if(QILIN_SHADER_COMPILER)
+        set(ENABLE_OPT OFF CACHE BOOL "" FORCE)
+        set(ENABLE_HLSL OFF CACHE BOOL "" FORCE)
+        set(GLSLANG_TESTS OFF CACHE BOOL "" FORCE)
+        set(GLSLANG_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+        set(ENABLE_GLSLANG_BINARIES ON CACHE BOOL "" FORCE)
+        set(BUILD_EXTERNAL OFF CACHE BOOL "" FORCE)
+        FetchContent_Declare(glslang GIT_REPOSITORY https://github.com/KhronosGroup/glslang GIT_TAG 15.1.0 GIT_SHALLOW ON
+                             EXCLUDE_FROM_ALL)
+        FetchContent_MakeAvailable(glslang)
+        add_custom_target(qilin_shader_compiler DEPENDS glslang-standalone)
+    endif()
+endif()
+
+# The downloads' launcher (tools/player-kit/launcher, the same files in every Qilin
+# project: ADOPTING.md there): its core and tests here, its program in
+# flipper.cmake (qilin_launcher_program, where SDL3 and Dear ImGui are known).
+# Before the game: it enables the resource compiler on Windows.
+set(QILIN_LAUNCHER_QILIN qilin)
+include(tools/player-kit/launcher/launcher.cmake)
+target_link_libraries(qilin_launcher_core PRIVATE Threads::Threads)
+if(TARGET qilin_launcher_build_test)
+    add_dependencies(qilin_launcher_build_test qilin qilin_launcher_stub)
+endif()
+
+option(QILIN_PLAYER_KIT "Build the player kit (tools/player-kit/kit.cmake): the downloads' prebuilt runtime" OFF)
+if(QILIN_VULKAN)
+    include(flipper/flipper.cmake)
+elseif(QILIN_PLAYER_KIT)
+    message(FATAL_ERROR "the player kit needs the game's runtime: QILIN_VULKAN=ON")
+endif()
+
 if(BUILD_TESTING)
-    add_executable(av-flipper-dol-test tests/dol_test.cpp)
-    target_link_libraries(av-flipper-dol-test PRIVATE av-flipper-dol-loader)
-    add_test(NAME av-flipper-dol-loader COMMAND av-flipper-dol-test)
+    add_executable(qilin_cache_file_test host/tests/cache_file_test.cpp host/src/cache_file.cpp)
+    target_include_directories(qilin_cache_file_test PRIVATE host/include)
+    target_link_libraries(qilin_cache_file_test PRIVATE qilin_warnings)
+    add_test(NAME qilin_cache_file_test COMMAND qilin_cache_file_test)
+    set(dsp_synth "${CMAKE_CURRENT_BINARY_DIR}/dsp_test/dsp_synth.cpp")
+    set(dsp_fixture "${CMAKE_CURRENT_SOURCE_DIR}/host/tests/dsp_synth.txt")
+    add_custom_command(OUTPUT "${dsp_synth}"
+        COMMAND qilin-dsp lift --words "${dsp_fixture}" --roots 00e8,00ea,011b,012d -o "${dsp_synth}"
+        DEPENDS qilin-dsp "${dsp_fixture}" VERBATIM)
+    add_executable(qilin_dsp_test host/tests/dsp_test.cpp "${dsp_synth}")
+    target_link_libraries(qilin_dsp_test PRIVATE qilin_dsp_core qilin_warnings)
+    set_source_files_properties("${dsp_synth}" PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>")
+    add_test(NAME qilin_dsp_test COMMAND qilin_dsp_test)
+    include(host/tests/dsp_tests.cmake)  # the DSP's variants: no game needed unless QILIN_DSP_DOLS lists DOLs
 
-    add_executable(av-flipper-guest-memory-test tests/guest_memory_test.cpp)
-    target_link_libraries(av-flipper-guest-memory-test PRIVATE av-flipper-guest-memory)
-    add_test(NAME av-flipper-guest-memory COMMAND av-flipper-guest-memory-test)
+    add_executable(qilin_guest_clock_test runtime/tests/guest_clock_test.cpp)
+    target_include_directories(qilin_guest_clock_test PRIVATE runtime/src)
+    target_link_libraries(qilin_guest_clock_test PRIVATE qilin_warnings Threads::Threads)
+    add_test(NAME qilin_guest_clock_test COMMAND qilin_guest_clock_test)
+    set_tests_properties(qilin_guest_clock_test PROPERTIES TIMEOUT 30)
 
-    add_executable(av-flipper-guest-bus-test tests/guest_bus_test.cpp)
-    target_link_libraries(av-flipper-guest-bus-test PRIVATE av-flipper-guest-bus)
-    add_test(NAME av-flipper-guest-bus COMMAND av-flipper-guest-bus-test)
+    # The runtime's file helpers and option parsing (saves, settings, frame dumps, AVF_* values).
+    add_executable(qilin_rt_file_test runtime/tests/file_options_test.cpp)
+    target_link_libraries(qilin_rt_file_test PRIVATE qilin_rt qilin_warnings)
+    add_test(NAME qilin_rt_file_test COMMAND qilin_rt_file_test)
+    set_tests_properties(qilin_rt_file_test PROPERTIES TIMEOUT 60)
+    # The same run, judged by what it says: an option's value that doesn't read is told, by name.
+    add_test(NAME qilin_rt_option_messages_test COMMAND qilin_rt_file_test)
+    set_tests_properties(qilin_rt_option_messages_test PROPERTIES TIMEOUT 60 PASS_REGULAR_EXPRESSION
+        "QILIN_TEST_COUNT: \"10s\" isn't a whole number from 0: left at its default.*QILIN_TEST_SPEED: \"fast\" isn't a number")
 
-    add_executable(av-flipper-boot-memory-test
-        tools/local_recomp/boot_memory.cpp tools/local_recomp/boot_memory.test.cpp)
-    target_link_libraries(av-flipper-boot-memory-test PRIVATE av-flipper-guest-memory)
-    add_test(NAME av-flipper-boot-memory COMMAND av-flipper-boot-memory-test)
-
-    add_executable(av-flipper-gekko-data-cache-test tools/local_recomp/gekko_data_cache.test.cpp)
-    add_test(NAME av-flipper-gekko-data-cache COMMAND av-flipper-gekko-data-cache-test)
-
-    add_executable(av-flipper-gekko-l2-cache-test tools/local_recomp/gekko_l2_cache.test.cpp)
-    add_test(NAME av-flipper-gekko-l2-cache COMMAND av-flipper-gekko-l2-cache-test)
-
-    add_executable(av-flipper-gekko-vector-snapshot-test tools/local_recomp/gekko_vector_snapshot.test.cpp)
-    add_test(NAME av-flipper-gekko-vector-snapshot COMMAND av-flipper-gekko-vector-snapshot-test)
-
-    add_executable(av-flipper-gekko-processor-interface-test tools/local_recomp/gekko_processor_interface.test.cpp)
-    target_link_libraries(av-flipper-gekko-processor-interface-test PRIVATE av-flipper-guest-bus)
-    add_test(NAME av-flipper-gekko-processor-interface COMMAND av-flipper-gekko-processor-interface-test)
-
-    add_executable(av-flipper-gekko-memory-interface-test tools/local_recomp/gekko_memory_interface.test.cpp)
-    target_link_libraries(av-flipper-gekko-memory-interface-test PRIVATE av-flipper-guest-bus)
-    add_test(NAME av-flipper-gekko-memory-interface COMMAND av-flipper-gekko-memory-interface-test)
-
-    add_executable(av-flipper-gekko-dsp-control-test tools/local_recomp/gekko_dsp_control.test.cpp)
-    target_link_libraries(av-flipper-gekko-dsp-control-test PRIVATE av-flipper-guest-bus)
-    add_test(NAME av-flipper-gekko-dsp-control COMMAND av-flipper-gekko-dsp-control-test)
-
-    add_executable(av-flipper-gekko-audio-control-test tools/local_recomp/gekko_audio_control.test.cpp)
-    target_link_libraries(av-flipper-gekko-audio-control-test PRIVATE av-flipper-guest-bus)
-    add_test(NAME av-flipper-gekko-audio-control COMMAND av-flipper-gekko-audio-control-test)
-
-    add_executable(av-flipper-gekko-exi-control-test tools/local_recomp/gekko_exi_control.test.cpp)
-    target_link_libraries(av-flipper-gekko-exi-control-test PRIVATE av-flipper-guest-bus)
-    add_test(NAME av-flipper-gekko-exi-control COMMAND av-flipper-gekko-exi-control-test)
-
-    add_executable(av-flipper-gekko-video-clock-test tools/local_recomp/gekko_video_clock.test.cpp)
-    target_link_libraries(av-flipper-gekko-video-clock-test PRIVATE av-flipper-guest-bus)
-    add_test(NAME av-flipper-gekko-video-clock COMMAND av-flipper-gekko-video-clock-test)
-
-    add_executable(av-flipper-gekko-serial-poll-test tools/local_recomp/gekko_serial_poll.test.cpp)
-    target_link_libraries(av-flipper-gekko-serial-poll-test PRIVATE av-flipper-guest-bus)
-    add_test(NAME av-flipper-gekko-serial-poll COMMAND av-flipper-gekko-serial-poll-test)
-
-    add_executable(av-flipper-gekko-serial-control-test tools/local_recomp/gekko_serial_control.test.cpp)
-    target_link_libraries(av-flipper-gekko-serial-control-test PRIVATE av-flipper-guest-bus)
-    add_test(NAME av-flipper-gekko-serial-control COMMAND av-flipper-gekko-serial-control-test)
-
-    add_executable(av-flipper-gekko-serial-ram-test tools/local_recomp/gekko_serial_ram.test.cpp)
-    target_link_libraries(av-flipper-gekko-serial-ram-test PRIVATE av-flipper-guest-bus)
-    add_test(NAME av-flipper-gekko-serial-ram COMMAND av-flipper-gekko-serial-ram-test)
-
-    add_executable(av-flipper-gekko-serial-disconnected-test tools/local_recomp/gekko_serial_disconnected.test.cpp)
-    target_link_libraries(av-flipper-gekko-serial-disconnected-test PRIVATE av-flipper-guest-bus)
-    add_test(NAME av-flipper-gekko-serial-disconnected COMMAND av-flipper-gekko-serial-disconnected-test)
-
-    find_package(Python3 3.11 QUIET COMPONENTS Interpreter)
-    if(Python3_Interpreter_FOUND)
-        add_test(NAME av-flipper-dol-parity
-            COMMAND ${CMAKE_COMMAND} -E env "AV_FLIPPER_NATIVE_DOL=$<TARGET_FILE:av-flipper-dol>"
-                    "${Python3_EXECUTABLE}" -m unittest discover -s tests -p test_dol_parity.py -v
-        )
-        set_tests_properties(av-flipper-dol-parity PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-
-        add_test(NAME av-flipper-vulkan-frame
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_vulkan_frame.py"
-                    "$<TARGET_FILE:av-flipper-vulkan>"
-        )
-        set_tests_properties(av-flipper-vulkan-frame PROPERTIES SKIP_RETURN_CODE 77)
+    # The crash handler's report, from a host thread that says what it is: a bad access, and a stack
+    # overflow (which needs the handler's own stack). Judged by the report; not under the sanitizers,
+    # which take these faults themselves.
+    if(NOT QILIN_SANITIZE)
+        add_executable(qilin_crash_report_test runtime/tests/crash_report_test.cpp)
+        target_link_libraries(qilin_crash_report_test PRIVATE qilin_rt qilin_warnings)
+        add_test(NAME qilin_crash_report_test_fault COMMAND qilin_crash_report_test fault)
+        set_tests_properties(qilin_crash_report_test_fault PROPERTIES TIMEOUT 30
+            PASS_REGULAR_EXPRESSION "crashed: (an access violation|a segmentation fault|a bus error)[^\n]*\n  .not on a guest thread: on the test's thread[^\n]*\n  build: the test's build 1.2.3 \\((Windows|Linux|macOS) (x86-64|ARM64)\\)")
+        add_test(NAME qilin_crash_report_test_overflow COMMAND qilin_crash_report_test overflow)
+        set_tests_properties(qilin_crash_report_test_overflow PROPERTIES TIMEOUT 30
+            PASS_REGULAR_EXPRESSION "crashed: (a stack overflow|a segmentation fault|a bus error)[^\n]*\n  .not on a guest thread: on the test's thread")
+        # abort() (a failed check, a pure virtual call): reported too, on Windows as well.
+        add_test(NAME qilin_crash_report_test_abort COMMAND qilin_crash_report_test abort)
+        set_tests_properties(qilin_crash_report_test_abort PROPERTIES TIMEOUT 30
+            PASS_REGULAR_EXPRESSION "crashed: an abort[^\n]*\n  .not on a guest thread: on the test's thread[^\n]*\n  build: the test's build 1.2.3")
+        # The log file stops at 64 MiB, but for a crash report after it.
+        add_test(NAME qilin_crash_report_test_log COMMAND qilin_crash_report_test log)
+        set_tests_properties(qilin_crash_report_test_log PROPERTIES TIMEOUT 120)
     endif()
 
-    add_test(NAME av-flipper-vulkan-offscreen COMMAND av-flipper-vulkan --self-test)
-    add_test(NAME av-flipper-vulkan-colors
-        COMMAND av-flipper-vulkan --self-test-colors 1175C389 E63A20A7)
-    set_tests_properties(av-flipper-vulkan-offscreen av-flipper-vulkan-colors PROPERTIES SKIP_RETURN_CODE 77)
+    add_executable(qilin_disc_tests disc/tests/tests.cpp)
+    target_link_libraries(qilin_disc_tests PRIVATE qilin_disc qilin_compressed qilin_bzip2 qilin_warnings Threads::Threads)
+    add_test(NAME qilin_disc_tests COMMAND qilin_disc_tests)
+
+    add_executable(qilin_identify_test recomp/tests/identify_test.cpp)
+    target_link_libraries(qilin_identify_test PRIVATE qilin_identify qilin_compressed qilin_bzip2 qilin_warnings)
+    target_include_directories(qilin_identify_test PRIVATE disc/tests)  # compressed_disc_test.hpp's image writers
+    add_test(NAME qilin_identify_test COMMAND qilin_identify_test)
+
+    # The builds' descriptions: the four games' and the shape source's.
+    add_executable(qilin_build_test recomp/tests/build_test.cpp)
+    target_link_libraries(qilin_build_test PRIVATE qilin_dol qilin_warnings)
+    add_test(NAME qilin_build_test COMMAND qilin_build_test)
+
+    add_executable(qilin_tests recomp/tests/tests.cpp)
+    target_link_libraries(qilin_tests PRIVATE qilin_core qilin_rt qilin_warnings)
+    add_test(NAME qilin_tests COMMAND qilin_tests)
+    # Paired singles as vectors (cpu.hpp, ps::V) against the scalar single-mode helpers: the
+    # implementation this build uses, the plain pairs every other host gets, and on x86 the NEON
+    # one's logic over x86 stand-ins for its intrinsics.
+    add_executable(qilin_ps_test recomp/tests/ps_test.cpp)
+    target_link_libraries(qilin_ps_test PRIVATE qilin_rt qilin_warnings)
+    add_test(NAME qilin_ps_test COMMAND qilin_ps_test)
+    add_executable(qilin_ps_test_pairs recomp/tests/ps_test.cpp)
+    target_compile_definitions(qilin_ps_test_pairs PRIVATE QILIN_PS_SCALAR)
+    target_link_libraries(qilin_ps_test_pairs PRIVATE qilin_rt qilin_warnings)
+    add_test(NAME qilin_ps_test_pairs COMMAND qilin_ps_test_pairs)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+        add_executable(qilin_ps_test_neon_shim recomp/tests/ps_test.cpp)
+        target_compile_definitions(qilin_ps_test_neon_shim PRIVATE QILIN_PS_NEON_SHIM)
+        target_link_libraries(qilin_ps_test_neon_shim PRIVATE qilin_rt qilin_warnings)
+        add_test(NAME qilin_ps_test_neon_shim COMMAND qilin_ps_test_neon_shim)
+    endif()
+    add_executable(qilin_rel_test recomp/tests/rel_test.cpp)  # a module lifted at one placement, run at another
+    target_link_libraries(qilin_rel_test PRIVATE qilin_core qilin_ref qilin_rt qilin_warnings)
+    add_test(NAME qilin_rel_test COMMAND qilin_rel_test)
+
+    add_executable(qilin_difftest_gen recomp/tests/difftest/gen.cpp)
+    target_link_libraries(qilin_difftest_gen PRIVATE qilin_core qilin_warnings)
+    set(test_cases "${CMAKE_CURRENT_BINARY_DIR}/difftest_cases.cpp")
+    add_custom_command(OUTPUT "${test_cases}"
+        COMMAND qilin_difftest_gen "${test_cases}" 96
+        DEPENDS qilin_difftest_gen VERBATIM)
+    add_executable(qilin_difftest recomp/tests/difftest/run.cpp "${test_cases}")
+    target_include_directories(qilin_difftest PRIVATE recomp/tests/difftest)
+    target_link_libraries(qilin_difftest PRIVATE qilin_core qilin_ref qilin_rt qilin_warnings)
+    if(MSVC)
+        set_source_files_properties("${test_cases}" PROPERTIES COMPILE_OPTIONS "/w;/bigobj")
+    else()
+        set_source_files_properties("${test_cases}" PROPERTIES COMPILE_OPTIONS "-w")
+    endif()
+    add_test(NAME qilin_difftest COMMAND qilin_difftest)
+    # Small programs (calls, loops, branches, single mode across instructions) against the same reference.
+    add_executable(qilin_seqtest_gen recomp/tests/difftest/seqgen.cpp)
+    target_include_directories(qilin_seqtest_gen PRIVATE recomp/tests/difftest runtime/include)
+    target_link_libraries(qilin_seqtest_gen PRIVATE qilin_core qilin_warnings)
+    set(seq_cases "${CMAKE_CURRENT_BINARY_DIR}/seqtest_cases.cpp")
+    add_custom_command(OUTPUT "${seq_cases}"
+        COMMAND qilin_seqtest_gen "${seq_cases}"
+        DEPENDS qilin_seqtest_gen VERBATIM)
+    add_executable(qilin_seqtest recomp/tests/difftest/seqrun.cpp "${seq_cases}")
+    target_include_directories(qilin_seqtest PRIVATE recomp/tests/difftest)
+    target_link_libraries(qilin_seqtest PRIVATE qilin_core qilin_ref qilin_rt qilin_warnings)
+    set_source_files_properties("${seq_cases}" PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/w;/bigobj,-w>")
+    # Keep line numbers for generated cases without full GCC sanitizer debug data.
+    if(QILIN_SANITIZE AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        set_property(SOURCE "${seq_cases}" APPEND PROPERTY COMPILE_OPTIONS -g1)
+    endif()
+    add_test(NAME qilin_seqtest COMMAND qilin_seqtest)
+
+    # The runtime's floating-point helpers against exact rational arithmetic
+    # (recomp/tests/fp/fp_check.py): rounding, the NI flush, round25, the single multiply-add's one
+    # rounding, conversions, quantisation, and fres/frsqrte (with hardware results for frsqrte).
+    # The differential tests' reference calls the same helpers as lifted code, so this is the check
+    # of the arithmetic itself. Built with this compiler and run on this CPU, so each CI platform
+    # checks its own FPU's part in the results. (From Punch-Out!! and Mario Kart: Double Dash!!
+    # QilinRecomp.)
+    add_executable(qilin_fp_eval recomp/tests/fp/fp_eval.cpp)
+    target_link_libraries(qilin_fp_eval PRIVATE qilin_rt qilin_warnings)
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_FOUND)
+        add_test(NAME qilin_fp_check COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/recomp/tests/fp/fp_check.py
+                 $<TARGET_FILE:qilin_fp_eval> --cases 40000)
+        # Every function the runtime replaces is described for each game, and its plan replaces it.
+        add_test(NAME avf_places_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/recomp/tests/places_test.py)
+        # The Android kit's touch controller's layout and fingers (TouchLayout.java), on a desktop
+        # JVM where there is a JDK. (Its PC setup's test, android_builder_test.py, is CI's own step.)
+        find_package(Java QUIET COMPONENTS Runtime Development)
+        if(Java_FOUND)
+            add_test(NAME flipper_android_touch_layout_test COMMAND Python3::Interpreter
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/android_touch_test.py --java ${Java_JAVA_EXECUTABLE} --javac ${Java_JAVAC_EXECUTABLE})
+        endif()
+    endif()
+
+    # The source tree's scripts (Play and Update AV-Flipper.bat run build-avf.ps1;
+    # avf.sh and the player kit's packaging scripts are POSIX sh): they parse.
+    find_program(QILIN_POWERSHELL NAMES pwsh powershell)
+    if(QILIN_POWERSHELL)
+        add_test(NAME flipper_powershell_syntax_test COMMAND ${QILIN_POWERSHELL} -NoProfile -ExecutionPolicy Bypass
+                 -File ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/powershell_syntax_test.ps1)
+    endif()
+    find_program(QILIN_SH NAMES sh)
+    if(QILIN_SH)
+        foreach(script avf.sh tools/player-kit/package.sh tools/player-kit/package-linux.sh tools/player-kit/package-macos.sh
+                       tools/player-kit/smoke-linux.sh tools/player-kit/check-macos.sh tools/player-kit/licences.sh
+                       tools/player-kit/games.sh tools/player-kit/trim-toolchain.sh tools/player-kit/package-ios-kit.sh
+                       tools/player-kit/check-ios-kit.sh)
+            get_filename_component(name ${script} NAME_WE)
+            add_test(NAME flipper_sh_syntax_test_${name} COMMAND ${QILIN_SH} -n ${CMAKE_CURRENT_SOURCE_DIR}/${script})
+        endforeach()
+        # ./avf.sh --help prints its header comment, and only that (not the script's first line of code).
+        add_test(NAME flipper_sh_help_test COMMAND ${QILIN_SH} ${CMAKE_CURRENT_SOURCE_DIR}/avf.sh --help)
+        set_tests_properties(flipper_sh_help_test PROPERTIES PASS_REGULAR_EXPRESSION "hour on a Pi 4"
+                             FAIL_REGULAR_EXPRESSION "set -eu")
+    endif()
 endif()
+
+# Checked cache persistence is part of the host archive shipped in player kits.
+if(TARGET qilin_host)
+    target_sources(qilin_host PRIVATE host/src/cache_file.cpp)
+endif()
+
+# Bounded DOL loading, including an allocation-limited oversized-file regression.
+# Not under the sanitizers: the test replaces the global operator new, which their runtimes
+# define too (Clang's, linked whole, clash with it at the link).
+if(NOT QILIN_SANITIZE)
+    add_executable(qilin_dol_load_test recomp/tests/dol_load_test.cpp)
+    target_link_libraries(qilin_dol_load_test PRIVATE qilin_dol qilin_warnings)
+    if(COMMAND qilin_tool)
+        qilin_tool(qilin_dol_load_test)
+    endif()
+    add_test(NAME qilin_dol_load_test COMMAND qilin_dol_load_test "${CMAKE_CURRENT_BINARY_DIR}/dol-load-check-$<CONFIG>")
+endif()
+
+# The hardware probe (AVF_PROBE, off by default): a side tool with its own programs and tests.
+include(tools/local_recomp/probe_tests.cmake)

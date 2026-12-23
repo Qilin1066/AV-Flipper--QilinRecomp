@@ -1,0 +1,241 @@
+#include "save_history.hpp"
+#include <algorithm>
+#include <chrono>
+#include <fstream>
+#include <iterator>
+#include <cstdio>
+#include <random>
+
+namespace fs = std::filesystem;
+int main() {
+    fs::path folder = fs::temp_directory_path() / u8"avf-history-セーブ-é-";  // a name outside the code page
+    folder += std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(std::random_device{}());
+    const fs::path save = folder / "card-a" / "GEZE8P-save.gci";
+    fs::create_directories(save.parent_path());
+    int failures = 0;
+    const auto check = [&](bool ok, const char* what) { std::printf("%s %s\n", ok ? "ok" : "FAIL", what); if (!ok) ++failures; };
+    const auto write = [&](const std::string& text) { std::ofstream out(save, std::ios::binary); out << text; };
+    const auto read = [&](const fs::path& path) { std::ifstream in(path, std::ios::binary); return std::string(std::istreambuf_iterator<char>(in), {}); };
+    std::string error;
+    for (int i = 0; i < 8; ++i) {
+        write("version " + std::to_string(i));
+        check(avf::backup_save(folder, save, error), "backup succeeds");
+    }
+#if defined(_WIN32)
+    {
+        // An old copy that can't be removed (held open by another program: an editor, a virus
+        // scanner) doesn't refuse the save: the new copy is kept, and the old one goes at a later save.
+        const fs::path history = folder / "save-backups/card-a/GEZE8P-save.gci.history";
+        std::vector<fs::path> kept;
+        for (const auto& e : fs::directory_iterator(history)) kept.push_back(e.path());
+        std::sort(kept.begin(), kept.end());
+        {
+            std::ifstream held(kept.front(), std::ios::binary);  // (shared for reading and writing, not for deleting)
+            write("while the oldest is held");
+            check(held && avf::backup_save(folder, save, error), "a backup is made while the oldest copy can't be removed");
+            check(fs::exists(kept.front()), "the held copy stays meanwhile");
+        }
+        write("after it is let go");
+        check(avf::backup_save(folder, save, error) && !fs::exists(kept.front()) &&
+                  std::distance(fs::directory_iterator(history), fs::directory_iterator()) == 5,
+              "and goes at the next save");
+    }
+#endif
+    {
+        // A read-only save is kept (its copy made writable to flush it), not refused, so the game can
+        // still delete it and a backup of it can be restored.
+        write("read-only save");
+        fs::permissions(save, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove);
+        check(avf::backup_save(folder, save, error), "a read-only save is kept");
+        fs::permissions(save, fs::perms::owner_write, fs::perm_options::add);
+    }
+    auto backups = avf::save_backups(folder);
+    check(backups.size() == 5, "history bounded to five per save");
+    const auto selected = backups.back().file; // oldest retained: exercises pruning during restore
+    const std::string selected_data = read(selected);
+    write("current save");
+    const fs::path old_temporary = folder / "restore-save.txt.tmp";
+    fs::create_directory(old_temporary);
+    check(avf::request_save_restore(folder, selected, error), "restore request queued");
+    check(read(save) == "current save", "queued restore leaves running game's save untouched");
+    fs::path neighboring_save = save;
+    neighboring_save += ".restore.tmp";
+    std::ofstream(neighboring_save, std::ios::binary) << "another save";
+    fs::path occupied_stage = save;
+    occupied_stage += ".stage0";
+    fs::create_directory(occupied_stage);
+    std::ofstream(occupied_stage / "save", std::ios::binary) << "already there";
+    fs::path occupied_file = save;
+    occupied_file += ".stage1";
+    std::ofstream(occupied_file, std::ios::binary) << "also there";
+    check(avf::apply_save_restore(folder, error) && read(save) == selected_data, "restore applied before next boot");
+    fs::path owned_stage = save;
+    owned_stage += ".stage2";
+    check(read(neighboring_save) == "another save" && read(occupied_stage / "save") == "already there" &&
+              read(occupied_file) == "also there" && !fs::exists(owned_stage),
+          "restore preserves neighboring files and removes only its own stage");
+    bool current_preserved = false;
+    for (const auto& item : avf::save_backups(folder)) current_preserved |= read(item.file) == "current save";
+    check(current_preserved, "pre-restore save can be recovered");
+    check(!fs::exists(folder / "restore-save.txt"), "completed restore request removed");
+    check(fs::is_directory(old_temporary), "queueing a restore leaves a pre-existing staging path alone");
+    check(!avf::request_save_restore(folder, folder / "../outside.bak", error), "outside path rejected");
+    { std::ofstream invalid(folder / "restore-save.txt"); invalid << "../../outside.bak\n"; }
+    check(!avf::apply_save_restore(folder, error) && read(save) == selected_data, "bad request cannot modify current save");
+    check(!fs::exists(folder / "restore-save.txt") && fs::exists(folder / "restore-save.failed.txt") &&
+              avf::apply_save_restore(folder, error),
+          "a failed request is set aside: the next start isn't stopped by it again");
+    // A request edited on Windows: a byte-order mark and CR LF.
+    write("current again");
+    const auto second = avf::save_backups(folder).front().file;
+    const std::string second_data = read(second);
+    check(avf::request_save_restore(folder, second, error), "second restore request queued");
+    {
+        const std::string line = read(folder / "restore-save.txt");
+        std::ofstream edited(folder / "restore-save.txt", std::ios::binary);
+        edited << "\xEF\xBB\xBF" << line.substr(0, line.size() - 1) << "\r\n";
+    }
+    check(avf::apply_save_restore(folder, error) && read(save) == second_data, "request with a byte-order mark and CR LF applied");
+    { std::ofstream huge(folder / "restore-save.txt", std::ios::binary); huge << std::string(2000, 'a') << '\n'; }
+    check(!avf::apply_save_restore(folder, error), "oversized request refused");
+#if defined(_WIN32)
+    { std::ofstream malformed(folder / "restore-save.txt", std::ios::binary); malformed << "\xC3\x28\n"; }
+    check(!avf::apply_save_restore(folder, error) && !fs::exists(folder / "restore-save.txt"),
+          "a restore request with an invalid UTF-8 path is set aside");
+#endif
+    fs::remove(folder / "restore-save.txt");
+    // A stale staging file from an interrupted operation is never offered as a backup.
+    { fs::path tmp = backups.front().file; tmp += ".tmp"; std::ofstream partial(tmp); partial << "partial"; }
+    check(avf::save_backups(folder).size() == 5, "incomplete backups ignored");
+    fs::create_directories(folder / "save-backups/card-a/blocked.gci.history");
+    const fs::path blocked = folder / "card-a" / "blocked.gci";
+    fs::create_directory(blocked);
+    check(!avf::backup_save(folder, blocked, error), "non-file destination reports failure");
+    // Only the memory cards' files have a history, and only they can be restored over.
+    { std::ofstream settings(folder / "settings.ini"); settings << "x"; }
+    check(!avf::backup_save(folder, folder / "settings.ini", error), "a file outside the cards is refused");
+    fs::create_directories(folder / "save-backups/elsewhere/file.history");
+    { std::ofstream stray(folder / "save-backups/elsewhere/file.history/00000000000000000001-000000.bak"); stray << "x"; }
+    check(avf::save_backups(folder).size() == 5, "a backup that would restore outside the cards is not offered");
+    check(!avf::request_save_restore(folder, folder / "save-backups/elsewhere/file.history/00000000000000000001-000000.bak", error),
+          "nor accepted");
+    check(avf::save_backups(folder).front().label.starts_with("Card A: GEZE8P-save / "), "labels name the card and the file");
+    {
+        // The clock set back: a new copy is named after the newest kept, so the pruning doesn't take it at once.
+        for (int i = 0; i < 5; ++i)
+            std::ofstream(folder / "save-backups" / "card-a/GEZE8P-save.gci.history" /
+                          ("00007258118400000000-00000" + std::to_string(i) + ".bak"), std::ios::binary) << "from 2200";
+        write("after the clock went back");
+        check(avf::backup_save(folder, save, error), "a backup with the clock set back");
+        bool kept = false;
+        for (const auto& item : avf::save_backups(folder)) kept |= read(item.file) == "after the clock went back";
+        check(kept, "is kept, not pruned at once as the oldest");
+        // A copy cut short by a crash left its .tmp under the name the set-back clock gives next.
+        std::ofstream(folder / "save-backups" / "card-a/GEZE8P-save.gci.history" / "00007258118400000002-000000.bak.tmp", std::ios::binary) << "cut short";
+        write("after a copy was cut short");
+        check(avf::backup_save(folder, save, error), "a backup where a crash left a copy under its name");
+        check(!fs::exists(folder / "save-backups" / "card-a/GEZE8P-save.gci.history" / "00007258118400000002-000000.bak.tmp"), "the leftover is gone");
+    }
+    {
+        // Copies cut short under names that never come round again go at the next start, unless recent.
+        const fs::path history = folder / "save-backups" / "card-a/GEZE8P-save.gci.history";
+        const fs::path stale = history / "00000000000000000001-000000.bak.tmp", recent = history / "00000000000000000002-000000.bak.tmp";
+        const fs::path other = history / "notes.tmp";
+        for (const fs::path& path : {stale, recent, other}) std::ofstream(path, std::ios::binary) << "cut short";
+        fs::last_write_time(stale, fs::file_time_type::clock::now() - std::chrono::hours(1));
+        fs::last_write_time(other, fs::file_time_type::clock::now() - std::chrono::hours(1));
+        const size_t before = avf::save_backups(folder).size();
+        check(avf::apply_save_restore(folder, error), "a start with no restore request");
+        check(!fs::exists(stale), "an old copy cut short is removed at the start");
+        check(fs::exists(recent), "a recent one stays (it may be being written)");
+        check(fs::exists(other), "a file that isn't a backup copy stays");
+        check(avf::save_backups(folder).size() == before, "the backups themselves stay");
+    }
+    {
+        const fs::path request = folder / "restore-save.txt";
+        const fs::path failed = folder / "restore-save.failed.txt";
+        const std::string earlier_failure = "previous failure";
+        std::ofstream(failed, std::ios::binary) << earlier_failure;
+        fs::create_directory(request);
+        std::ofstream(request / "notes", std::ios::binary) << "keep";
+        check(!avf::apply_save_restore(folder, error) && error == "restore request is not a regular file" &&
+                  read(request / "notes") == "keep" && read(failed) == earlier_failure,
+              "a directory at the request path stays in place");
+        fs::remove(request / "notes");
+        fs::remove(request);
+        fs::remove(failed);
+
+        fs::create_directory(failed);
+        std::ofstream(request, std::ios::binary) << "invalid request";
+        check(!avf::apply_save_restore(folder, error) && fs::is_directory(failed) && read(request) == "invalid request",
+              "a blocked quarantine preserves both paths");
+        fs::remove(request);
+        fs::remove(failed);
+
+        check(avf::apply_save_restore(folder, error) && error.empty(),
+              "a start with no request clears earlier restore errors");
+    }
+    {
+        const fs::path test_folder = folder / "ordering";
+        const fs::path history = test_folder / "save-backups" / "card-a";
+        const fs::path a = history / "a.history" / "00000000000000000001-000000.bak";
+        const fs::path z = history / "z.history" / a.filename();
+        fs::create_directories(a.parent_path());
+        fs::create_directories(z.parent_path());
+        std::ofstream(a, std::ios::binary) << "first";
+        std::ofstream(z, std::ios::binary) << "second";
+        const auto sorted = avf::save_backups(test_folder);
+        check(sorted.size() == 2 && sorted[0].file == z && sorted[1].file == a,
+              "backups with matching timestamps have a stable path order");
+    }
+    {
+        // A save written again unchanged (each session that writes the card keeps a copy) doesn't
+        // push the history out with copies of the same bytes.
+        const fs::path test_folder = folder / "unchanged";
+        const fs::path file = test_folder / "card-a" / "GEZE8P-save.gci";
+        fs::create_directories(file.parent_path());
+        for (int i = 0; i < 5; ++i) {
+            std::ofstream(file, std::ios::binary) << "version " << i;
+            avf::backup_save(test_folder, file, error);
+        }
+        const auto before = avf::save_backups(test_folder);
+        for (int i = 0; i < 3; ++i) check(avf::backup_save(test_folder, file, error), "a backup of an unchanged save succeeds");
+        const auto after = avf::save_backups(test_folder);
+        check(before.size() == 5 && after.size() == 5 && after.back().file == before.back().file,
+              "an unchanged save makes no new copy, and the oldest is kept");
+#if defined(_WIN32)
+        // A restore that fails (the save held open by another program) takes its copy of the present
+        // save back out and prunes nothing: the history is as it was.
+        std::ofstream(file, std::ios::binary) << "the present save";
+        check(avf::request_save_restore(test_folder, after[2].file, error), "a restore is queued");
+        {
+            std::ifstream held(file, std::ios::binary);  // (shared for reading and writing, not for deleting)
+            check(held && !avf::apply_save_restore(test_folder, error), "a restore over a save held open fails");
+        }
+        const auto later = avf::save_backups(test_folder);
+        bool same = later.size() == after.size();
+        for (size_t i = 0; same && i < later.size(); ++i) same = later[i].file == after[i].file;
+        check(same, "a failed restore leaves the history as it was");
+#endif
+    }
+    {
+        // A renamed save takes its history with it, beside what the new name has of its own.
+        const fs::path root = folder / "renamed", from = root / "card-a" / "GMBE8P-old.gci", to = root / "card-a" / "GMBE8P-new.gci";
+        fs::create_directories(from.parent_path());
+        for (int i = 0; i < 3; ++i) {
+            std::ofstream(from, std::ios::binary) << "old " << i;
+            avf::backup_save(root, from, error);
+        }
+        const fs::path old_history = root / "save-backups/card-a/GMBE8P-old.gci.history", new_history = root / "save-backups/card-a/GMBE8P-new.gci.history";
+        const fs::path same_name = fs::directory_iterator(old_history)->path().filename();
+        fs::create_directories(new_history);
+        std::ofstream(new_history / same_name, std::ios::binary) << "deleted before";
+        check(avf::move_save_history(root, from, to, error) && !fs::exists(old_history), "a renamed save's history moves");
+        check(std::distance(fs::directory_iterator(new_history), fs::directory_iterator()) == 4 && read(new_history / same_name) == "deleted before",
+              "beside the new name's own, neither written over");
+        check(avf::move_save_history(root, from, to, error), "a save without a history has none to move");
+        check(!avf::move_save_history(root, root / "elsewhere" / "x.gci", to, error), "and only a card's files have one");
+    }
+    fs::remove_all(folder);
+    return failures ? 1 : 0;
+}

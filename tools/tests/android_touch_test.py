@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""Run the actual Android overlay's pointer model on a desktop JVM."""
+import argparse
+from pathlib import Path
+import subprocess
+import tempfile
+
+p = argparse.ArgumentParser(description=__doc__)
+p.add_argument('--javac', default='javac')
+p.add_argument('--java', default='java')
+a=p.parse_args()
+root=Path(__file__).resolve().parents[2]
+with tempfile.TemporaryDirectory() as tmp:
+    subprocess.run([a.javac,'-encoding','UTF-8','-d',tmp,
+                    str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/TouchLayout.java'),
+                    str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/DiscCheck.java'),
+                    str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/GameList.java'),
+                    str(root/'tools/tests/android/TouchLayoutTest.java'),
+                    str(root/'tools/tests/android/GameListTest.java'),
+                    str(root/'tools/tests/android/DiscCheckTest.java')],check=True)
+    subprocess.run([a.java,'-cp',tmp,'io.github.qilin1066.avf.TouchLayoutTest'],check=True)
+    # (And the other launcher logic with no Android classes: the games' descriptions, the disc check's message.)
+    subprocess.run([a.java,'-cp',tmp,'io.github.qilin1066.avf.GameListTest'],check=True)
+    subprocess.run([a.java,'-cp',tmp,'io.github.qilin1066.avf.DiscCheckTest'],check=True)

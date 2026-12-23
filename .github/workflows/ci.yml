@@ -1,47 +1,353 @@
-name: Build and test
-
+name: CI
 on:
   push:
   pull_request:
-
 permissions:
   contents: read
-
+# A newer run replaces older work for the same branch or pull request.
+# Release tags and manually dispatched runs each keep their own group.
+# Job timeouts prevent a hung test or download from holding a runner.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) && github.run_id || github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'workflow_dispatch' }}
 jobs:
-  check:
+  # Nothing made from a game is in the repository, in any commit: disc images, DOLs, RELs, game
+  # files, lifted code, or a binary nobody listed. The history is checked too, as a file deleted
+  # by a later commit is still published.
+  no-game-data:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - run: python3 .github/scripts/test_check_no_game_data.py
+      - run: python3 .github/scripts/check_no_game_data.py
+      - name: Check for tracked local data and build files
+        run: |
+          unexpected="$(git ls-files --cached --ignored --exclude-standard)"
+          if [ -n "$unexpected" ]; then
+            printf 'Ignored files are tracked:\n%s\n' "$unexpected"
+            exit 1
+          fi
+  # The committed SPIR-V (flipper/src/shaders.inc, host/src/*shaders.inc) made from the GLSL as it is:
+  # tools/build_shaders.py --check compares the sources' hashes and compiles every shader.
+  shaders:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq glslang-tools
+      - run: python3 tools/build_shaders.py --check
+      - run: python3 tools/tests/shader_build_test.py  # the generator's file modes and messages
+  # Everything that builds without game data (<game>_runtime_check, the tools and every
+  # test), then every test. Warnings are errors where the tree is known to be clean of them
+  # (not GCC 14: QILIN_WERROR off there).
+  build:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, ubuntu-24.04, macos-15]
+        include:
+          - { name: linux-x64-gcc14,     os: ubuntu-24.04,     cc: gcc-14,   cxx: g++-14,     werror: OFF, sweep: true }
+          - { name: linux-x64-clang19,   os: ubuntu-24.04,     cc: clang-19, cxx: clang++-19, werror: ON }
+          - { name: linux-arm64-gcc14,   os: ubuntu-24.04-arm, cc: gcc-14,   cxx: g++-14,     werror: OFF }
+          - { name: linux-arm64-clang19, os: ubuntu-24.04-arm, cc: clang-19, cxx: clang++-19, werror: ON }
+          - { name: macos-arm64,         os: macos-15,                                        werror: ON }
+          - { name: macos-x64,           os: macos-15-intel,                                  werror: ON }
+          - { name: windows-x64,         os: windows-2022,                                    werror: ON }
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+      # GCC's, Clang's and Visual Studio's errors and warnings as annotations on the commit.
+      - name: Annotate compiler messages
+        shell: bash
+        run: echo "::add-matcher::.github/matchers/compilers.json"
+      # GCC 14's libstdc++ provides <print>; Clang on Linux uses it too.
+      - name: Install compilers and SDL3's build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq g++-14 ${{ startsWith(matrix.cc, 'clang') && matrix.cc || '' }} ${{ matrix.sweep && 'binutils-powerpc-linux-gnu' || '' }}
+          # What SDL3 (fetched by CMake) builds against on Linux: without X11 or Wayland it refuses to configure.
+          sudo apt-get install -y -qq libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
+            libxtst-dev libxfixes-dev libxkbcommon-dev libwayland-dev libdecor-0-dev libegl-dev libdrm-dev libgbm-dev \
+            libasound2-dev libpulse-dev libudev-dev libdbus-1-dev
+          # A software Vulkan device (lavapipe) and a virtual display for the tests that draw.
+          sudo apt-get install -y -qq xvfb xauth libvulkan1 mesa-vulkan-drivers
+          sudo apt-get install -y -qq locales
+          sudo locale-gen de_DE.UTF-8
+      - name: Configure
+        shell: bash
+        run: |
+          args=()
+          if [ -n "${{ matrix.cxx }}" ]; then
+            args+=(-DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }})
+          fi
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DQILIN_WERROR=${{ matrix.werror }} "${args[@]}"
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+      - name: Test
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            # The render test must find lavapipe here rather than skip.
+            xvfb-run -a env QILIN_REQUIRE_GRAPHICS=1 ctest --test-dir build -C Release --output-on-failure
+          else
+            ctest --test-dir build -C Release --output-on-failure
+          fi
+      # The decoder against GNU objdump over a sweep of the encoding space (no game files needed).
+      - name: Decoder sweep
+        if: matrix.sweep
+        run: python3 tools/check/verify_decoder.py --qilin build/qilin --sweep
+      # The checking scripts, at least compiled.
+      - name: Scripts compile
+        if: matrix.sweep
+        run: python3 -m py_compile tools/check/*.py tools/build_shaders.py recomp/tests/fp/fp_check.py tools/tests/*.py tools/player-kit/android/*.py tools/player-kit/package-android*.py
+      # The Android kit's PC setup (tools/player-kit/android): downloads, licence prompts and retries,
+      # with no download, SDK or game data.
+      - name: Android builder recovery, downloads and licence prompts
+        run: python tools/tests/android_builder_test.py
+      # avf.sh (the Linux and macOS source build) with stand-in tools: its messages and the remembered
+      # disc, under Linux's dash and macOS's bash 3.2.
+      - name: avf.sh
+        if: runner.os != 'Windows'
+        run: python3 tools/tests/avf_sh_test.py
+      # The kit's scripts: what they write for each game and the launcher (needs sh, no toolchain).
+      - name: Player kit scripts
+        if: runner.os != 'Windows'
+        run: python3 tools/tests/player_kit_test.py
+      # The Android app's touch controls and disc check message on the runner's JDK (the Android
+      # workflows run only for a release or by hand, so these were otherwise never checked on a push).
+      - name: Android touch layout and disc check
+        if: matrix.sweep
+        run: python3 tools/tests/android_touch_test.py
+      - name: Toolchain pins alike (LLVM-MinGW, zig, the NDK)
+        if: matrix.sweep
+        run: python3 tools/tests/pins_test.py
+  # Every test with AddressSanitizer (and LeakSanitizer, but for the render test) and
+  # UndefinedBehaviorSanitizer: GCC 14, the first report fails the run. The render test draws with
+  # Mesa's lavapipe under Xvfb, as the build job's does; what the graphics stack and SDL keep until
+  # exit is suppressed (tools/check/lsan.supp). (As Mario Kart: Double Dash!! QilinRecomp's.)
+  sanitize:
+    name: linux-x64-asan-ubsan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq g++-14 libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
+            libxtst-dev libxfixes-dev libxkbcommon-dev libwayland-dev libdecor-0-dev libegl-dev libdrm-dev libgbm-dev \
+            libasound2-dev libpulse-dev libudev-dev libdbus-1-dev xvfb xauth libvulkan1 mesa-vulkan-drivers llvm-18
+          sudo apt-get install -y -qq locales
+          sudo locale-gen de_DE.UTF-8
+      - name: Configure
+        run: |
+          # The test that draws preloads lavapipe (after the ASan runtime, which must come first): the Vulkan
+          # loader unloads the driver at vkDestroyInstance, and what it keeps would reach the leak check from
+          # unmapped code, with no module to name or suppress (tools/check/lsan.supp).
+          lvp=/usr/lib/x86_64-linux-gnu/libvulkan_lvp.so
+          test -f "$lvp"
+          # (Warnings are the build job's: GCC's flow warnings under the sanitizers' instrumentation aren't ours.)
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DQILIN_SANITIZE=address,undefined \
+            -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \
+            "-DQILIN_GRAPHICS_TEST_ENV=LD_PRELOAD=$(gcc-14 -print-file-name=libasan.so):$lvp"
+      - name: Build
+        run: cmake --build build --parallel 1
+      - name: Test
+        env:
+          # Whole stacks through code built without frame pointers (the driver's), symbolised by LLVM's.
+          ASAN_OPTIONS: detect_leaks=1:fast_unwind_on_malloc=0:malloc_context_size=40
+          ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tools/check/lsan.supp:print_suppressions=0
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: xvfb-run -a env QILIN_REQUIRE_GRAPHICS=1 ctest --test-dir build --output-on-failure --timeout 600 -E '^flipper_render_test$'
+      # The render test apart, without the leak check: with whole stacks kept for every allocation,
+      # lavapipe took seven minutes to compile the ubershader's 90 pipelines, which the test does four
+      # times (each renderer it makes, and again for multisampling), and passed 25 minutes unfinished.
+      # Its memory errors and undefined behaviour are still the first report's; what the renderer
+      # leaks isn't looked for here.
+      - name: Test the renderer
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+          ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: xvfb-run -a env QILIN_REQUIRE_GRAPHICS=1 ctest --test-dir build --output-on-failure -R '^flipper_render_test$'
+  # Clang 19's AddressSanitizer and UndefinedBehaviorSanitizer (its checks aren't all GCC's) on what
+  # needs no window or Vulkan: the disc reader, the lifter, its differential tests and the runtime.
+  sanitize-clang:
+    name: linux-x64-clang19-asan-ubsan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq g++-14 clang-19 llvm-19
+      - name: Configure
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DQILIN_SANITIZE=address,undefined -DQILIN_VULKAN=OFF \
+            -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19
+      - name: Build
+        run: cmake --build build --parallel 2
+      - name: Test
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+          ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-19
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --test-dir build --output-on-failure --timeout 600
+  # The guest threads' handoffs, the guest clock, the disc's reader thread and the hooks the HUD and
+  # the enhancements publish, with ThreadSanitizer (Clang 19). Newer kernels randomise mmap over
+  # more bits than TSan's memory layout allows: lowered for the run.
+  tsan:
+    name: linux-x64-tsan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq g++-14 clang-19 libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
+            libxtst-dev libxfixes-dev libxkbcommon-dev libwayland-dev libdecor-0-dev libegl-dev libdrm-dev libgbm-dev \
+            libasound2-dev libpulse-dev libudev-dev libdbus-1-dev
+          sudo sysctl vm.mmap_rnd_bits=28
+      - name: Configure
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DQILIN_SANITIZE=thread \
+            -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19
+      - name: Build
+        run: |
+          cmake --build build --parallel 4 --target flipper_threads_test flipper_guest_clock_test \
+            qilin_guest_clock_test flipper_dvd_test flipper_enhance_test
+      - name: Test
+        env:
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: |
+          ctest --test-dir build --output-on-failure --timeout 300 \
+            -R '^(flipper_threads_test|flipper_guest_clock_test|qilin_guest_clock_test|flipper_dvd_test|flipper_enhance_test)$'
+  # The lifter's differential tests (the ones that compile lifted code) built for AVX2 processors
+  # (x86-64-v3: every GitHub x86-64 runner has it; -march=native would vary between runners), at
+  # -O2 and -O3, with Clang: its code generation for lifted code with AVX in reach (the rare paths'
+  # calling convention, runtime/include/qilin/rt/cpu.hpp's QILIN_RARE) differs from the baseline
+  # build's. No Vulkan host: these need none.
+  lifted-avx2:
+    strategy:
+      fail-fast: false
+      matrix:
+        opt: [O2, O3]
+    name: lifted-avx2-clang19-${{ matrix.opt }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Clang and Ninja
+        run: |
+          grep -qw avx2 /proc/cpuinfo || { echo "this runner has no AVX2"; exit 1; }
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq g++-14 clang-19 ninja-build
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DQILIN_VULKAN=OFF -DQILIN_WERROR=ON \
+            -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 \
+            -DCMAKE_C_FLAGS=-march=x86-64-v3 -DCMAKE_CXX_FLAGS=-march=x86-64-v3 \
+            "-DCMAKE_C_FLAGS_RELEASE=-${{ matrix.opt }} -DNDEBUG" "-DCMAKE_CXX_FLAGS_RELEASE=-${{ matrix.opt }} -DNDEBUG"
+      - name: Build
+        run: cmake --build build --parallel 4 --target qilin_seqtest qilin_difftest qilin_tests
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -R '^qilin_(seqtest|difftest|tests)$'
+  # A Windows source build as tools/build-avf.ps1 makes one by default: Clang from the LLVM-MinGW
+  # release that script pins (its version and SHA-256 read from it), Ninja from Visual Studio,
+  # programs linked statically, QILIN_NATIVE off. Everything that needs no disc, then the tests
+  # (qilin_padtest opens a window).
+  windows-x64-llvm-mingw:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Read the toolchain's pin from build-avf.ps1
+        shell: pwsh
+        run: |
+          $script = Get-Content tools/build-avf.ps1 -Raw
+          if ($script -notmatch '(?m)^\$llvmMingw = "(\d+)"') { throw "no LLVM-MinGW version in build-avf.ps1" }
+          $version = $Matches[1]
+          if ($script -notmatch '(?m)^\$llvmMingwSha256 = "([0-9a-f]{64})"') { throw "no LLVM-MinGW SHA-256 in build-avf.ps1" }
+          "LLVM_MINGW=$version" >> $env:GITHUB_ENV
+          "LLVM_MINGW_SHA256=$($Matches[1])" >> $env:GITHUB_ENV
+      - name: Cache LLVM-MinGW
+        id: toolchain
+        uses: actions/cache@v4
+        with:
+          path: toolchain
+          key: llvm-mingw-${{ env.LLVM_MINGW }}-${{ env.LLVM_MINGW_SHA256 }}-x86_64-only
+      - name: Fetch LLVM-MinGW and check its SHA-256
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $name = "llvm-mingw-$env:LLVM_MINGW-ucrt-x86_64"
+          Invoke-WebRequest -UseBasicParsing -MaximumRetryCount 3 -RetryIntervalSec 10 -Uri "https://github.com/mstorsjo/llvm-mingw/releases/download/$env:LLVM_MINGW/$name.zip" -OutFile llvm-mingw.zip
+          $hash = (Get-FileHash -Algorithm SHA256 llvm-mingw.zip).Hash.ToLowerInvariant()
+          if ($hash -ne $env:LLVM_MINGW_SHA256) { throw "the download isn't the release expected (its SHA-256 is $hash)" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::ExtractToDirectory("$PWD/llvm-mingw.zip", "$PWD/unpacking")
+          # As build-avf.ps1: only x86_64 Windows programs are built.
+          Get-ChildItem "unpacking/$name" -Directory | Where-Object { $_.Name -match "^(i686|armv7|aarch64|arm64ec)-w64-mingw32$" } |
+            ForEach-Object { Remove-Item -Recurse -Force $_.FullName }
+          New-Item -ItemType Directory toolchain | Out-Null
+          Move-Item "unpacking/$name" "toolchain/$name"
+          Remove-Item -Recurse -Force unpacking, llvm-mingw.zip
+      - name: Configure
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $ninja = (Join-Path $vs "Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe").Replace("\", "/")
+          $bin = "$PWD/toolchain/llvm-mingw-$env:LLVM_MINGW-ucrt-x86_64/bin".Replace("\", "/")
+          cmake -S . -B build -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninja" -DCMAKE_BUILD_TYPE=Release -DQILIN_NATIVE=OFF -DQILIN_WERROR=ON `
+            "-DCMAKE_C_COMPILER=$bin/x86_64-w64-mingw32-clang.exe" "-DCMAKE_CXX_COMPILER=$bin/x86_64-w64-mingw32-clang++.exe" `
+            "-DCMAKE_RC_COMPILER=$bin/x86_64-w64-mingw32-windres.exe" -DCMAKE_EXE_LINKER_FLAGS=-static
+      - name: Build
+        run: cmake --build build --parallel 4
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -E qilin_padtest
+  # The hardware probe (docs/probe.md): the earlier register models and their tests, a side tool.
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    name: probe-${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Test Python tools
+      - name: Python tools
         run: python -m unittest discover -s tests -v
-      - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-      - name: Build
-        run: cmake --build build --config Release --parallel
-      - name: Install Mesa Vulkan driver
+      - name: Install compilers, SDL3's build dependencies and lavapipe
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y mesa-vulkan-drivers
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq g++-14 libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
+            libxtst-dev libxfixes-dev libxkbcommon-dev libwayland-dev libdecor-0-dev libegl-dev libdrm-dev libgbm-dev \
+            libasound2-dev libpulse-dev libudev-dev libdbus-1-dev libvulkan1 mesa-vulkan-drivers
+          echo "CC=gcc-14" >> "$GITHUB_ENV"
+          echo "CXX=g++-14" >> "$GITHUB_ENV"
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DAVF_PROBE=ON
+      - name: Build
+        run: cmake --build build --config Release --parallel 4 --target avf_probe
+      # Without a Vulkan 1.3 device the drawing checks exit 77, which CTest counts as skipped. On Linux
+      # lavapipe is one, so there they are run by hand first and must succeed.
       - name: Require Vulkan rendering on Linux
         if: runner.os == 'Linux'
-        shell: bash
         run: |
-          driver=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
-          test -n "$driver"
-          VK_DRIVER_FILES="$driver" ./build/av-flipper-vulkan --self-test
-          VK_DRIVER_FILES="$driver" ./build/av-flipper-vulkan --self-test-colors 1175C389 E63A20A7
-          VK_DRIVER_FILES="$driver" python tests/check_vulkan_frame.py "$PWD/build/av-flipper-vulkan"
-      - name: Test the native runtime on Linux
-        if: runner.os == 'Linux'
-        run: ctest --test-dir build -C Release --output-on-failure -R '^av-flipper-(boot-memory|dol-loader|dol-parity|gekko-data-cache|gekko-l2-cache|guest-memory|guest-bus)$'
-      - name: Test native code on Windows and macOS
-        if: runner.os != 'Linux'
-        run: ctest --test-dir build -C Release --output-on-failure
+          ./build/av-flipper-vulkan --self-test
+          ./build/av-flipper-vulkan --self-test-colors 1175C389 E63A20A7
+      - name: Test
+        run: ctest --test-dir build -C Release -L avf_probe --output-on-failure --no-tests=error

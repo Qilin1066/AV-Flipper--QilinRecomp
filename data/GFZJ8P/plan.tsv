@@ -1,0 +1,37 @@
+# The library plan for F-Zero AX (Japan, GFZJ8P): which code is lifted, replaced or dropped.
+# Every boundary is the start of a function, read in main.dol (SHA-256 76ef377c...bfbd6a). Not listed: lifted.
+# start	end	plan	library
+80000000	81800000	lift	GameCube MEM1
+80003100	80003458	replace	.init: OS start-up (__start, __init_registers, __init_data, __init_hardware, __flush_cache)
+80003458	8000540C	drop	.init: MetroTRK's memory helpers, the debugger's exception vectors
+80185238	801865A4	replace	dolphin/dvd: DVDLow for the Triforce's media board, and the media board's commands (media_*)
+801865A4	80187750	replace	dolphin/os: OS, OSAlarm (OSArena after it is lifted, over its two globals)
+80187978	80188858	replace	dolphin/os: __OSStopAudioSystem, OSCache, OSContext (__OSInitAudioSystem before it is lifted)
+801888D8	80188F04	replace	dolphin/os: OSError after OSReport (OSReport is lifted, over MSL's vprintf)
+80189C64	8018A4D0	replace	dolphin/os: OSInterrupt (OSFont before it is lifted: the IPL font)
+8018AEEC	8018E338	replace	dolphin/os: OSMessage, OSMemory, OSMutex, OSReboot, OSReset, OSRtc, OSSemaphore, OSThread, OSTime
+8018E3CC	8018FEC0	replace	dolphin/exi: EXIBios (acLib reaches the baseboard through it)
+8018FEC0	80190494	replace	dolphin/exi: EXIUart (the debug serial port)
+80190494	80191F30	replace	dolphin/si (acLib reaches the JVS boards through SITransfer)
+80191F30	80192050	replace	dolphin/base (CPU registers: MSR, HID, L2CR, FPSCR, WPAR, performance counters)
+80192050	8019213C	replace	dolphin/db (debugger hooks)
+8019256C	80195D08	replace	dolphin/dvd
+80195D08	80197818	replace	dolphin/vi
+80197A5C	80198EB4	replace	dolphin/pad (PADClamp before it is lifted)
+80199798	8019B314	replace	dolphin/ar (ARQ after it is lifted)
+801ADB64	801AE89C	replace	acLib: the arcade board over EXI: identify, backup memory, the media board's interrupt registers (triforce.cpp)
+801AEA4C	801AEA6C	replace	acLib: where the media board's interrupt handler is set (triforce.cpp)
+801B6C24	801B6CDC	replace	acLib: write to the media board's memory (triforce.cpp)
+801B6D94	801B6E4C	replace	acLib: read from the media board's memory (triforce.cpp)
+801BBC88	801BBCB8	replace	acLib: the media board's memory base (triforce.cpp)
+801BBCFC	801BBD24	replace	acLib: whether the media board is ready (triforce.cpp)
+801BDFC0	801C4D00	drop	debugger links over EXI2 (Odemu, the debug adapter) and MetroTRK
+801C4D00	801C4EFC	replace	MetroTRK: console procedures behind MSL's FILE (no debugger)
+801C4EFC	801C58E0	drop	MetroTRK's debugger-link tables and their links
+80207FF4	8020F020	replace	dolphin/card (its first two functions are the default callbacks)
+800860DC	80086884	replace	game: mmu.c, the page table's set-up: a native of its own (game_PageTableInit)
+8018AA80	8018AAA4	wrap	dolphin/os: OSLink (where the game linked a module: rel_module.cpp)
+8018AAA4	8018AAE0	wrap	dolphin/os: OSLinkFixed (relocation.c: the module's BSS over its relocations)
+8018AD18	8018AEEC	wrap	dolphin/os: OSUnlink
+8019229C	80192368	wrap	dolphin/mtx: C_MTXLightPerspective (enhance.cpp)
+801ACC44	801ACC94	replace	dolphin/gx: GXLoadPosMtxImm (mtxtag.cpp: tagged matrix loads)

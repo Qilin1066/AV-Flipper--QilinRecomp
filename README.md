@@ -1,188 +1,117 @@
-# AV-Flipper QilinRecomp
+# AV-Flipper--QilinRecomp: Super Monkey Ball 1 and 2, F-Zero GX and F-Zero AX
 
-This checkout contains development tools for inspecting local GameCube and Triforce images, testing ahead-of-time PowerPC code generation in C++23, and checking a Vulkan 1.3 device. It has no playable game builds. The repository contains original tooling and synthetic test inputs. Disc images and temporary executables stay local.
+A static recompilation of four games by Amusement Vision, in one project:
 
-See the [development handoff](AI_HANDOFF.md) for the verified baseline, probe commands, and remaining runtime work.
+- **Super Monkey Ball** (SEGA, GameCube, 2001), disc `GMBE8P`
+- **Super Monkey Ball 2** (SEGA, GameCube, 2002), disc `GM2E8P`
+- **F-Zero GX** (Nintendo and SEGA, GameCube, 2003), disc `GFZE01`
+- **F-Zero AX** (Nintendo and SEGA, Triforce arcade board, 2003), disc `GFZJ8P`
 
-## Target images
+Each game's own PowerPC code is translated ahead of time into C++23 and compiled with a native runtime and a Vulkan 1.3 renderer. There is no interpreter, JIT or emulator underneath. The four share one runtime (`flipper/`) and come out as four programs: `supermonkeyball`, `supermonkeyball2`, `fzerogx` and `fzeroax`. The project aims at 64-bit Windows, Linux and macOS on x86-64 or ARM64, the iPad and iPhone through the Mac download, and Android.
 
-| Title | Platform | Recognized releases |
-| --- | --- | --- |
-| Super Monkey Ball | GameCube | North America `GMBE8P`, Japan `GMBJ8P`, PAL `GMBP8P` |
-| Super Monkey Ball 2 | GameCube | North America `GM2E8P`, Japan `GM2J8P`, PAL `GM2P8P` |
-| F-Zero GX | GameCube | North America `GFZE01`, Japan `GFZJ01`, PAL `GFZP01` |
-| F-Zero AX | Triforce | `GDT-0004` / `GDT-0006`, Rev C/D/E |
+> **Nothing is ready to play yet, and there is no download.** The two Super Monkey Ball games run in tests. See [Status](#status) for how far each game gets.
 
-## Inspect your local images
+> **No game data is included, and none ever will be.** You need your own copy of each game. Its code is generated from your disc on your own computer and stays in your build folder.
 
-Run from the repository root with Python 3.11 or later. The example uses the sibling `ROMs` directory next to this checkout.
+## Your disc
 
-```powershell
-py -3 tools/media.py ../ROMs
-py -3 tools/media.py ../ROMs --json
-```
+| Game | Release | Disc ID | Revision | `main.dol` SHA-256 |
+|---|---|---|---|---|
+| Super Monkey Ball | USA | `GMBE8P` | 0 | `0689361ba7c7abbd3e62e387182052a25975e29d10aaf5bf85dd1bfc2123e324` |
+| Super Monkey Ball 2 | USA | `GM2E8P` | 0 | `06f5875c39ebfb5548ce4c069a9abb76ae41aa010650d654d990d16f495fa91f` |
+| F-Zero GX | USA | `GFZE01` | 0 | `46cae7e7ef551ccd628d2bb2fddb30fa9216b2dbb98a0fcf6e48618d8a92c9a8` |
+| F-Zero AX | Japan, sold as "Rev E" | `GFZJ8P` | 0 in the disc's header | `76ef377c246685a80f537ab395aa7092d30db95dedbe351791f98471a1bfbd6a` |
 
-A matching disc header identifies the disc family. The inventory reports the header revision for every recognized GameCube ID. For compressed images, the inventory checks metadata. Triforce arcade revision letters require independent evidence.
+- These four builds are the ones the project knows, by the SHA-256 of `main.dol`. Other regions and revisions are refused with a message that names them: each needs a map of its own.
+- The F-Zero AX disc's header doesn't hold the arcade revision letter. "Rev E" is how the dump used here was labelled, and has not been confirmed independently.
+- **File types:** a disc image (`.iso`, `.gcm`, `.ciso`, `.gcz`, `.rvz` or `.wia`), a `.zip` holding one, or the folder one was extracted into (the one with `sys` and `files`). The project reads them itself: GameCube discs aren't encrypted, and nothing else has to be installed.
+- **From your own console:** see [Dolphin's guide to ripping games](https://dolphin-emu.org/docs/guides/ripping-games/).
+- **Checking a disc:** `qilin identify <image or folder> --json` says what it is and whether it is one of the four.
 
-Add `--validate-filesystem` to check raw disc filesystem bounds, name offsets and directory nesting. To check RVZ or WIA in the same run, pass `--dolphin-tool` or an RVZ/WIA-capable `--disc-tool`. DolphinTool uses temporary space for a full ISO and, for ZIP inputs, the compressed member. The command exits with a failure status if any requested validation cannot complete.
+## Status
+
+The two Super Monkey Ball games run and play with the new runtime on Windows, in scripted runs without a window or sound. F-Zero GX gets as far as the start of a race, and F-Zero AX starts but stops early. Nobody has played them by hand or listened to them yet, and no other system has been tried.
+
+| Game | Its code lifts to C++ | State |
+|---|---|---|
+| Super Monkey Ball | yes, with its 11 modules | in development: plays; every mode tried starts and runs |
+| Super Monkey Ball 2 | yes, with its 20 modules | in development: plays; every mode tried starts and runs, all twelve party games among them |
+| F-Zero GX | yes, with its 15 modules | in development: reaches its menus and the start of a Grand Prix |
+| F-Zero AX | yes, with its 15 modules | in development: starts, then stops at the arcade board |
+
+| Part | State |
+|---|---|
+| Recompiler: decoder, function discovery, lifter, modules, DSP microcode | written; tested against a reference; lifts all four discs whole |
+| Runtime: OS, disc, video, controllers, memory cards, sound, GX and the Vulkan renderer | from the author's GameCube recompilations, being adapted to each game's SDK |
+| F-Zero AX's arcade hardware | written from reading the game's code; tested with made-up packets only |
+| Downloads for Windows, Linux, macOS, iPad and Android | scripts written; not built or tried yet |
+
+An earlier prototype ran each game's start-up code and stopped long before a title screen ([docs/probe.md](docs/probe.md)).
+
+There are no releases. The packaging for every system is in `tools/player-kit/`, and its workflows only run by hand and publish nothing.
+
+## Building
+
+You need CMake 3.25 or newer, Git, a C++23 compiler (Visual Studio 2022 17.10, GCC 14, Clang 19 or Xcode 16, or newer) and, to run anything that draws, a Vulkan 1.3 driver. CMake fetches the libraries at pinned versions ([docs/provenance.md](docs/provenance.md)).
+
+Without a disc, this builds the recompiler, the runtime and every test:
 
 ```sh
-python tools/media.py ../ROMs --validate-filesystem --dolphin-tool /path/to/DolphinTool
-```
-
-The supplied GameCube ZIPs contain RVZ images with the three requested USA IDs. Both supplied AX image filenames say Rev E and their DOLs have the same SHA-256. The ISO's internal title is `F-Zero AX` and the ZIP member's internal title is `VirtuaStriker2002`. The catalog code and revision letter remain unverified. The supplied directory has no AX files labeled Rev C or D.
-
-## Check Vulkan 1.3
-
-Configure with CMake 3.25 or later and a C++23 compiler. On Windows, use Visual Studio Build Tools with the C++ workload. Running the test requires a Vulkan loader and driver. It uses Vulkan 1.3 dynamic rendering to draw a triangle into a 4 × 4 offscreen image, then verifies six green triangle pixels and ten magenta background pixels.
-
-```powershell
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-The build uses the checked-in SPIR-V generated from the original GLSL in `src/shaders`. To regenerate the header after editing the shaders, run `python src/shaders/generate.py --compiler /path/to/glslangValidator`.
+With your own disc, name it with the game's option and build that game:
 
-## Load a DOL into native memory
-
-`av-flipper-dol` loads an original or homebrew PowerPC DOL into a C++23 memory buffer using the standard 24 MiB GameCube memory window at `0x80000000`. It checks section ranges and the entry point, copies initialized sections, zeros uninitialized memory covered by BSS, and prints the guest entry address.
-
-```powershell
-.\build\Release\av-flipper-dol.exe .\your-homebrew.dol
-py -3 tools/media.py --inspect-dol .\your-homebrew.dol --json
-```
-
-## Check ahead-of-time code generation
-
-The smoke test uses an external Qilin recompiler and its matching `runtime/include` directory from an existing local checkout. It generates three original PowerPC DOLs, lifts them to C++, compiles them with a GCC- or Clang-compatible C++23 driver, and checks the results. The fixtures cover arithmetic and wraparound, signed branches, a loop, a function call that preserves the link register, and big-endian loads and stores. The memory fixture loads initialized data from the same DOL and checks that BSS is zero before the generated code writes to it. All generated files live in a temporary directory.
+| Game | Program | Option | Short name |
+|---|---|---|---|
+| Super Monkey Ball | `supermonkeyball` | `QILIN_SMB_DISC` | `smb` |
+| Super Monkey Ball 2 | `supermonkeyball2` | `QILIN_SMB2_DISC` | `smb2` |
+| F-Zero GX | `fzerogx` | `QILIN_GX_DISC` | `gx` |
+| F-Zero AX | `fzeroax` | `QILIN_AX_DISC` | `ax` |
 
 ```sh
-python tools/aot.py --qilin /path/to/qilin smoke \
-  --runtime-include /path/to/qilin-checkout/runtime/include --cxx clang++
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DQILIN_SMB_DISC=/path/to/your/disc.rvz
+cmake --build build --config Release --parallel --target supermonkeyball
+build/supermonkeyball /path/to/your/disc.rvz
 ```
 
-Pass `--loader /path/to/av-flipper-dol` to check all three fixtures with the native CLI before lifting.
+Visual Studio puts the programs in `build/Release`. The options can be given together. The build copies `main.dol` out of the disc, lifts it and the disc's REL modules to C++ in `build/games/<program>`, and compiles that; each compile can take about 1.5 GB of memory, so use a lower `--parallel` on a small machine. The program reads the rest of the game from the same disc as it runs.
 
-Pass `--vulkan /path/to/av-flipper-vulkan` to run the full graphics check. The guest-memory fixture stores two RGBA colors. The Vulkan probe uses those colors for the background and triangle and checks the resulting pixels against the guest output.
+On Linux and macOS `./avf.sh smb --disc <your disc>` does all of this and starts the game (`./avf.sh --help`). On Windows, use the `Play <game>.bat` files.
 
-The fixture reads from mapped RAM and writes to a callback-backed output device. The address bus validates each complete access before dispatching it to RAM or a device. The host copies the output to a readback buffer through a checked RAM transfer.
+## The tools
 
-### Build and rerun the original demo
+None of their output belongs in the repository.
 
 ```sh
-python tools/aot.py --qilin /path/to/qilin build-demo build/av-flipper-demo \
-  --runtime-include /path/to/qilin-checkout/runtime/include --cxx clang++
-python tools/aot.py run-demo build/av-flipper-demo \
-  --vulkan build/av-flipper-vulkan --output build/demo.ppm --trace build/demo-trace.json
+build/qilin-disc info|list|extract|dol|verify <disc>       # the disc
+build/qilin identify <disc> --json                         # which build is it?
+build/qilin info|insns|cfg|coverage|suspects main.dol      # sections, listing, functions, coverage
+build/qilin modules <disc>                                 # its REL modules
+build/qilin lift main.dol -o out --plans data --rel-disc <disc>
+build/qilin-dsp lift main.dol -o dsp_ucode.cpp             # the DSP microcode as C++
 ```
 
-The first command writes a native executable. Later runs use that executable and the Vulkan probe. On Windows with a Visual Studio build, use paths such as `build/Release/av-flipper-demo.exe` and `build/Release/av-flipper-vulkan.exe`. The optional frame and trace outputs require new paths. The JSON trace lists each completed guest read and write with its address, access width in bytes, and value in execution order.
+## Layout
 
-To classify words in the executable's text sections, use `coverage`. For RVZ or WIA, pass `--dolphin-tool` or an RVZ/WIA-capable `--disc-tool`. The tools remove temporary copies when they finish.
+| Path | What |
+|---|---|
+| `recomp/` | The recompiler: DOL and REL loaders, decoder, function discovery, lifter, the builds' descriptions, and the DSP microcode's lifter |
+| `disc/` | The disc reader and `qilin-disc` |
+| `runtime/` | The guest CPU state, address space and error reports for lifted code |
+| `host/` | The platform layer: window, Vulkan presentation, controllers, sound output, paths, and the DSP core |
+| `flipper/` | The games' shared runtime: OS, disc, video, controllers, memory cards, sound, the GX renderer, settings. `flipper/games/` tells the four apart |
+| `data/<disc ID>/` | `plan.tsv`: which code is lifted, replaced natively or dropped |
+| `tools/player-kit/` | The downloads and their launcher, for every system |
+| `src/`, `tests/`, `tools/local_recomp/` | The earlier hardware probe, a side tool ([docs/probe.md](docs/probe.md)) |
+| `docs/` | [Design](docs/design.md), [sources and licences](docs/provenance.md), [names](docs/naming.md), [the Triforce board](docs/triforce.md) |
 
-```sh
-python tools/aot.py --qilin /path/to/qilin coverage \
-  --dolphin-tool /path/to/DolphinTool "../ROMs/Super Monkey Ball (USA).zip"
-```
+[AI_HANDOFF.md](AI_HANDOFF.md) says where the work stands and what comes next.
 
-Coverage exits with code 3 when Qilin finds unclassified words. A coverage result describes static analysis only. Use `python tools/aot.py --help` for options.
+## Licence
 
-The local Qilin 0.8.4 run produced the following counts. The AX result is for the executable shared by the two supplied AX files.
+All rights reserved. No licence is granted for this project's own code or documentation (`LICENSE`). Third-party parts keep their own licences: [docs/provenance.md](docs/provenance.md).
 
-| Disc | Text words | Unclassified words |
-| --- | ---: | ---: |
-| `GMBE8P` | 273,824 | 0 |
-| `GM2E8P` | 125,856 | 0 |
-| `GFZE01` | 144,256 | 0 |
-| `GFZJ8P` | 536,520 | 39 |
-
-## Compile a local disc executable
-
-`prepare` reads the DOL from your image and uses the external recompiler to generate C++. It saves the DOL, generated code, DOL hash, and lift report under `build/local-recomp/<name>`, which Git ignores. Use an RVZ/WIA-capable `qilin-disc` or DolphinTool for compressed images. A raw ISO can be read directly.
-
-```sh
-python tools/recompile.py prepare GMBE8P "../ROMs/Super Monkey Ball (USA).zip" \
-  --qilin /path/to/qilin --disc-tool /path/to/qilin-disc
-python tools/recompile.py build GMBE8P --runtime-include /path/to/qilin-checkout/runtime/include
-python tools/recompile.py probe GMBE8P
-```
-
-`build` compiles and links the generated functions and checks that the catalog contains the DOL entry point. `probe` starts the entry in a separate process using Qilin's guest-memory and dispatch runtime. It can stop at an unsupported instruction, system service, or hardware access, and records the result in `probe.log` beside the build manifest.
-
-On MSVC, GCC, and Clang, `build --compact` and `suite --compact` omit debug information from generated translation units to save disk space. Compact MSVC builds also disable incremental linking. The probe and runtime retain their usual debug information.
-
-If MSVC runs out of heap space, retry the existing case with `build --jobs 1 --compact`. A suite that runs several discs on the same machine can use `--parallel 1 --jobs 1` to keep one native build active at a time.
-
-For a retail GameCube probe, pass `--gamecube-video ntsc`, `pal`, or `mpal` to initialize the documented low-memory board, RAM, clock, and video values. The default probe starts with the DOL and zeroed guest memory. The `suite` command accepts multiple `NAME=IMAGE` inputs, runs each through preparation, compilation, and probing, and writes separate logs even when a case fails.
-
-The local Qilin patches target commit `11a7365659674670691bacab2f652c2e18a5e235`. Apply the patches in `tools/local_recomp` to an isolated checkout in the following order.
-
-1. `qilin-msr.patch`
-2. `qilin-hid2.patch`
-3. `qilin-hid0.patch`
-4. `qilin-fpscr.patch`
-5. `qilin-dcache.patch`
-6. `qilin-l2.patch`
-7. `qilin-timebase.patch`
-8. `qilin-serial-control.patch`
-9. `qilin-fpscr-ni.patch`
-10. `qilin-checked-code.patch`
-11. `qilin-exception-registers.patch`
-12. `qilin-data-mmio.patch`
-
-Configure with `-DQILIN_HOST=OFF` and build target `qilin` in Release mode. Use that executable with the same checkout's `runtime/include`. The synthetic tests in `tools/local_recomp` verify register reads, writes, privilege, and access checks. FPSCR supports masked control writes and direct set/clear of the non-IEEE mode bit. Arithmetic remains gated to the implemented mode.
-
-Pass `--immutable-code` to `probe` or `suite` with the guarded HID0 build. It checks writes against exact DOL text ranges, including writes through the uncached MEM1 mirror. Data sharing a host page with text remains writable. This mode enables the instruction-cache control behavior for fixed translated code. It requires a fresh guarded lift and a matching runtime, and supports probes without external device or DMA writers.
-
-Pass `--data-cache` with the D-cache patch to attach the serial L1 backend and enable the same text guard. It distinguishes cached reads and writes from direct backing-memory access, writes back dirty evictions, and implements cache block zero, writeback, flush, and invalidate. The cache starts disabled and follows the guest's HID0 requests within the modeled modes.
-
-Pass `--l2-cache` to `suite` to select timed translation and attach the unified L2 alongside L1. With separate commands, pass `--l2-timing` to `prepare` and `--l2-cache` to `probe`. The timed build tracks L1 instruction-cache fills and advances a deterministic clock by one tick per executed guest instruction. L2 invalidation clears its busy bit after 32,768 ticks. The clock approximates hardware timing. This mode supports a serial MEM1 probe without external bus masters. [IBM Gekko manual, section 9.1.4](https://fenixfox-studios.com/manual/powerpc/IBMGekkoManual.pdf#page=308)
-
-Pass `--checked-code` to `suite` with the fetched-word patch to allow guest stores to DOL text and verify each instruction before executing its native translation. For separate commands, use `prepare --l2-timing` and `probe --checked-code`. A valid L1 instruction sector keeps its fetched bytes until invalidation or eviction. A changed fetched word traps before its previous translation runs. At a return or guest trap, the probe reports byte changes in the 14 defined low-prefix Gekko vector slots as observed in physical MEM1 backing. Vector bodies copied outside translated DOL text still require native dispatch. [IBM Gekko exception table](https://fenixfox-studios.com/manual/powerpc/IBMGekkoManual.pdf#page=159)
-
-Pass `--processor-interface` to `probe` or `suite` with the MMIO patch to add the two Flipper PI interrupt registers at `0xCC003000` and `0xCC003004`. This option attaches the serial data cache. The probe starts with device interrupt lines inactive and the reset switch released. It accepts the modeled aligned 32-bit PI accesses. Other registers, DMA and delivery of CPU interrupts still require models. [Linux Flipper PI driver](https://github.com/torvalds/linux/blob/v6.12/arch/powerpc/platforms/embedded6xx/flipper-pic.c)
-
-Pass `--memory-interface` to add the 16-bit MI interrupt mask at `0xCC00401C`. The mask starts clear and retains the five documented enable bits. Protection regions, MI faults, and their delivery still require models. [libogc Memory Interface interrupt setup](https://github.com/devkitPro/libogc/blob/v2.8.0/libogc/irq.c#L249-L262)
-
-Pass `--dsp-control` to add the 16-bit DSP control register at `0xCC00500A` in an explicitly halted profile. It supports interrupt enables and acknowledgment. Requests to reset or start the DSP, transfer its bootstrap, or run DMA still require DSP and DMA models. [GameCube DSP User's Manual](https://github.com/dolphin-emu/dolphin/blob/master/docs/DSP/GameCube_DSP_Users_Manual/GameCube_DSP_Users_Manual.tex#L391-L403)
-
-Pass `--audio-control` to add the 32-bit Audio Interface control at `0xCC006C00` for a stopped stream. The probe exposes the configured 48 kHz stream and 32 kHz DMA rates and accepts interrupt enable and acknowledgment writes. Playback, rate changes, and counter resets still require an audio engine. [GameCube Audio Interface registers](https://hitmen.c02.at/files/yagcd/yagcd/chap5.html#sec5.10)
-
-Pass `--exi-control` to add the EXI parameter and read-only transfer-control registers for the three idle channels. The probe supports interrupt enables and acknowledgment. Channel 0 keeps ROM disabled. Device selection and starting transfers require EXI backends. [GameCube External Interface registers](https://hitmen.c02.at/files/yagcd/yagcd/chap5.html#sec5.9)
-
-Pass `--empty-serial-port` for an explicitly unpopulated Serial Port 1 profile. Its immediate transfers use the selected EXI bit clock, latch transfer completion and update the PI EXI interrupt line when enabled. Empty reads return zero to match Dolphin's no-device profile. Other external ports, built-in devices and DMA remain outside this profile. This option attaches EXI, PI and the timed cache path. With separate commands, use a translation made with `prepare --l2-timing`. [GameCube External Interface registers](https://hitmen.c02.at/files/yagcd/yagcd/chap5.html#sec5.9) [Dolphin no-device implementation](https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/Core/HW/EXI/EXI_Device.cpp#L39-L49)
-
-Pass `--video-clock 27` or `--video-clock 54` to select the nominal value of the read-only VI clock register exposed by the probe. Beam position, video interrupts and scanout still require a video backend. [GameCube Video Interface registers](https://hitmen.c02.at/files/yagcd/yagcd/chap5.html#sec5.3)
-
-Pass `--serial-poll` to add the three 32-bit SI registers at `0xCC006430`, `0xCC006434`, and `0xCC006438`, plus the 128-byte command buffer at `0xCC006480`. The probe retains polling timing fields with automatic polls disabled and supports acknowledging transfer completion and channel errors. [GameCube Serial Interface registers](https://hitmen.c02.at/files/yagcd/yagcd/chap5.html#sec5.8)
-
-Pass `--disconnected-controllers` to use timed command transfers on four empty controller ports. This option attaches SI, PI and the timed cache path. A transfer keeps its command buffer, completes with a no-response error and updates the PI serial interrupt line when enabled. The delay approximates the command wire time plus a 65 µs response window. CPU interrupt delivery and connected controllers still require backends. With separate commands, build from a translation made with `prepare --l2-timing`. [GameCube Serial Interface registers](https://hitmen.c02.at/files/yagcd/yagcd/chap5.html#sec5.8)
-
-The timed probe starts with instruction and data address translation enabled for its fixed MEM1 aliases. Guest code can still switch the supported floating-point enable state. A request to switch address-translation modes traps. [GameCube boot register and BAT setup](https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/Core/Boot/Boot_BS2Emu.cpp#L67-L116)
-
-The time-base patch advances the 64-bit register once per 12 modeled ticks. It supports upper and lower reads, wraparound, and supervisor-only half writes. The clock runs with the timed probe's guest instructions, using the Gekko core-to-time-base ratio. [IBM Gekko manual, section 2.3.5.1](https://datasheets.chipdb.org/IBM/PowerPC/Gekko/gekko_user_manual.pdf#page=120)
-
-The serial-control patch records HID0's speculative-access setting in the serial backend and supports a quiescent performance monitor. Supervisor code can read the controls and set the four counter values while event counting and overflow interrupts remain disabled. Active monitoring modes trap. [IBM Gekko manual, chapter 11](https://fenixfox-studios.com/manual/powerpc/IBMGekkoManual.pdf#page=330)
-
-The exception-register patch supports supervisor reads and writes of SPRG0–3 and SRR0–1. Hardware exception entry and `rfi` still require native dispatch.
-
-All four supplied executables compiled and linked on Windows. The timed probes now pass L2 initialization. Super Monkey Ball 2, F-Zero GX, and F-Zero AX also pass the subsequent time-base and serial control operations.
-
-Checked-code probes of all four supplied DOLs passed the SDK's writes to its exception template. The probes observed backing-memory changes in all 14 architected low-prefix vector slots and reached the PI interrupt mask at `0xCC003004`. The table records successful fetch and dispatch progress of the original DOLs with PI disabled. [IBM Gekko exception table](https://fenixfox-studios.com/manual/powerpc/IBMGekkoManual.pdf#page=159)
-
-| Supplied disc | Checked-code case | Lifted functions | Stub functions | Modeled guest instructions at PI trap |
-| --- | --- | ---: | ---: | ---: |
-| `GMBE8P` | `GMBE8P-checked` | 3,347 | 86 | 376,829 |
-| `GM2E8P` | `GM2E8P-checked` | 2,025 | 78 | 152,837 |
-| `GFZE01` | `GFZE01-checked` | 2,220 | 84 | 141,342 |
-| `GFZJ8P` | `GFZJ8P-checked` | 5,230 | 97 | 382,480 |
-
-The newer probes passed the PI, MI, halted DSP, stopped audio, and idle EXI interrupt controls. Each stopped when startup reached a device operation outside the probe's supported profiles.
-
-| Supplied disc | Latest case | Lifted functions | Stub functions | First unsupported device operation |
-| --- | --- | ---: | ---: | --- |
-| `GMBE8P` | `GMBE8P-pi` | 3,348 | 85 | EXI channel 0 device-select write at `0xCC006800` |
-| `GM2E8P` | `GM2E8P-pi` | 2,026 | 77 | EXI channel 0 device-select write at `0xCC006800` |
-| `GFZE01` | `GFZE01-pi` | 2,221 | 83 | DI configuration read at `0xCC006024` with the empty Serial Port 1 profile |
-| `GFZJ8P` | `GFZJ8P-pi` | 5,231 | 96 | DI configuration read at `0xCC006024` with the empty Serial Port 1 profile |
+This project is not affiliated with or endorsed by SEGA or Nintendo. The games' names are used only to say what it works with.

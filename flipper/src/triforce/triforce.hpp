@@ -1,0 +1,31 @@
+// F-Zero AX's arcade hardware, in place of the library functions that reach it (docs/triforce.md).
+#pragma once
+
+#include <filesystem>
+#include <span>
+#include <string>
+
+#include "qilin/rt/system.hpp"
+#include "triforce/baseboard.hpp"
+
+namespace avf {
+
+// The replacements, at F-Zero AX's (GFZJ8P) addresses.
+std::span<const qilin::rt::Provided> triforce_replacements();
+
+namespace triforce {
+
+// Before the game runs: the cabinet's memories and card are files in `folder`, made when first
+// written. Stops, naming the file, if one there can't be used.
+void start(const std::filesystem::path& folder, Region region = Region::Japan);
+// Everything written so far is in the files when this returns true: at the program's end, and
+// before it starts again. Any thread.
+bool flush();
+
+// Who answers for the player: called on the game's thread, once a frame. None: nothing is held.
+void set_input_source(Inputs (*source)());
+// The lamps and the wheel's motor, any thread.
+Outputs outputs();
+
+}  // namespace triforce
+}  // namespace avf

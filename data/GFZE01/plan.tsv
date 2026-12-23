@@ -1,0 +1,37 @@
+# The library plan for F-Zero GX (USA, GFZE01 rev 0): which code is lifted, replaced or dropped.
+# Every boundary is the start of a function, read in main.dol (SHA-256 46cae7e7...92c9a8). Not listed: lifted.
+# start	end	plan	library
+80000000	81800000	lift	GameCube MEM1
+80003100	80003400	replace	.init: OS start-up (__start, __init_registers, __init_data; debugger checks)
+80003400	80003458	replace	.init: OS start-up (__init_hardware, __flush_cache)
+80003590	80005544	drop	.init: the debugger's memory helpers and exception vectors
+80009FBC	8000A224	replace	dolphin/base (CPU registers: MSR, HID0, L2CR, the decrementer, performance counters, FPSCR, HID2, WPAR)
+8000A224	8000B314	replace	dolphin/os (OSInit, exceptions, alarms)
+8000B53C	8000C41C	replace	dolphin/os (__OSStopAudioSystem, caches, the locked cache and its DMA, contexts)
+8000C49C	8000CAC8	replace	dolphin/os (OSPanic, OSSetErrorHandler, __OSUnhandledException)
+8000D4F4	8000DD60	replace	dolphin/os (interrupts; OSFont before it is lifted: the IPL font)
+8000E794	8000F5F0	replace	dolphin/os (memory sizes and protection, mutex clean-up, reboot, OSReset; OSLink before it is lifted)
+8000F610	80011888	replace	dolphin/os (SRAM, system calls, threads, time; OSGetResetSwitchState before it is lifted)
+8001191C	80013A88	replace	dolphin/si (and the steering wheel's calls)
+80013A88	800157AC	replace	dolphin/exi
+800157AC	80015A38	replace	dolphin/exi: EXIUart (the debug serial port)
+80015A38	80015B24	replace	dolphin/db (debugger hooks)
+80015F80	8001A55C	replace	dolphin/dvd
+8001A55C	8001C0C0	replace	dolphin/vi
+8001C304	8001DF00	replace	dolphin/pad (PADClamp before it is lifted)
+8001E7E4	80020360	replace	dolphin/ar (ARAM; ARQ after it is lifted)
+80029824	800307CC	replace	dolphin/card
+80088648	8008A754	drop	MetroTRK (debugger stub; 8008A754, whether a debugger is attached, is lifted)
+8008A764	8008D7CC	drop	MetroTRK (debugger stub; the file calls behind fopen after it are lifted: with no debugger they fail, and the main module tries one)
+8008DC10	8008DD88	replace	MetroTRK: console procedures behind MSL's FILE (no debugger)
+8008DD88	8008FEE4	drop	MetroTRK's links over EXI2, and the debugger link stubs
+8000E310	8000E334	wrap	dolphin/os: OSLink (where the game linked a module: rel_module.cpp)
+8000E334	8000E370	wrap	dolphin/os: OSLinkFixed (called by no code of main.dol)
+8000E5A8	8000E77C	wrap	dolphin/os: OSUnlink
+80015CB0	80015D7C	wrap	dolphin/mtx: C_MTXLightPerspective (enhance.cpp)
+80038C5C	80038CAC	replace	dolphin/gx: GXLoadPosMtxImm (mtxtag.cpp: tagged matrix loads)
+800071B8	8000740C	replace	game: the page table's set-up (segment registers, SDR1): a native of its own (game_PageTableInit)
+800074C4	800075AC	replace	game: maps pages, for the main module's one window (game_MapPages)
+800075AC	80007654	replace	game: protects pages (game_ProtectPages)
+8003D4C0	8003D4E0	replace	game: a number made of the processor's serial number, SPRs 924 to 927 (game_ConsoleId)
+80005E0C	80005EDC	replace	game: a timed busy loop at start-up, without result (game_BootBusyLoop)
