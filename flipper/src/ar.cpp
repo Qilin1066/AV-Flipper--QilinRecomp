@@ -28,6 +28,7 @@ uint8_t* aram_base() {
     static uint8_t* block = new uint8_t[kAramSize]();
     return block;
 }
+void ai_line_up_clocks(qilin::rt::Cpu& c);  // (the test has one)
 }  // namespace avf
 #else
 #include "audio.hpp"  // uint8_t* aram_base() and kAramSize: the block is the audio layer's (the DSP's accelerator reads it)
@@ -120,6 +121,7 @@ void ARStartDMA(Cpu& c) {
 }
 
 const build::Native kReplacements[] = {
+    {"__AI_SRC_INIT", ai_line_up_clocks},
     {"ARRegisterDMACallback", ARRegisterDMACallback},
     {"ARStartDMA", ARStartDMA},
     {"ARGetDMAStatus", ARGetDMAStatus},

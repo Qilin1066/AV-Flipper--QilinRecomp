@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-Nothing has been released. The two Super Monkey Ball games run in tests; nothing is ready to play yet.
+Nothing has been released. All four games run and play in scripted tests on Windows; nobody has played them by hand.
 
 ### Changed
 
@@ -12,6 +12,8 @@ Nothing has been released. The two Super Monkey Ball games run in tests; nothing
 
 ### Added
 
+- A wide picture and pictures between frames for Super Monkey Ball and Super Monkey Ball 2.
+- F-Zero AX's arcade hardware: coins, licence cards, the test menu and the rankings (`docs/triforce.md`).
 - F-Zero GX's main module, which is on the disc in a scrambled file, is made by running the game's own loader out of your disc (`recomp/src/module_loader.cpp`).
 - Each game's description: its SDK functions, its REL modules and its plan (`recomp/src/builds*`, `data/`).
 - CI on Linux (x86-64 and ARM64), macOS and Windows, with address, undefined-behaviour and thread sanitizers.

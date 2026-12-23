@@ -6,14 +6,14 @@ State on 23 December 2026, branch `main`. Read this, then [docs/design.md](docs/
 
 The project moved from a register-level boot probe to the runtime of the author's GameCube recompilations, seeded from Billy Hatcher QilinRecomp 0.5.4. One runtime (`flipper/`) serves four programs.
 
-**Both Super Monkey Ball games play with the new runtime** (Windows, scripted off-screen runs of about a minute, no sound device). F-Zero GX gets through its menus into the start of a Grand Prix and to the story menu; F-Zero AX runs its attract mode, sells and reads a licence card, and starts races and time attacks. Super Monkey Ball's sound was compared with the disc's as captured files. Nobody has played or listened by hand. Unless it says otherwise, everything below was checked by reading code, by lifting, and by tests that need no game.
+**All four games play with the new runtime** (Windows, scripted off-screen runs, no sound device). F-Zero GX's time attack and one F-Zero AX race were driven to their finish and results by controls alone. Sound was compared with the disc's as captured files, except Super Monkey Ball 2's. Nobody has played or listened by hand. Unless it says otherwise, everything below was checked by reading code, by lifting, and by tests that need no game.
 
 | Program | Disc | SDK functions placed | Lifts | Blocked by |
 |---|---|---|---|---|
 | `supermonkeyball` | `GMBE8P` | yes | `main.dol` and 11 modules | plays: all modes and party games tried; saves and replays load again. Whole floors, races and the end of the credits not tried |
 | `supermonkeyball2` | `GM2E8P` | yes | `main.dol` and 20 modules | plays: story, challenge, practice, all party games; saves and replays load again. Whole worlds and matches not tried |
-| `fzerogx` | `GFZE01` | yes | `main.dol` and 15 modules | reaches the menus, the start of a Grand Prix and the story menu. Its movies were black; `clip_position` in `state.glsl` now allows for the rounding that clipped them, not yet tried in the game. Whole races and saving not tried |
-| `fzeroax` | `GFZJ8P` | yes | `main.dol` and 15 modules | runs: attract mode, coins, licence card, races, a time attack to its time limit, rankings, test menu with its input page. A race driven to its finish, the other test pages and linked cabinets not tried |
+| `fzerogx` | `GFZE01` | yes | `main.dol` and 15 modules | plays: movies, five time attacks to the results, ghost and replay, a Grand Prix's races (driven by the game's own AI through a debug switch), VS for two, story chapter 1, the garage, saving; the start of the 15 open-cup courses. Story chapters 2 to 9 and VS for three or four not tried. Fire Field's machinery has flat white facets, not explained |
+| `fzeroax` | `GFZJ8P` | yes | `main.dol` and 15 modules | runs: attract mode, coins, licence card, races, a time attack to its time limit, one race driven to its finish and results, the start of all six courses, rankings, test menu and the first screen of its pages. Linked cabinets not tried |
 
 **F-Zero GX's module 1** is in the scrambled file `enemy_line/line__.bin`. The project's owner decided that the build may unscramble it from the player's own disc by running the game's own code, and only that file. Keep it so: no key, no version of the algorithm in this project's code or words, and no unscrambled bytes in a file, a log or the repository. How it works: [docs/design.md](docs/design.md), "Modules".
 
@@ -95,7 +95,7 @@ The older probe ([docs/probe.md](docs/probe.md)): `-DAVF_PROBE=ON`, target `avf_
 
 ## What to do next
 
-1. Take F-Zero GX through whole races, saving and its story, and F-Zero AX through a finished race and its other test pages, one named stop at a time (`--offscreen`, `AVF_DUMP`, `AVF_INPUT`).
+1. Take F-Zero GX through whole races, saving and its story, and F-Zero AX through its other courses to the finish, one named stop at a time (`--offscreen`, `AVF_DUMP`, `AVF_INPUT`).
 2. Play the Super Monkey Ball games properly: whole floors, worlds and matches, and several attract cycles. A run that saves pictures is slow: don't judge speed by it.
 3. Watch for the renderer's one-time log lines (zfreeze, palettes over frame-buffer copies, copies used at another size): each names a feature a game needs that isn't written.
 4. Listen to the sound. Nobody has yet.
@@ -106,5 +106,5 @@ The older probe ([docs/probe.md](docs/probe.md)): `-DAVF_PROBE=ON`, target `avf_
 
 - GCC, macOS, Linux and Android builds of the new tree: CI has not run on it yet.
 - F-Zero AX: the lamps' numbering, the card reader's printing, linked cabinets, and the arcade revision letter of the disc.
-- F-Zero AX hung in its start when a test ran its clock at 13 or 16 times normal speed, never at 12 or below. Nobody has looked for the cause.
+- F-Zero AX stopped by itself in two of about thirty speeded-up test runs on a busy PC, and neither stop came again: once "the decoder has lost its place" in a display list, in a race at 12 times normal speed; once a C++ exception on the main thread at 8 times, which the crash report didn't name then and does now. The causes aren't known.
 - The flush-to-zero mode: Super Monkey Ball never sets it, while lifted code always flushes.

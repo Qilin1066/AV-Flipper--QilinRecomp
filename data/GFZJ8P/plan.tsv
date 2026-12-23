@@ -18,7 +18,7 @@
 8019256C	80195D08	replace	dolphin/dvd
 80195D08	80197818	replace	dolphin/vi
 80197A5C	80198EB4	replace	dolphin/pad (PADClamp before it is lifted)
-80199798	8019B314	replace	dolphin/ar (ARQ after it is lifted)
+801995B4	8019B314	replace	dolphin/ar (ARQ after it is lifted); and dolphin/ai's __AI_SRC_INIT just before it
 801ADB64	801AE89C	replace	acLib: the arcade board over EXI: identify, backup memory, the media board's interrupt registers (triforce.cpp)
 801AEA4C	801AEA6C	replace	acLib: where the media board's interrupt handler is set (triforce.cpp)
 801B6C24	801B6CDC	replace	acLib: write to the media board's memory (triforce.cpp)
@@ -26,7 +26,7 @@
 801BBC88	801BBCB8	replace	acLib: the media board's memory base (triforce.cpp)
 801BBCFC	801BBD24	replace	acLib: whether the media board is ready (triforce.cpp)
 801BDFC0	801C1838	drop	debugger links over EXI2 (Odemu, the debug adapter) and MetroTRK
-801C1848	801C48BC	drop	MetroTRK (lifted before and after: whether a debugger is there, and the files MSL's fopen asks it for)
+801C1848	801C48BC	drop	MetroTRK (lifted before and after: whether a debugger is there, and the files MSL's fopen asks it for); only the replaced start-up code and OSInit call into it, and no word of main.dol or relocation of a module points there
 801C4D00	801C4EFC	replace	MetroTRK: console procedures behind MSL's FILE (no debugger)
 801C4EFC	801C58E0	drop	MetroTRK's debugger-link tables and their links
 80207FF4	8020F020	replace	dolphin/card (its first two functions are the default callbacks)

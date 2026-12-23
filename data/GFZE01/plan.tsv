@@ -19,7 +19,7 @@
 80015F80	8001A55C	replace	dolphin/dvd
 8001A55C	8001C0C0	replace	dolphin/vi
 8001C304	8001DF00	replace	dolphin/pad (PADClamp before it is lifted)
-8001E7E4	80020360	replace	dolphin/ar (ARAM; ARQ after it is lifted)
+8001E600	80020360	replace	dolphin/ar (ARAM; ARQ after it is lifted); and dolphin/ai's __AI_SRC_INIT just before it
 80029824	800307CC	replace	dolphin/card
 80088648	8008A754	drop	MetroTRK (debugger stub; 8008A754, whether a debugger is attached, is lifted)
 8008A764	8008D7CC	drop	MetroTRK (debugger stub; the file calls behind fopen after it are lifted: with no debugger they fail, and the main module tries one)

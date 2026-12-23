@@ -9,7 +9,7 @@ A static recompilation of four games by Amusement Vision, in one project:
 
 Each game's own PowerPC code is translated ahead of time into C++23 and compiled with a native runtime and a Vulkan 1.3 renderer. There is no interpreter, JIT or emulator underneath. The four share one runtime (`flipper/`) and come out as four programs: `supermonkeyball`, `supermonkeyball2`, `fzerogx` and `fzeroax`. The project aims at 64-bit Windows, Linux and macOS on x86-64 or ARM64, the iPad and iPhone through the Mac download, and Android.
 
-> **Nothing is ready to play yet, and there is no download.** The two Super Monkey Ball games run in tests. See [Status](#status) for how far each game gets.
+> **Nothing is released yet, and there is no download.** All four games run and play in scripted tests on Windows; nobody has played them by hand. See [Status](#status) for how far each game gets.
 
 > **No game data is included, and none ever will be.** You need your own copy of each game. Its code is generated from your disc on your own computer and stays in your build folder.
 
@@ -30,21 +30,21 @@ Each game's own PowerPC code is translated ahead of time into C++23 and compiled
 
 ## Status
 
-The two Super Monkey Ball games run and play with the new runtime on Windows, in scripted runs without a window or sound. F-Zero GX gets as far as the start of a race, and F-Zero AX runs its attract mode, takes coins, sells and reads licence cards and starts its races, but no race has been driven to its finish ([how to put in a coin or a card](docs/triforce.md#playing)). Nobody has played them by hand or listened to them yet, and no other system has been tried.
+All four games run and play with the new runtime on Windows, in scripted runs without a window. Their sound has been measured against the discs, not listened to. F-Zero AX takes coins and sells and reads licence cards ([how to put one in](docs/triforce.md#playing)). Nobody has played them by hand yet, and no game has been run on another system.
 
 | Game | Its code lifts to C++ | State |
 |---|---|---|
 | Super Monkey Ball | yes, with its 11 modules | in development: plays; every mode tried starts and runs |
 | Super Monkey Ball 2 | yes, with its 20 modules | in development: plays; every mode tried starts and runs, all twelve party games among them |
-| F-Zero GX | yes, with its 15 modules | in development: reaches its menus and the start of a Grand Prix |
-| F-Zero AX | yes, with its 15 modules | in development: attract mode, coins, licence card, races and time attack start and run; no race driven to its finish |
+| F-Zero GX | yes, with its 15 modules | in development: time attack races driven to the finish, results and ghosts; Grand Prix (driven by the game's own AI), VS for two, story chapter 1 and the garage run; story chapters 2 to 9 not tried |
+| F-Zero AX | yes, with its 15 modules | in development: attract mode, coins, licence card, races on all six courses and time attack start and run; one race driven to its finish and results |
 
 | Part | State |
 |---|---|
 | Recompiler: decoder, function discovery, lifter, modules, DSP microcode | written; tested against a reference; lifts all four discs whole |
 | Runtime: OS, disc, video, controllers, memory cards, sound, GX and the Vulkan renderer | from the author's GameCube recompilations, being adapted to each game's SDK |
 | F-Zero AX's arcade hardware | written from reading the game's code; the game runs on it; linked cabinets aren't there |
-| Downloads for Windows, Linux, macOS, iPad and Android | scripts written; not built or tried yet |
+| Downloads for Windows, Linux, macOS, iPad and Android | the Windows, Linux and Android ones build on GitHub, and the Android app passes its self-test in an emulator; no game has been run from any of them; the macOS and iPad one has not been built yet |
 
 An earlier prototype ran each game's start-up code and stopped long before a title screen ([docs/probe.md](docs/probe.md)).
 

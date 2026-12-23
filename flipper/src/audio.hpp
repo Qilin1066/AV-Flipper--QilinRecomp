@@ -20,13 +20,16 @@ void init_audio();
 // for interrupts 5, 6 and 7 (AI DMA, ARAM, DSP) to match, as the OS does.
 void dsp_interrupt_enables(uint32_t os_mask);
 
-// A loop reading the AI's sample counter (the SDK's __AI_SRC_INIT in AIInit, which times the
-// counter's next step after a change of rate and tries again until that lands in a window a few
-// microseconds wide): the time base at which the running counter steps next, if it was read in
-// the last 100 microseconds, else UINT64_MAX. poll_loop wakes then, on time: it slept up to a
-// millisecond, so the step was always seen late and the SDK tried again for 30 to 100 s of black
-// window at every start.
+// A loop reading the AI's sample counter, timing its next step to a few microseconds, as the SDK's
+// __AI_SRC_INIT did before ai_line_up_clocks took its place: the time base at which the running counter steps next, if it was read in
+// the last 100 microseconds, else UINT64_MAX. poll_loop wakes then, on time.
 uint64_t ai_counter_next_step();
+// __AI_SRC_INIT, inside the SDK's AISetStreamSampleRate family: on the console it starts the sample
+// counter at 32 and then 48 kHz over and over until one step comes at the right moment, to line up two
+// hardware clocks. There is only one clock here. Lifted, it needed a step measured to within 8 us and
+// tried until it had one: on a loaded PC that could take long, and with the clock sped up it never
+// ended (F-Zero AX at 13 times and over). This leaves the registers as it does and measures nothing.
+void ai_line_up_clocks(qilin::rt::Cpu& c);
 
 // The disc drive's audio streaming (disc_stream.hpp), for the DVD library's stream commands
 // (dvd.cpp): music the drive plays from the disc by itself, mixed into the DMA's sound at the

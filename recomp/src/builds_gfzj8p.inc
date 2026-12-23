@@ -256,6 +256,7 @@ constexpr Place kGfzj8pPlaces[] = {
     {"EXIGetID", 0x8018F9F8u, true},
     {"EXIGetType", 0x8018FDA8u, true},
     // dolphin/ar
+    {"__AI_SRC_INIT", 0x801995B4u, true},  // (dolphin/ai's last function, just before; ar.cpp)
     {"ARRegisterDMACallback", 0x80199798u, true},
     {"ARGetDMAStatus", 0x801997DCu, true},  // (its shape is VIGetDTVStatus's: it reads CC00500A)
     {"ARStartDMA", 0x80199818u, true},

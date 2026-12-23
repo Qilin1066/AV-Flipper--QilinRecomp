@@ -35,7 +35,7 @@
 800CA8DC	800CEDEC	replace	dolphin/dvd
 800CEDEC	800D05A0	replace	dolphin/vi
 800D05A0	800D28E4	replace	dolphin/pad
-800D322C	800D43E4	replace	dolphin/ar (ARAM)
+800D3048	800D43E4	replace	dolphin/ar (ARAM); and dolphin/ai's __AI_SRC_INIT just before it
 800D51C0	800DBAE4	replace	dolphin/card
 800DBAE4	800DBF90	drop	dolphin/hio (the development kit's link to a PC)
 800E4580	800E45BC	replace	dolphin/gx: GXLoadPosMtxImm (mtxtag.cpp: tagged matrix loads, for pictures between frames)

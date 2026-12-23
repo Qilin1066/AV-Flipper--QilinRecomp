@@ -164,6 +164,7 @@ constexpr Place kGmbe8pPlaces[] = {
     {"PADSetSpec", 0x800D2010u, true},
     {"PADSetAnalogMode", 0x800D2750u, true},
     // dolphin/ar (ar.cpp).
+    {"__AI_SRC_INIT", 0x800D3048u, true},  // (dolphin/ai's last function, just before; ar.cpp)
     {"ARRegisterDMACallback", 0x800D322Cu, true},
     {"ARGetDMAStatus", 0x800D3270u, true},
     {"ARStartDMA", 0x800D32ACu, true},

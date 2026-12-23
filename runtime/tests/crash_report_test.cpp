@@ -1,6 +1,7 @@
 // The crash handler writes a report (report.hpp), run by CTest once for each
 // kind and judged by what it prints: a bad access on a named host thread, and
-// a stack overflow, which needs the handler's own stack (prepare_crash_stack), and an abort().
+// a stack overflow, which needs the handler's own stack (prepare_crash_stack), an abort(), and a
+// C++ exception nothing catches, which must be named with what it says.
 // And the log file's size: it stops taking lines at 64 MiB, but a crash's report is still written.
 #include <cstdio>
 #include <cstdlib>
@@ -9,6 +10,7 @@
 #include <fstream>
 #include <iterator>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <thread>
 
@@ -39,7 +41,7 @@ int deeper(int n) {
 int main(int argc, char** argv) {
     namespace rt = qilin::rt;
     if (argc != 2) {
-        std::fprintf(stderr, "usage: qilin_crash_report_test overflow|fault|abort|log\n");
+        std::fprintf(stderr, "usage: qilin_crash_report_test overflow|fault|abort|exception|log\n");
         return 2;
     }
     if (std::strcmp(argv[1], "log") == 0) {
@@ -81,12 +83,14 @@ int main(int argc, char** argv) {
     }
     rt::install_crash_handler();
     rt::set_build("the test's build 1.2.3");  // (named in the report, the platform after it)
-    const bool overflow = std::strcmp(argv[1], "overflow") == 0, aborting = std::strcmp(argv[1], "abort") == 0;
-    std::thread([overflow, aborting] {
+    const bool overflow = std::strcmp(argv[1], "overflow") == 0, aborting = std::strcmp(argv[1], "abort") == 0,
+               throwing = std::strcmp(argv[1], "exception") == 0;
+    std::thread([overflow, aborting, throwing] {
         rt::set_thread_role("the test's thread");
         rt::prepare_crash_stack();
         if (overflow) g_sum = deeper(0);
         else if (aborting) std::abort();
+        else if (throwing) throw std::runtime_error("what the test throws");
         else *g_nowhere = 1;
     }).join();
     std::printf("FAIL the fault was not taken\n");

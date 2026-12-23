@@ -1161,9 +1161,8 @@ void poll_loop(Cpu& c) {
     // timer's, exact or not: a loop polling the hardware may be timing it (the SDK's AI
     // initialisation measures the sample counter's steps, and retries for seconds while
     // they come late).
-    // A loop timing the AI's sample counter (AIInit's __AI_SRC_INIT) wakes at its next step, on
-    // time: a millisecond late, the SDK took every measurement as wrong and tried again for 30 s
-    // or more before the game drew anything (ai_counter_next_step).
+    // A loop timing the AI's sample counter wakes at its next step, on time (ai_counter_next_step).
+    // The SDK's own such loop, __AI_SRC_INIT, isn't run (ai_line_up_clocks).
     const uint64_t now = time_base(), timer = std::min(next_timer_deadline(), ai_counter_next_step());
     const uint64_t next = std::min(timer, now + kTimerHz / 1000);
     if (next > now) idle_sleep((next - now) * 2000 / 81, next == timer);

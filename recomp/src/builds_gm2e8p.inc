@@ -192,6 +192,7 @@ constexpr Place kGm2e8pPlaces[] = {
     {"SISetSamplingRate", 0x800151BCu, true},
     {"SIRefreshSamplingRate", 0x800152A0u, true},
     // dolphin/ar
+    {"__AI_SRC_INIT", 0x8001FBB8u, true},  // (dolphin/ai's last function, just before; ar.cpp)
     {"ARRegisterDMACallback", 0x8001FD9Cu, true},
     {"ARGetDMAStatus", 0x8001FDE0u, true},
     {"ARStartDMA", 0x8001FE1Cu, true},

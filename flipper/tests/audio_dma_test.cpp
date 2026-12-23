@@ -166,6 +166,12 @@ int main(int argc, char** argv) {
     advance(c, ms(10));
     check(counter() == 800, "a stopped counter keeps its count");
     check(avf::ai_counter_next_step() == UINT64_MAX, "a stopped counter says no step is coming");
+    ai_write(0x4B);  // running at 48 kHz (bit 3 clears the counter's interrupt)
+    advance(c, ms(3));
+    avf::ai_line_up_clocks(c);
+    check((ranges[1].read(c, 0xCC006C00, 4) & 0x43u) == 0x40u, "lining up the clocks leaves the counter stopped, the stream at 32 kHz and the DMA's rate");
+    advance(c, ms(3));
+    check(counter() == 0, "and the count at 0");
     ai_write(0x63);  // started again from 0
     advance(c, ms(3));
     check(counter() == 144, "a reset counts anew at the rate chosen");

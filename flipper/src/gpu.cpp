@@ -351,10 +351,16 @@ unsigned g_cp_write_count = 0;
         const CpWrite& w = g_cp_writes[(g_cp_write_count - std::min(g_cp_write_count, 8u) + i) % 8];
         n += static_cast<unsigned>(std::snprintf(cp + n, sizeof cp - n, "%02X=%08X%s ", w.reg, w.value, w.in_display_list ? "(DL)" : ""));
     }
+    // The list, and how much of the FIFO is still to decode behind it: a list whose memory the game
+    // has used again is a guest that ran on ahead of the GPU.
+    char where[120] = "";
+    if (in_display_list)
+        std::snprintf(where, sizeof where, " (at %zX of the %zX bytes at %08X; %llu bytes of commands waiting)", used, used + left, 0x80000000u | g_dl_address,
+                      static_cast<unsigned long long>(g_forwarded.load(std::memory_order_relaxed) - g_consumed.load(std::memory_order_relaxed)));
     rt::fatal(reported(c),
-              "GX command stream: unknown command %02X %s(before: %s| from it: %s); the decoder has lost its place. "
+              "GX command stream: unknown command %02X %s(before: %s| from it: %s); the decoder has lost its place%s. "
               "The last primitive: %02X, %u vertices of %u bytes (VCD %08X %08X, VAT %08X %08X %08X); the last CP writes: %s",
-              at[0], in_display_list ? "in a display list " : "", before, bytes, l.op, l.count, l.size, l.vcd_lo, l.vcd_hi,
+              at[0], in_display_list ? "in a display list " : "", before, bytes, where, l.op, l.count, l.size, l.vcd_lo, l.vcd_hi,
               l.vat[0], l.vat[1], l.vat[2], cp);
 }
 

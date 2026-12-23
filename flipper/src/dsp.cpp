@@ -912,6 +912,12 @@ uint64_t ai_counter_next_step() {
     return g_ai_counter_t0 + frames / rate * kTimerHz + (frames % rate * kTimerHz + rate - 1) / rate;
 }
 
+void ai_line_up_clocks(Cpu& c) {
+    constexpr uint32_t kControl = 0xCC006C00u;
+    // The counter from 0, stopped, the stream at 32 kHz.
+    ai_write(c, kControl, (g_ai_control & ~3u) | 0x20u, 4);
+}
+
 namespace dsp {
 uint8_t* physical(Cpu* c, uint32_t address, uint32_t size) {
     const uint32_t a = address & 0x1FFFFFFFu;  // the DSP's DMA ignores the cached/uncached segment bits

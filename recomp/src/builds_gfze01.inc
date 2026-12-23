@@ -155,6 +155,7 @@ constexpr Place kGfze01Places[] = {
     {"SIProbe", 0x80013158u, true},
     {"SISetSamplingRate", 0x800132D4u, true},
     {"SIRefreshSamplingRate", 0x800133B8u, true},
+    {"__AI_SRC_INIT", 0x8001E600u, true},  // (dolphin/ai's last function, just before; ar.cpp)
     {"ARRegisterDMACallback", 0x8001E7E4u, true},
     {"ARStartDMA", 0x8001E864u, true},
     {"ARAlloc", 0x8001E954u, true},

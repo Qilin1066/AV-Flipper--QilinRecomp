@@ -20,6 +20,7 @@
 
 #include <csignal>
 #include <cstdint>
+#include <cstring>
 #else
 #include <csignal>
 #include <cstring>
@@ -49,8 +50,44 @@ namespace {
 }
 
 #if defined(_WIN32)
+#if defined(_MSC_VER) && defined(_WIN64)
+// A C++ exception nothing caught reaches the filter below before std::terminate, as a code
+// (E06D7363) and pointers: its type's name (as the compiler writes it) and, where the type
+// derives from std::exception, what it says. False if the record isn't one this can read.
+bool describe_cpp_exception(const EXCEPTION_RECORD& r, char* text, size_t room) {
+    constexpr DWORD kCppException = 0xE06D7363;
+    if (r.ExceptionCode != kCppException || r.NumberParameters < 4 || (r.ExceptionInformation[0] & ~ULONG_PTR{15}) != 0x19930520) return false;
+    // (all 32-bit places in the module that threw)
+    struct Thrown { uint32_t attributes; int32_t unwind, forward, types; };
+    struct Type { uint32_t properties; int32_t descriptor, displacement, vbtable, vdisplacement; };
+    struct Descriptor { const void* vtable; void* spare; char name[1]; };
+    const auto* const module = reinterpret_cast<const char*>(r.ExceptionInformation[3]);
+    const auto* const thrown = reinterpret_cast<const Thrown*>(r.ExceptionInformation[2]);
+    const auto* const object = reinterpret_cast<const char*>(r.ExceptionInformation[1]);
+    if (!module || !thrown || !object || !thrown->types) return false;
+    const auto* const types = reinterpret_cast<const int32_t*>(module + thrown->types);  // how many, then each
+    const char *name = nullptr, *says = "";
+    for (int32_t i = 0; i < types[0] && i < 32; ++i) {
+        const auto* const type = reinterpret_cast<const Type*>(module + types[1 + i]);
+        const char* const n = reinterpret_cast<const Descriptor*>(module + type->descriptor)->name;
+        if (!name) name = n;  // (the type itself comes first, then its bases)
+        if (type->vbtable < 0 && std::strcmp(n, ".?AVexception@std@@") == 0)
+            says = reinterpret_cast<const std::exception*>(object + type->displacement)->what();
+    }
+    if (!name) return false;
+    std::snprintf(text, room, "an exception nothing caught: %s (%s) at %p", says, name, r.ExceptionAddress);
+    return true;
+}
+#endif
 LONG WINAPI on_exception(EXCEPTION_POINTERS* e) {
     const EXCEPTION_RECORD& r = *e->ExceptionRecord;
+#if defined(_MSC_VER) && defined(_WIN64)
+    char cpp[320];
+    if (describe_cpp_exception(r, cpp, sizeof cpp)) {
+        report_crash(cpp);
+        std::_Exit(70);
+    }
+#endif
     const char* kind = r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION        ? "an access violation"
                        : r.ExceptionCode == EXCEPTION_STACK_OVERFLOW        ? "a stack overflow"
                        : r.ExceptionCode == EXCEPTION_ILLEGAL_INSTRUCTION   ? "an illegal instruction"

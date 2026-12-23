@@ -12,10 +12,18 @@ checks, the adjustment screen, attract mode with its tutorials and rankings, coi
 sold and read again in a later run, races with thirty machines, a time attack to its time limit and
 the rankings after it, and the test menu, reached by a restart and left by one. Its input test page
 names each control as it is pressed: steering, tilt, both paddles, both pedals, the four view
-buttons, service and test are the right ones.
+buttons, service and test are the right ones. The other eight pages open; nothing on them was
+changed or started.
 
-**Not seen:** a race driven to its finish line and its results, the test menu's other pages, linked
-cabinets, lamps, a real wheel's force. Nobody has played it by hand or listened to it.
+A race on Mute City was driven through its eight laps to the finish, the result sheet and the
+rankings, once, by a program that read the machine's place and moved only the controls. A race left
+standing ends with "Time is up". The first seconds of all six courses were seen.
+
+The music was compared with the disc's own tracks in a captured file, from the card question into a
+race: right tracks, right pitch and level. The effects weren't compared.
+
+**Not seen:** the other courses to their finish, linked cabinets, lamps, a real wheel's force.
+Nobody has played it by hand or listened to it.
 
 **Our own model, not a copy of the hardware:** the I/O board's name and version numbers, the
 main board's serial (zeros), no media board behind the rankings' memory, a wheel that turns itself
