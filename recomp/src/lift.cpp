@@ -819,7 +819,7 @@ private:
             if ((state[k] | bits) == state[k]) continue;
             state[k] = static_cast<uint8_t>(state[k] | bits);
             const Insn& in = f_.insns[k].second;
-            const auto live = [&, bits = bits](unsigned bit) { return unkept(bit) && (bits & (1u << (bit - first))); };
+            const auto live = [&, now = bits](unsigned bit) { return unkept(bit) && (now & (1u << (bit - first))); };
             switch (in.op) {
             case Op::bc: case Op::bclr: case Op::bcctr:
                 if (!(in.rd() & 0x10) && live(in.ra())) return k;

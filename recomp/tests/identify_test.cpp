@@ -60,12 +60,13 @@ Bytes zip_of(std::string_view name, const Bytes& data) {
         crc ^= b;
         for (int i = 0; i < 8; ++i) crc = crc >> 1 ^ (crc & 1 ? 0xEDB88320u : 0);
     }
+    crc = ~crc;
     Bytes out, directory;
     const auto le = [](Bytes& to, uint64_t v, int n) {
-        for (int i = 0; i < n; ++i) to.push_back(static_cast<uint8_t>(v >> 8 * i));
+        for (int i = 0; i < n; ++i, v >>= 8) to.push_back(static_cast<uint8_t>(v));
     };
     const auto fields = [&](Bytes& to) {
-        le(to, 20, 2), le(to, 0, 8), le(to, ~crc, 4), le(to, data.size(), 4), le(to, data.size(), 4), le(to, name.size(), 2);
+        le(to, 20, 2), le(to, 0, 8), le(to, crc, 4), le(to, data.size(), 4), le(to, data.size(), 4), le(to, name.size(), 2);
     };
     le(out, 0x04034B50, 4), fields(out), le(out, 0, 2);
     out.insert(out.end(), name.begin(), name.end());
