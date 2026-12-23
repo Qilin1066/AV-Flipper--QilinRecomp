@@ -39,6 +39,15 @@ bool installed();
 // The view every matrix is loaded under from now on (the game's thread): three rows of four. For a
 // game whose cameras aren't a look-at in a matrix stack; its hooks say it as a camera is applied.
 void set_view(const float view[12]);
+// A call of a matrix loader that draws many things of a kind, one call each: which thing it is
+// stands in a register the caller keeps across the call.
+struct Site {
+    uint32_t lr;       // the return address
+    uint8_t reg;       // the register that tells
+    uint8_t word = 0;  // not 0: the word that tells is this far into what the register points at
+};
+// A game's own such calls, from its hooks before it starts; they must last.
+void set_sites(std::span<const Site> sites);
 // For hud::set_follows_world: a flat draw that follows something in the 3D scene, as far
 // as the tags tell: its load's context (the lock-on cursor's, 800308D4).
 inline bool follows_world(const gx::Frame&, const gx::Draw& draw) { return gx::draw_context(draw) == gx::kContextFollowsWorld; }
@@ -224,14 +233,18 @@ private:
     std::vector<Key> prev_keys_, cur_keys_;
     std::vector<float> prev_models_, cur_models_;  // each keyed load's own matrix (the view taken off), twelve floats a load
     uint64_t keyed_serial_ = ~uint64_t{0};         // the frame cur_keys_ and cur_models_ are of (gx::Frame::serial)
+    std::vector<uint8_t> prev_still_, cur_still_;  // each load: not turned by the tick that ended at its frame (0: turned, or not known)
     struct Candidate {
-        float d;      // squared distance apart
+        float d;        // squared distance apart (0 on one spot)
+        float like;     // how alike their axes are, for those as near
         uint32_t i, j;  // in the group: the newer frame's, the older's
+        bool other;     // on the older's spot, but another copy
     };
     static constexpr uint32_t kNone = 0xFFFFFFFFu;
+    static constexpr uint32_t kNew = kNone - 1;  // match_: come into view where another copy stood
     static constexpr size_t kNearestMost = 1u << 16;  // larger groups pair n-th with n-th
     std::vector<Candidate> candidates_;
-    std::vector<uint32_t> match_;
+    std::vector<uint32_t> match_, cur_spot_, prev_spot_;
     std::vector<uint8_t> taken_;
     std::vector<Prepared> prepared_;  // one for each of cur's loads
     // What place() does for each picture of a pair, worked out at its first (plan): the groups of

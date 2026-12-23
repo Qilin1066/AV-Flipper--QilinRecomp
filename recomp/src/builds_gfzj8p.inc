@@ -305,4 +305,17 @@ constexpr Place kGfzj8pPlaces[] = {
     // dolphin/gx and dolphin/mtx
     {"GXLoadPosMtxImm", 0x801ACC44u, true},
     {"C_MTXLightPerspective", 0x8019229Cu, true},
+
+    // The cameras (flipper/games/fzero_cameras.hpp).
+    {"game_PictureIsWide", 0x80090858u, true},   // r3: whether the picture's mode is one of the wide ones
+    {"game_PictureMode", 0x80090064u, true},     // r3: the picture's mode (1: wide)
+    {"game_SetLens", 0x8008F660u, true},         // (field of view f1, aspect f2, near f3, far f4): the projection
+    {"game_ViewFrustum", 0x8008AC84u, true},     // (place r3, angles r4, field of view f1, aspect f2, f3, f4): the culling planes
+    {"game_LensTangent", 0x8008F5ECu, true},     // f1: the tangent of half the field of view
+    {"game_ApplyCamera", 0x80010990u, true},     // (view number r3): a race view's viewport, matrices and projection
+    {"game_WholeScreen", 0x80010890u, true},     // the viewport and scissor of the whole screen again
+    {"game_View", 0x80443DC0u, false, "game_ApplyCamera"},  // -> the view everything is drawn under
+    {"game_Scene", 0x80443A6Cu, false, "game_PictureIsWide"},     // which scene runs (16 bits)
+    {"game_LoadMatrices", 0x801FDE38u, true},       // (matrix r3, slot r4): a position matrix and its normal matrix
+    {"game_LoadCurrentMatrix", 0x801FDEC4u, true},  // the locked cache's first, into slot 0
 };

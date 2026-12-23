@@ -58,13 +58,14 @@ std::atomic<void (*)(uint64_t, float)> g_shown{nullptr};
 std::atomic<bool (*)(const gx::Frame&, const gx::Draw&)> g_follows{nullptr};
 std::atomic<bool (*)(const gx::Draw&)> g_screen{nullptr};
 std::atomic<bool> g_flat_cameras{false};  // set_flat_cameras
+std::atomic<float> g_own{1.0f};  // set_own_shape
 // Drawn flat: an orthographic projection, or a perspective one through a screen-space matrix, or
 // (set_flat_cameras) one that isn't widened on a picture `w` times wider.
 bool flat(const gx::State& s, const gx::Draw& d, float w) {
     if (s.projection[3][3] == 1.0f) return true;
     if (const auto screen = g_screen.load(std::memory_order_relaxed); screen && screen(d)) return true;
     return w > 1.001f && g_flat_cameras.load(std::memory_order_relaxed) &&
-           !was_widened(s.projection[0][0], s.projection[1][1], d.viewport[2], d.viewport[3], w);
+           !was_widened(s.projection[0][0], s.projection[1][1], d.viewport[2] * g_own.load(std::memory_order_relaxed), d.viewport[3], w);
 }
 
 constexpr float kFills = 0.9f;     // of the view's width: not a part of the HUD
@@ -73,6 +74,7 @@ std::atomic<float> g_line_gap{kTouches};  // set_line_gap
 std::atomic<float> g_line_heights{1e9f};  // set_line_heights
 std::atomic<bool> g_together{false};  // set_together
 std::atomic<bool> g_keeps_pictures{false};  // set_keeps_pictures
+std::atomic<bool> g_panes{false};  // set_panes
 constexpr float kReaches = 0.05f;  // of the view's width: a part this near the middle reaches it
 constexpr float kPort = 0.45f;     // of the viewport, both ways: a scissor this large bounds a view (a quarter is 0.498)
 
@@ -176,6 +178,8 @@ void set_line_gap(float share) { g_line_gap.store(share, std::memory_order_relax
 void set_line_heights(float times) { g_line_heights.store(times, std::memory_order_relaxed); }
 void set_together(bool on) { g_together.store(on, std::memory_order_relaxed); }
 void set_keeps_pictures(bool on) { g_keeps_pictures.store(on, std::memory_order_relaxed); }
+void set_panes(bool on) { g_panes.store(on, std::memory_order_relaxed); }
+void set_own_shape(float over) { g_own.store(over, std::memory_order_relaxed); }
 void set_flat_cameras(bool on) { g_flat_cameras.store(on, std::memory_order_relaxed); }
 
 bool anchor_of(Place p, float left, float right, float x0, float x1, bool follows_world, float& anchor) {
@@ -291,7 +295,7 @@ void narrow(gx::Frame& f, float w) {
             continue;
         }
         if (d.state != s_at) f.states.resolve(d.state, s), s_at = d.state;
-        if (flat(s, d, 1.0f) || !was_widened(s.projection[0][0], s.projection[1][1], d.viewport[2], d.viewport[3], w)) continue;
+        if (flat(s, d, 1.0f) || !was_widened(s.projection[0][0], s.projection[1][1], d.viewport[2] * g_own.load(std::memory_order_relaxed), d.viewport[3], w)) continue;
         gx::State narrowed = f.states[d.state];
         for (unsigned c = 0; c < 4; ++c) narrowed.projection[0][c] *= w;
         const uint32_t to = push_like(f, narrowed, d.state);
@@ -421,6 +425,31 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
         const uint32_t r = root(i);
         x0[r] = std::min(x0[r], flats[i].x0), x1[r] = std::max(x1[r], flats[i].x1);
         y0[r] = std::min(y0[r], flats[i].y0), y1[r] = std::max(y1[r], flats[i].y1);
+    }
+
+    // (set_panes) A part drawn under the whole screen but lying in one side of a screen split down its
+    // middle: that side is its view. With something across the split over the same lines (a menu, a
+    // question), it may be a piece of that and stays the screen's.
+    if (!together && g_panes.load(std::memory_order_relaxed)) {
+        const float half = 0.5f * frame_width, slack = 0.02f * frame_width;
+        const auto whole = [&](const Flat& a) { return a.right - a.left >= kFills * frame_width; };
+        const bool split = std::any_of(ports.begin(), ports.end(), [&](const Box& q) { return std::fabs(q.x0 - half) <= slack && q.x1 >= frame_width - slack; });
+        thread_local std::vector<uint8_t> side;
+        side.assign(flats.size(), 0);
+        for (uint32_t i = 0; i < flats.size() && split; ++i) {
+            const uint32_t r = root(i);
+            if (!whole(flats[i]) || flats[i].follows || (x0[r] < half && x1[r] > half)) continue;
+            bool across_split = false;
+            for (uint32_t j = 0; j < flats.size() && !across_split; ++j) {
+                const uint32_t q = root(j);
+                across_split = whole(flats[j]) && x0[q] < half - slack && x1[q] > half + slack && y0[q] < y1[r] && y1[q] > y0[r];
+            }
+            if (!across_split) side[i] = x1[r] <= half ? 1 : 2;
+        }
+        for (uint32_t i = 0; i < flats.size(); ++i) {
+            if (side[i] == 1) flats[i].right = half;
+            if (side[i] == 2) flats[i].left = half;
+        }
     }
 
     struct Made {

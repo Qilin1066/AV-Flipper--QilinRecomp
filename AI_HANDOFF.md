@@ -23,7 +23,7 @@ Done and checked without a game (details in `docs/design.md`):
 - Every native in `flipper/src` is accounted for in every game's description (`python recomp/tests/places_test.py`).
 - Lifting with the plans leaves no function as a stub in any of the four games, modules included. A dropped function that is reached stops the program and is named.
 - F-Zero AX's cabinet board, wheel motor, card reader and fixed controls ([docs/triforce.md](docs/triforce.md)).
-- Wider pictures, pictures between frames and draw distance work in both Super Monkey Ball games (`flipper/games/monkeyball_cameras.hpp`, with each game's own part in `supermonkeyball.cpp` and `supermonkeyball2.cpp`). They are off in both F-Zero games until the places in each game's own code (`game_*`) are found.
+- Wider pictures, pictures between frames and draw distance work in both Super Monkey Ball games (`flipper/games/monkeyball_cameras.hpp`, with each game's own part in `supermonkeyball.cpp` and `supermonkeyball2.cpp`). Both F-Zero games have them too (`flipper/games/fzero_cameras.hpp`, with each game's return addresses in `fzerogx.cpp` and `fzeroax.cpp`): 16:9 is the games' own wide picture, and wider ones start from it.
 
 F-Zero GX's runs log reads of the command processor's counters (CC000040 to CC00004E), which the runtime answers with 0 as "not modelled". What the game does with them hasn't been looked into.
 

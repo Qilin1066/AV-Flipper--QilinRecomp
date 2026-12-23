@@ -2,7 +2,7 @@
 // made-up stereo buffers: the order of left and right, a buffer's end asking for the next, a stall
 // of 150 ms (the buffer due is played, the interrupt comes at once, the next period starts
 // then; none is lost or played twice), and the AI's sample counter across a change of the stream's rate and its interrupt, and the disc's
-// audio stream (blocks made here) decoded, mixed in, looped and stopped. No game data, no
+// audio stream (blocks made here) decoded, mixed in, held over a stall, looped and stopped. No game data, no
 // microcode, no host device. (From Mario Kart: Double Dash!! QilinRecomp.)
 #include <chrono>
 #include <cstdlib>
@@ -274,7 +274,21 @@ int main(int argc, char** argv) {
         avf::disc_stream_prepare(0x10000, 0x8000);
         ready();
         check(avf::disc_stream_start() == 0x8000, "a track prepared while one plays waits for its end");
-        advance(c, ms(570));
+        // Two stalls of 150 ms, the second before the game answers: the stream stands still over them.
+        const size_t stalled_at = played.size();
+        now += ms(150);
+        deliver(c);
+        advance(c, ms(5));
+        now = next_deadline();
+        for (auto& s : sources) s.first();
+        now += ms(150);
+        for (auto& s : sources) s.first();
+        deliver(c);
+        advance(c, ms(5));
+        bool even = played.size() >= stalled_at + 3 * 320;
+        for (size_t i = stalled_at; i + 1 < played.size(); i += 2) even &= std::abs(played[i] - (100 + 4080)) <= 1 && std::abs(played[i + 1] - (200 + 4096)) <= 1;
+        check(even, "the stream's sound has no hole after a stall");
+        advance(c, ms(570) - (played.size() - stalled_at) / 320 * ms(5));
         check(avf::disc_stream_start() == 0x8000, "the first track plays to its end");
         advance(c, ms(20));
         check(avf::disc_stream_start() == 0x10000 && avf::disc_stream_length() == 0x8000 && std::abs(played[played.size() - 2] - (100 + 12240)) <= 1 &&

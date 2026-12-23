@@ -226,6 +226,91 @@ void scene_depth() {
     check(cuts() == 1, "in a scene said to be 100 deep it is a cut");
     interp::set_scene_depth(0.0f);
 }
+// A load's own axes turned about z, by degrees, or mirrored through x = 0.
+void turn(gx::Frame& f, size_t load, float degrees) {
+    const float r = degrees * 3.14159265f / 180.0f;
+    float* m = f.loads[load].mv;
+    m[0] = m[5] = std::cos(r), m[4] = std::sin(r), m[1] = -m[4];
+}
+void mirror(gx::Frame& f, size_t load) { f.loads[load].mv[0] = -f.loads[load].mv[0]; }
+void number(gx::Frame& f, uint64_t serial) { f.serial = serial; }
+float middle_x(interp::Blender& b, const gx::Frame& cur, size_t state, const char* what) { return blended(b, cur, 0.5f, what)[state].posmtx[0][3]; }
+
+// Copies of one model on one spot (a course's stands), turned half round or mirrored: when one goes
+// out of view as the other comes in, neither is taken for the other, nor for a copy further off; in
+// both frames, each finds itself.
+void turned_copies() {
+    for (const bool mirrored : {false, true}) {
+        const auto other = [&](gx::Frame& f, size_t load) { mirrored ? mirror(f, load) : turn(f, load, 180.0f); };
+        gx::Frame f[4];
+        interp::Blender b;
+        for (int n = 0; n < 4; ++n) {
+            number(f[n], 10 + uint64_t(n));
+            add_view(f[n]), add_model(f[n], 0, 1.0f), add_model(f[n], 0, 2.5f);  // the second a little way off
+            if (n >= 2) other(f[n], 0);
+            if (n == 3) f[n].loads[0].mv[0] = f[0].loads[0].mv[0], f[n].loads[0].mv[5] = 1.0f, f[n].loads[0].mv[1] = f[n].loads[0].mv[4] = 0.0f;
+        }
+        b.pair(f[0], f[1]);
+        check(b.counts().paired == 2, "two stands stand still");
+        b.pair(f[1], f[2]);
+        check(b.counts().paired == 1 && b.counts().jumped == 1,
+              mirrored ? "a mirrored copy that comes in on the spot isn't the one that stood there" : "a copy turned half round that comes in on the spot isn't the one that stood there");
+        check(middle_x(b, f[2], 0, "a stand come in") == 1.0f && std::fabs(blended(b, f[2], 0.5f, "a stand come in")[0].posmtx[0][0] - f[2].loads[0].mv[0]) < 1e-5f,
+              "it is drawn as it stands, and doesn't come flying from the one further off");
+        b.pair(f[2], f[3]);
+        check(b.counts().paired == 1, "nor when the first comes back a tick later");
+
+        gx::Frame both, after;
+        add_view(both), add_view(after);
+        add_model(both, 0, 1.0f), add_model(both, 0, 1.0f), add_model(after, 0, 1.0f), add_model(after, 0, 1.0f);
+        other(both, 0), other(after, 1);  // (the order they are drawn in changed)
+        interp::Blender c;
+        c.pair(both, after);
+        const auto out = blended(c, after, 0.5f, "two copies on one spot");
+        check(c.counts().paired == 2 && std::fabs(out[0].posmtx[0][0] - 1.0f) < 1e-5f && std::fabs(out[1].posmtx[0][0] + 1.0f) < 1e-5f,
+              "each of two copies on one spot finds itself, whatever the order");
+        // The same two moving together: as far from each other's place as from their own.
+        after.loads[0].mv[3] = after.loads[1].mv[3] = 1.7f;
+        interp::Blender d;
+        d.pair(both, after);
+        const auto moved = blended(d, after, 0.5f, "two copies moving together");
+        check(d.counts().paired == 2 && std::fabs(moved[0].posmtx[0][0] - 1.0f) < 1e-5f && std::fabs(moved[0].posmtx[0][3] - 1.35f) < 1e-5f, "and when both move");
+    }
+}
+// Balls: a turn, however far, never keeps one's place from being blended or gives it another's.
+void rolling_balls() {
+    for (const float degrees : {115.0f, 170.0f}) {
+        gx::Frame f[3];
+        interp::Blender b;
+        for (int n = 0; n < 3; ++n) {
+            number(f[n], 20 + uint64_t(n));
+            add_view(f[n]), add_model(f[n], 0, float(n == 2));
+            if (n == 2) turn(f[n], 0, degrees);
+        }
+        b.pair(f[0], f[1]), b.pair(f[1], f[2]);
+        check(b.counts().paired == 1 && std::fabs(middle_x(b, f[2], 0, "a fast ball") - 0.5f) < 1e-5f, "a ball that moves 1 and turns far in a tick is half way there half way through");
+    }
+    // One already turning on its spot turns on.
+    gx::Frame f[3];
+    interp::Blender b;
+    for (int n = 0; n < 3; ++n) {
+        number(f[n], 30 + uint64_t(n));
+        add_view(f[n]), add_model(f[n], 0, 1.0f), turn(f[n], 0, float(n * 100));
+    }
+    b.pair(f[0], f[1]), b.pair(f[1], f[2]);
+    check(b.counts().paired == 1, "a thing already turning on its spot turns on, 100 degrees a tick");
+    // Four close together, each now the way about its neighbour was, drawn in another order.
+    gx::Frame prev, cur;
+    add_view(prev), add_view(cur);
+    for (int i = 0; i < 4; ++i) add_model(prev, 0, 1.2f * float(i)), turn(prev, size_t(i), 90.0f * float(i));
+    for (int i = 0; i < 4; ++i) add_model(cur, 0, 1.2f * float(3 - i) + 0.2f), turn(cur, size_t(i), 90.0f * float((3 - i) ^ 1));
+    interp::Blender four;
+    four.pair(prev, cur);
+    const auto out = blended(four, cur, 0.5f, "four balls");
+    bool right = four.counts().paired == 4;
+    for (int i = 0; i < 4; ++i) right = right && std::fabs(out[size_t(i)].posmtx[0][3] - (1.2f * float(3 - i) + 0.1f)) < 1e-5f;
+    check(right, "four balls close together, the way about swapped between neighbours, keep their partners");
+}
 }  // namespace
 
 int main() {
@@ -235,6 +320,8 @@ int main() {
     many_models();
     mirrored_camera();
     scene_depth();
+    turned_copies();
+    rolling_balls();
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;
 }

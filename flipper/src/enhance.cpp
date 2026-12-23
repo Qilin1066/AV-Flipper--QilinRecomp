@@ -11,6 +11,10 @@
 // own hooks (game_ApplyCamera: games/supermonkeyball.cpp). One whose table has
 // neither keeps its 4:3 picture, and the menu says so.
 //
+// The game's own shape is 4:3, unless it has a wide picture of its own and says so
+// (set_own_shape: games/fzero_cameras.hpp): that one is drawn for 16:9, menus and all,
+// and is shown so whatever the settings ask for; they widen it from there.
+//
 // A game may draw its 2D through the perspective projection too, with a
 // screen-space matrix (game_ScreenSpaceMatrix) that undoes the aspect, so it
 // lands on the same EFB pixels at any aspect: hud.cpp treats those draws as
@@ -60,25 +64,30 @@ uint32_t g_set_perspective = 0, g_screen_texture = 0;
 constexpr float kOriginal = 4.0f / 3.0f;           // the shape the unwidened frame is shown at
 
 std::atomic<unsigned> g_distance{1};
-std::atomic<float> g_wanted{1.0f};  // the settings' widening (main thread)
-std::atomic<float> g_shown{1.0f};   // the widening of the newest frame taken (main thread)
+std::atomic<float> g_wanted{1.0f};  // the settings' shape, over 4:3 (main thread)
+std::atomic<float> g_own{1.0f};     // the game's own shape, over 4:3 (the game's thread)
+std::atomic<float> g_shown{1.0f};   // the shape of the newest frame taken, over 4:3 (main thread)
 
-// Each recorded frame's widening, by serial (written by the recorder, read by the main thread,
+// Each recorded frame's shape over 4:3, by serial (written by the recorder, read by the main thread,
 // which takes frames at most a few behind).
 constexpr unsigned kRing = 16;
 struct Shown {
     std::atomic<uint64_t> serial{~0ull};
-    std::atomic<float> widening{1.0f};
+    std::atomic<float> shape{1.0f};
 };
 Shown g_ring[kRing];
 
 void frame_shown(uint64_t serial, float widening) {
     Shown& s = g_ring[serial % kRing];
     s.serial.store(~0ull, std::memory_order_relaxed);
-    s.widening.store(widening, std::memory_order_relaxed);
+    s.shape.store(widening * g_own.load(std::memory_order_relaxed), std::memory_order_relaxed);
     s.serial.store(serial, std::memory_order_release);
 }
-float wanted() { return g_wanted.load(std::memory_order_relaxed); }
+// How many times wider than the game's own shape its cameras are asked to be.
+float wanted() {
+    const float w = g_wanted.load(std::memory_order_relaxed) / g_own.load(std::memory_order_relaxed);
+    return w > 1.001f ? w : 1.0f;
+}
 
 void extend_depth(Cpu& c, unsigned reg) {
     const unsigned multiplier = g_distance.load(std::memory_order_relaxed);
@@ -96,9 +105,10 @@ void set_perspective(Cpu& c) {
     rt::wrapped(kSetPerspective)(c);
 }
 
-// C_MTXLightPerspective: a camera's aspect in f2, widened as the setter's.
+// C_MTXLightPerspective: a camera's aspect in f2, widened as the setter's. (A game widened by its own
+// hooks gives the camera's as it is by then.)
 void screen_texture(Cpu& c) {
-    if (wanted() != 1.0f) c.ps0[2] = c.ps1[2] = widened(float(c.ps0[2]));
+    if (wanted() != 1.0f && build::has("game_SetPerspective")) c.ps0[2] = c.ps1[2] = widened(float(c.ps0[2]));
     rt::wrapped(kScreenTexture)(c);
 }
 
@@ -138,11 +148,20 @@ void set_aspect(float aspect, Hud hud) {
 void frame_taken(uint64_t serial) {
     const Shown& s = g_ring[serial % kRing];
     if (s.serial.load(std::memory_order_acquire) != serial) return;  // (not placed: the shape before stands)
-    g_shown.store(s.widening.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    g_shown.store(s.shape.load(std::memory_order_relaxed), std::memory_order_relaxed);
 }
 
 float shown_aspect() { return kOriginal * g_shown.load(std::memory_order_relaxed); }
 float widening() { return wanted(); }
+float asked_shape() { return kOriginal * g_wanted.load(std::memory_order_relaxed); }
+void set_own_shape(float aspect) {
+    const float own = std::clamp(aspect / kOriginal, 1.0f, 3.0f);
+    if (own == g_own.load(std::memory_order_relaxed)) return;
+    g_own.store(own, std::memory_order_relaxed);
+    hud::set_own_shape(own);
+}
+float own_shape() { return kOriginal * g_own.load(std::memory_order_relaxed); }
+float picture_widening() { return std::max(g_wanted.load(std::memory_order_relaxed), g_own.load(std::memory_order_relaxed)); }
 
 std::span<const rt::Provided> replacements() {
     static std::vector<rt::Provided> at;  // (the running build's addresses)

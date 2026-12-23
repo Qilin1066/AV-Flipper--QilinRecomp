@@ -558,6 +558,7 @@ std::string verify_build(const Build& build, const Dol& dol, const std::function
             line(std::string(p.name) + ": its witness " + std::string(p.witness) + " is no function of the description");
             continue;
         }
+        if (!build.modules.empty() && w->address >= kModuleBase && w->address < kModuleLimit) continue;  // (a module's code: not here to read)
         // The witness's code, to the next function.
         uint32_t end = w->address + 4;
         while (end - w->address < 0x4000 && dol.mapped(end, 4) && !is_function(end)) end += 4;

@@ -1267,7 +1267,7 @@ int main(int argc, char** argv) {
                 match_retrace_to_display(*display);
                 // And the render resolution follows the settings and, on auto, the window (looked at
                 // once a second, so a window being dragged to a new size settles first).
-                renderer->request_widening(avf::enhance::widening());  // (the EFB's columns follow the picture's shape)
+                renderer->request_widening(avf::enhance::picture_widening());  // (the EFB's columns follow the picture's shape)
                 if (!scale_override) {
                     int ww = 0, wh = 0;
                     if (auto* w = static_cast<SDL_Window*>(display->sdl_window())) SDL_GetWindowSizeInPixels(w, &ww, &wh);

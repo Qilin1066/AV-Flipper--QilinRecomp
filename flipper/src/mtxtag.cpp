@@ -62,11 +62,6 @@ std::atomic<bool> g_installed{false};
 // once, from an argument, and not written again before the call). With it a model pairs with
 // itself in the frame before; loads that share a tag and id (copies of one model, the other
 // call sites' many things) pair by where they are (interp.cpp).
-struct Site {
-    uint32_t lr;       // the return address
-    uint8_t reg;       // the register that tells
-    uint8_t word = 0;  // not 0: the word that tells is this far into what the register points at
-};
 struct Sites {
     Site site[13];
 };
@@ -93,7 +88,11 @@ const Sites& sites() {
     return s;
 }
 
+std::span<const Site> g_own_sites;  // set_sites
+
 uint32_t id_of(const Cpu& c) {
+    for (const Site& s : g_own_sites)
+        if (s.lr == c.lr) return s.word ? rt::peek32(c.r[s.reg] + s.word) : c.r[s.reg];
     for (const Site& s : sites().site)
         if (s.lr != 0 && s.lr == c.lr) return s.word ? rt::peek32(c.r[s.reg] + s.word) : c.r[s.reg];
     return 0;
@@ -148,6 +147,7 @@ std::span<const rt::Provided> replacements() {
     // (The look-at's wrapper reads the matrix stack: in only with it.)
     return build::resolve_hooks(std::span(kReplacements).first(view ? 4 : 3), at);
 }
+void set_sites(std::span<const Site> sites) { g_own_sites = sites; }
 void set_view(const float view[12]) { std::copy(view, view + 12, g_view); }
 bool installed() { return g_installed.load(std::memory_order_relaxed); }
 

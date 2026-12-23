@@ -313,6 +313,22 @@ void test_hud() {
         scene("four views by viewport, middle", hud::Place::middle, aspect, four_viewports,
               {{0, 480.5f, "a quarter's left part"}, {1, 480.5f, "a quarter's right part"}}, 3);
 
+        // Marks drawn under the whole screen in one player's side of a split one (set_panes): placed
+        // in that side, unless something across the split shares their lines.
+        const auto whole_marks = [](Gx& g) {
+            g.scissor(321, 0, 319, 239);
+            g.quad(336, 10, 396, 40);      // 0: the right-hand view's left part
+            g.scissor(0, 0, 640, 480);
+            g.quad(400, 100, 560, 130);    // 1: a mark in the middle of the right side
+            g.quad(200, 300, 440, 420);    // 2: a question across the split
+            g.quad(210, 380, 250, 400);    // 3: one of its answers
+        };
+        hud::set_panes(true);
+        scene("whole-screen marks in a split screen", hud::Place::edges, aspect, whole_marks,
+              {{0, 321, "the right view's left part"}, {1, 480, "a mark in the right side"}, {2, 320, "a question across the split"}, {3, 320, "its answer"}}, 4);
+        hud::set_panes(false);
+        scene("whole-screen marks, no panes", hud::Place::edges, aspect, whole_marks, {{1, 640, "a mark in the right side"}}, 4);
+
         // An effect's work area: flat draws a texture copy then reads are no HUD.
         scene("a captured area", hud::Place::edges, aspect,
               [](Gx& g) {
@@ -638,6 +654,24 @@ void test_game_side() {
     check(enhance::widening() == 3.0f, "wider than 4:1 is held to 4:1");
     enhance::set_aspect(1.0f, avf::Hud::edges);
     check(enhance::widening() == 1.0f, "narrower than 4:3 is 4:3");
+    // A game with a wide picture of its own (F-Zero): widened from that shape on, and shown at it.
+    enhance::set_aspect(64.0f / 27.0f, avf::Hud::edges);
+    enhance::set_own_shape(16.0f / 9.0f);
+    check(close(enhance::widening(), 4.0f / 3.0f, 1e-5f) && close(enhance::picture_widening(), 16.0f / 9.0f, 1e-5f),
+          "21:9 over a game's own 16:9 is 4/3 wider, and 16/9 over 4:3");
+    enhance::set_aspect(16.0f / 9.0f, avf::Hud::edges);
+    check(enhance::widening() == 1.0f, "a game's own 16:9 at 16:9 isn't widened");
+    enhance::set_aspect(4.0f / 3.0f, avf::Hud::edges);
+    check(enhance::widening() == 1.0f && close(enhance::picture_widening(), 4.0f / 3.0f, 1e-5f), "nor is it narrowed at 4:3");
+    {
+        Gx g;
+        g.setup(), g.quad(20, 20, 120, 60);
+        auto f = g.end();
+        if (f) enhance::frame_taken(f->serial);
+        check(f && close(enhance::shown_aspect(), 16.0f / 9.0f, 1e-5f), "its flat frame is shown 16:9");
+        if (f) gx::recycle_frame(std::move(f));
+    }
+    enhance::set_own_shape(4.0f / 3.0f);
     {
         const auto r = enhance::replacements();
         check(r.size() == 2 && r[0].address == 0x8020CD80u && r[1].address == 0x801DA638u,

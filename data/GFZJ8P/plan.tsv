@@ -36,3 +36,12 @@
 8018AD18	8018AEEC	wrap	dolphin/os: OSUnlink
 8019229C	80192368	wrap	dolphin/mtx: C_MTXLightPerspective (enhance.cpp)
 801ACC44	801ACC94	replace	dolphin/gx: GXLoadPosMtxImm (mtxtag.cpp: tagged matrix loads)
+80090858	8009087C	wrap	the game: game_PictureIsWide (fzero_cameras.hpp)
+80090064	8009006C	wrap	the game: game_PictureMode (fzero_cameras.hpp)
+8008F660	8008F77C	wrap	the game: game_SetLens (fzero_cameras.hpp)
+8008AC84	8008AFF8	wrap	the game: game_ViewFrustum (fzero_cameras.hpp)
+8008F5EC	8008F5FC	wrap	the game: game_LensTangent (fzero_cameras.hpp)
+80010990	800111C0	wrap	the game: game_ApplyCamera (fzero_cameras.hpp)
+80010890	80010990	wrap	the game: game_WholeScreen (fzero_cameras.hpp)
+801FDE38	801FDEC4	replace	the game: its position and normal matrix loader (mtxtag.cpp)
+801FDEC4	801FDF48	replace	the game: the same of the current matrix (mtxtag.cpp)

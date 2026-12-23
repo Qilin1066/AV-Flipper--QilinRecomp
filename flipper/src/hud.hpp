@@ -41,6 +41,12 @@ void set_screen_space(bool (*source)(const gx::Draw&));
 // screen: the HUD's 3D parts (a map, a counter), measured and squeezed as flat drawing. One in a
 // viewport smaller than the screen either way (a map) is an inset: its viewport is placed.
 void set_flat_cameras(bool on);
+// The game's own shape over 4:3 (1 unless its picture is a wide one of its own): the shape a viewport of
+// the whole screen, and a camera that isn't widened, are shown at (enhance::set_own_shape).
+void set_own_shape(float over);
+// Whether what is drawn under the whole screen, but in one player's side of a split one, is placed in
+// that side: for a game that draws some of each player's marks so. Off unless a game asks.
+void set_panes(bool on);
 // How far apart the pieces of one line may be, as a share of the view's width (0.03 unless said).
 void set_line_gap(float share);
 // How many times taller than another a piece of one line may be (any, unless said): a notice over

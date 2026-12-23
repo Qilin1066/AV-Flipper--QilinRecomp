@@ -248,4 +248,17 @@ constexpr Place kGfze01Places[] = {
     {"game_ConsoleId", 0x8003D4C0u, true},
     // A timed busy loop around the start-up picture (it stores and adds for some milliseconds; no result).
     {"game_BootBusyLoop", 0x80005E0Cu, true},
+
+    // The cameras (flipper/games/fzero_cameras.hpp).
+    {"game_PictureIsWide", 0x81BACEA0u, true},   // r3: whether the picture's mode is one of the wide ones
+    {"game_PictureMode", 0x81BADFF8u, true},     // r3: the picture's mode (1: wide)
+    {"game_SetLens", 0x81BAE100u, true},         // (field of view f1, aspect f2, near f3, far f4): the projection
+    {"game_ViewFrustum", 0x81B5BAD0u, true},     // (place r3, angles r4, field of view f1, aspect f2, f3, f4): the culling planes
+    {"game_LensTangent", 0x81BAE288u, true},     // f1: the tangent of half the field of view
+    {"game_ApplyCamera", 0x81B0CA24u, true},     // (view number r3): a race view's viewport, matrices and projection
+    {"game_WholeScreen", 0x81B0D358u, true},     // the viewport and scissor of the whole screen again
+    {"game_View", 0x801A66CCu, false, "game_ApplyCamera"},  // -> the view everything is drawn under
+    {"game_Scene", 0x829AF462u, false, "game_PictureIsWide"},     // which scene runs (16 bits)
+    {"game_LoadMatrices", 0x800724CCu, true},       // (matrix r3, slot r4): a position matrix and its normal matrix
+    {"game_LoadCurrentMatrix", 0x80072558u, true},  // the locked cache's first, into slot 0
 };

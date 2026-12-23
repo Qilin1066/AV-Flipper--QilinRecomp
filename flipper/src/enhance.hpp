@@ -31,11 +31,18 @@ unsigned draw_distance();
 // shown_aspect() is that frame's shape from then on.
 void frame_taken(uint64_t serial);
 // The shape to show the newest frame taken at: the aspect asked for if it
-// holds a 3D scene, else 4:3.
+// holds a 3D scene, else the game's own.
 float shown_aspect();
-// How many times wider than 4:3 the cameras are asked to be (1 to 3): the
-// renderer's columns follow it.
+// How many times wider than the game's own shape its cameras are asked to be (1 to 3).
 float widening();
+// The shape the settings ask for (width over height).
+float asked_shape();
+// The game's own shape: 4:3, unless it has a wide picture of its own and is drawing it (from its own
+// hooks, on its thread). A frame that isn't widened is shown at it.
+void set_own_shape(float aspect);
+float own_shape();
+// How many times wider than 4:3 a frame may be shown (1 to 3): the renderer's columns follow it.
+float picture_widening();
 
 // Frames a second above the game's own: `rate`, with the rate presents are
 // made at in Hz (the display's refresh for FrameRate::display, 0: unknown;

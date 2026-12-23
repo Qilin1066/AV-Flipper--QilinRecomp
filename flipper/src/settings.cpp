@@ -730,7 +730,7 @@ std::string settings_text(const Settings& s) {
         "monitor = " + q(s.monitor) + "\n"
         "# The picture's shape, width:height: 4:3 is the original; a wider one (16:10, 16:9, 21:9, 32:9, any up to\n"
         "# 4:1) shows more at the sides; auto is the screen's own. hud: where the game's HUD goes on a wider\n"
-        "# picture: edges, middle (the middle 4:3) or stretched. Menus, loading screens and movies stay 4:3.\n"
+        "# picture: edges, middle (the middle 4:3) or stretched. Menus, loading screens and movies keep the game's own shape.\n"
         "aspect = " + (s.aspect_w && s.aspect_h ? std::to_string(s.aspect_w) + ":" + std::to_string(s.aspect_h) : std::string("auto")) + "\n"
         "hud = " + kHuds[unsigned(s.hud)] + "\n"
         "# Where the HUD sits in play: original (where the game puts it) or custom, its parts at the sides moved in\n"

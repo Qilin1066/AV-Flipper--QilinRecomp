@@ -63,6 +63,14 @@ bool invert3(const float m[12], float out[9]) {
     return true;
 }
 
+// 1, or -1 for a matrix that mirrors, or 0 for one that flattens (a shadow's), whose side is rounding's.
+int handedness(const float m[12]) {
+    const float det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
+    float axes = 1;
+    for (int c = 0; c < 3; ++c) axes *= std::sqrt(m[c] * m[c] + m[4 + c] * m[4 + c] + m[8 + c] * m[8 + c]);
+    return std::fabs(det) > 1e-3f * axes ? (det > 0 ? 1 : -1) : 0;
+}
+
 void quaternion_of(const float r[9], float q[4]) {  // r: a rotation, by rows; q: x, y, z, w
     const float trace = r[0] + r[4] + r[8];
     if (trace > 0) {
@@ -264,6 +272,13 @@ Probe* const g_probe = [] () -> Probe* {
 constexpr float kCutTurn = 0.9848078f;   // the quaternions' dot at a turn of 20 degrees
 constexpr float kCutStep = 1.0f / 256.0f;
 constexpr float kJump = 1.0f / 128.0f;
+// Copies of one model may stand on one spot, turned or mirrored about it (a course's stands, left and
+// right), and one leave the view as another comes in. Which is which their own axes tell, but only
+// there: apart by more than kSpot, distance alone decides (balls and machines of one model turn as
+// they please, a fast ball beyond half round in a tick).
+constexpr float kSpot = 1.0f / 32.0f;     // units: this near is the same spot (what taking the view off rounds by, and more)
+constexpr float kTurned = 0.5f;           // the likeness (Blender::pair) after a turn of 75 degrees
+constexpr float kStandsStill = 0.9999f;   // and after one of 1 degree
 std::atomic<float> g_scene_depth{0.0f};  // set_scene_depth: where a game's far plane says nothing of its scenes
 // The depth those shares are of, given a view's far plane (0: not known).
 float depth_of(float far_z) {
@@ -375,12 +390,15 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
     };
     // (The older frame was the newer one of the pair before, as a rule: its keys are those.)
     if (prev.serial == keyed_serial_ && cur_models_.size() == 12 * prev.loads.size()) {
-        std::swap(prev_keys_, cur_keys_), std::swap(prev_models_, cur_models_);
+        std::swap(prev_keys_, cur_keys_), std::swap(prev_models_, cur_models_), std::swap(prev_still_, cur_still_);
     } else {
         keys_of(prev, prev_keys_, prev_models_);
+        prev_still_.clear();
     }
     keys_of(cur, cur_keys_, cur_models_);
     keyed_serial_ = cur.serial;
+    prev_still_.resize(prev.loads.size(), 0);
+    cur_still_.assign(loads, 0);
     for (size_t i = 0; i < loads; ++i)
         if (mtxtag::on_screen(cur.loads[i].tag)) prepared_[i].how = 3;
     // A jump (a respawn, a cannon, a teleport): more than a 128th of the view's depth in
@@ -390,11 +408,35 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
         const float far_z = depth_of(vp.has_projection && vp.projection[1][4] != 0 ? std::fabs(vp.projection[1][5] / vp.projection[1][4]) : 0.0f);
         return far_z > 0 ? kJump * far_z : std::numeric_limits<float>::infinity();
     };
-    const auto distance2 = [&](uint32_t c, uint32_t p) {
-        const float* a = cur_models_.data() + 12 * size_t(c), *b = prev_models_.data() + 12 * size_t(p);
+    const auto apart2 = [](const float* a, const float* b) {
         float d = 0;
         for (int k = 0; k < 3; ++k) d += (a[4 * k + 3] - b[4 * k + 3]) * (a[4 * k + 3] - b[4 * k + 3]);
         return d;
+    };
+    const auto cur_model = [&](uint32_t load) { return cur_models_.data() + 12 * size_t(load); };
+    const auto prev_model = [&](uint32_t load) { return prev_models_.data() + 12 * size_t(load); };
+    // How alike two loads' own axes are: 1 the same way about, (1 + 2 cos) / 3 at a turn.
+    // (Something scaled to nothing: 1.)
+    const auto likeness = [](const float* a, const float* b) {
+        float ab = 0, aa = 0, bb = 0;
+        for (const int k : {0, 1, 2, 4, 5, 6, 8, 9, 10}) ab += a[k] * b[k], aa += a[k] * a[k], bb += b[k] * b[k];
+        const float both = std::sqrt(aa * bb);
+        return both > 0 ? ab / both : 1.0f;
+    };
+    // Which of a kind stand on one spot, as the first of them (its place among them).
+    const auto spots = [&](const std::vector<Key>& keys, size_t first, size_t count, const auto& model, const auto& view, std::vector<uint32_t>& out) {
+        out.resize(count);
+        for (size_t i = 0; i < count; ++i) {
+            out[i] = uint32_t(i);
+            if (count * count > kNearestMost) continue;
+            const uint32_t a = keys[first + i].index;
+            for (size_t j = 0; j < i; ++j) {
+                const uint32_t b = keys[first + j].index;
+                if (out[j] != j || view(a) != view(b) || !(apart2(model(a), model(b)) <= kSpot * kSpot)) continue;
+                out[i] = uint32_t(j);
+                break;
+            }
+        }
     };
     size_t p = 0;
     for (size_t c = 0; c < cur_keys_.size();) {
@@ -413,24 +455,42 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
         if (m > 0) {
             candidates_.clear();
             const bool nearest = n * m <= kNearestMost;
+            spots(cur_keys_, c, n, cur_model, [&](uint32_t l) { return cur.loads[l].view; }, cur_spot_);
+            spots(prev_keys_, p, m, prev_model, [&](uint32_t l) { return prev.loads[l].view; }, prev_spot_);
             for (size_t i = 0; i < n; ++i) {
                 const uint32_t ci = cur_keys_[c + i].index;
                 const uint16_t view = cur.loads[ci].view;
                 if (!views_[view].blend) continue;
                 const float most = reach(view);
+                const float* m1 = cur_model(ci);
+                const int side = handedness(m1);
                 for (size_t j = nearest ? 0 : i; j < (nearest ? m : std::min(i + 1, m)); ++j) {
                     const uint32_t pj = prev_keys_[p + j].index;
                     if (prev.loads[pj].view != view) continue;
-                    const float d = distance2(ci, pj);
-                    if (d <= most * most) candidates_.push_back({d, uint32_t(i), uint32_t(j)});
+                    const float* m0 = prev_model(pj);
+                    const float own = apart2(m1, m0);
+                    if (!(own <= most * most)) continue;
+                    // Never across a mirror. And what stood still and is turned far on the same spot a
+                    // tick later is another copy. (One already turning, or not seen before, turns.)
+                    const bool here = own <= kSpot * kSpot, mirrored = side * handedness(m0) < 0;
+                    if (mirrored && !here) continue;
+                    const float like = mirrored ? -1.0f : likeness(m1, m0);
+                    const bool other = mirrored || (here && like < kTurned && prev_still_[pj]);
+                    // Those on one spot are all as far from another: then the most alike.
+                    const float d = here ? 0.0f : apart2(cur_model(cur_keys_[c + cur_spot_[i]].index), prev_model(prev_keys_[p + prev_spot_[j]].index));
+                    candidates_.push_back({d, like, uint32_t(i), uint32_t(j), other});
                 }
             }
             std::sort(candidates_.begin(), candidates_.end(), [](const Candidate& a, const Candidate& b) {
-                return a.d != b.d ? a.d < b.d : a.i != b.i ? a.i < b.i : a.j < b.j;
+                return a.d != b.d ? a.d < b.d : a.like != b.like ? a.like > b.like : a.i != b.i ? a.i < b.i : a.j < b.j;
             });
             taken_.assign(m, 0);
-            for (const Candidate& k : candidates_)
-                if (match_[k.i] == kNone && !taken_[k.j]) match_[k.i] = k.j, taken_[k.j] = 1;
+            for (const Candidate& k : candidates_) {
+                if (match_[k.i] != kNone) continue;
+                // (Its spot was another copy's: it has just come into view, and isn't one further off either.)
+                if (k.other) match_[k.i] = kNew;
+                else if (!taken_[k.j]) match_[k.i] = k.j, taken_[k.j] = 1;
+            }
         }
         for (size_t i = 0; i < n; ++i) {
             const uint32_t ci = cur_keys_[c + i].index;
@@ -444,9 +504,10 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
             const float* m1 = cur_models_.data() + 12 * size_t(ci);
             std::memcpy(pr.to.m, m1, sizeof pr.to.m);
             pr.how = 2;
-            if (match_[i] != kNone) {
+            if (match_[i] < kNew) {
                 const uint32_t pj = prev_keys_[p + match_[i]].index;
                 const float* m0 = prev_models_.data() + 12 * size_t(pj);
+                cur_still_[ci] = likeness(m1, m0) > kStandsStill;
                 from_parts(parts_of(m0), pr.from), from_parts(parts_of(m1), pr.to);
                 if (pr.from.rigid && pr.to.rigid) pr.arc = arc_of(pr.from.q, pr.to.q);
                 std::memcpy(pr.from.m, m0, sizeof pr.from.m);
@@ -455,6 +516,7 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
                 pr.how = 1;
                 ++counts_.paired;
             } else {
+                cur_still_[ci] = match_[i] == kNew;
                 ++counts_.alone;
                 if (m > 0) ++counts_.jumped;
             }
@@ -463,7 +525,7 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
                 if (pr.how == 1) {
                     ++g_probe->paired, ++t.paired;
                     const float far_z = depth_of(vp.has_projection && vp.projection[1][4] != 0 ? std::fabs(vp.projection[1][5] / vp.projection[1][4]) : 0.0f);
-                    if (far_z > 0) ++g_probe->model_move[Probe::bucket(std::sqrt(distance2(ci, pr.prev)) / far_z)];
+                    if (far_z > 0) ++g_probe->model_move[Probe::bucket(std::sqrt(apart2(m1, prev_model(pr.prev))) / far_z)];
                 } else if (m == 0) {
                     ++g_probe->fresh, ++t.fresh;
                 } else {

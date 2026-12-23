@@ -135,7 +135,7 @@ AMD FidelityFX Super Resolution 3.1.6's temporal upscaler and frame generation (
 
 ## Limits of the enhancements
 
-Wider pictures, HUD placement and pictures between frames were written for Billy Hatcher and depend on places in a game's own code. They stay off in a game until its `game_*` places are found and checked. Super Monkey Ball (GMBE8P) and Super Monkey Ball 2 (GM2E8P) have them: their places are in `recomp/src/builds_gmbe8p.inc` and `builds_gm2e8p.inc`, their hooks in `flipper/games/monkeyball_cameras.hpp`, with what differs between the two in `supermonkeyball.cpp` and `supermonkeyball2.cpp`. The first game's select menus stay 4:3, being flat drawings that its 3D characters must line up with.
+Wider pictures, HUD placement and pictures between frames were written for Billy Hatcher and depend on places in a game's own code. They stay off in a game until its `game_*` places are found and checked. Super Monkey Ball (GMBE8P) and Super Monkey Ball 2 (GM2E8P) have them: their places are in `recomp/src/builds_gmbe8p.inc` and `builds_gm2e8p.inc`, their hooks in `flipper/games/monkeyball_cameras.hpp`, with what differs between the two in `supermonkeyball.cpp` and `supermonkeyball2.cpp`. F-Zero GX (GFZE01) and F-Zero AX (GFZJ8P) have theirs in `builds_gfze01.inc` and `builds_gfzj8p.inc`, with shared hooks in `flipper/games/fzero_cameras.hpp`. Those two games have a wide picture of their own, laid out for 16:9, menus included (GX's Options screen sets it; in AX nothing does): this port turns it on for a picture of 16:9 or more, shows it at 16:9 (`enhance::set_own_shape`) and widens only the race views beyond that. Super Monkey Ball's select menus stay 4:3, being flat drawings that its 3D characters must line up with.
 
 ## Checks
 
