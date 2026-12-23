@@ -407,6 +407,10 @@ if(BUILD_TESTING)
         add_test(NAME qilin_crash_report_test_exception COMMAND qilin_crash_report_test exception)
         set_tests_properties(qilin_crash_report_test_exception PROPERTIES TIMEOUT 30
             PASS_REGULAR_EXPRESSION "crashed: an exception nothing caught: what the test throws[^\n]*\n  .not on a guest thread: on the test's thread")
+        # Memory refused for good: asked for again first, then said as what it is.
+        add_test(NAME qilin_crash_report_test_memory COMMAND qilin_crash_report_test memory)
+        set_tests_properties(qilin_crash_report_test_memory PROPERTIES TIMEOUT 30
+            PASS_REGULAR_EXPRESSION "crashed: an exception nothing caught: [^\n]*refused memory[^\n]*\n  .not on a guest thread: on the test's thread")
         # The log file stops at 64 MiB, but for a crash report after it.
         add_test(NAME qilin_crash_report_test_log COMMAND qilin_crash_report_test log)
         set_tests_properties(qilin_crash_report_test_log PROPERTIES TIMEOUT 120)

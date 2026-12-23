@@ -36,6 +36,7 @@
 #include "qilin/disc/disc.hpp"
 #include "qilin/rt/options.hpp"
 #include "later.hpp"
+#include "load_trace.hpp"
 #include "os.hpp"
 #include "priority.hpp"
 #include "threads.hpp"
@@ -331,6 +332,7 @@ void complete(Cpu& c, uint64_t serial) {  // as an interrupt
         rt::fatal(&c, "DVD read of %u bytes at %08X: %s (the disc image or folder was removed, or the drive it is on stopped "
                       "answering)", length, offset, f->error.c_str());
     std::memcpy(rt::guest_ptr(addr), f->data.data(), length);
+    g_load_trace.note(time_base(), addr, length, true, offset);
     g_head = uint64_t{offset} + length;
     rt::poke32(b + kTransferred, length);
     g_busy = false;

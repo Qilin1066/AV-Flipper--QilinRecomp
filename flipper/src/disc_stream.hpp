@@ -18,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -55,10 +56,7 @@ public:
             if (s_->wanted == chunks) return;
             s_->wanted = chunks;
             std::erase_if(s_->have, [&](const auto& c) { return std::find(chunks.begin(), chunks.end(), c.first) == chunks.end(); });
-            if (!s_->running && s_->reader) {
-                s_->running = true;
-                std::thread([s = s_] { fetch(*s); }).detach();
-            }
+            start();
         }
         s_->wake.notify_one();
     }
@@ -67,8 +65,9 @@ public:
         const auto found = s_->have.find(chunk);
         return found == s_->have.end() ? nullptr : found->second;
     }
-    bool ready() const {
+    bool ready() {  // (asked again and again until it is)
         const std::lock_guard lock(s_->mutex);
+        start();
         return std::all_of(s_->wanted.begin(), s_->wanted.end(), [&](uint64_t c) { return s_->have.contains(c); });
     }
     uint64_t failures() const {
@@ -86,6 +85,16 @@ private:
         uint64_t failures = 0;
         bool running = false;
     };
+    // The thread, from the first chunk wanted (under the lock). Where the system has none to give, the
+    // next call tries again: a stream waits for its bytes, it doesn't end the game.
+    void start() {
+        if (s_->running || !s_->reader || s_->wanted.empty()) return;
+        try {
+            std::thread([s = s_] { fetch(*s); }).detach();
+            s_->running = true;
+        } catch (const std::system_error&) {
+        }
+    }
     // (Never ends: it sleeps while nothing is wanted, and owns what it uses.)
     static void fetch(Shared& s) {
         std::unique_lock lock(s.mutex);

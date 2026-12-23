@@ -5160,6 +5160,25 @@ int gp_fifo() {
     }
     check(fetched, "fifo: given to the CP, the read pointer is at the end at once, not where the decoder is");
     check(order && !early, "fifo: two FIFOs swapped six times: each frame's token, then its draw done, once it is drawn:" + got);
+    // A frame that keeps the decoder busy (it calls a list of 16 MB of nothing 96 times), and a
+    // guest thread the host leaves waiting from the swap on for a second of the game's clock. The game gives
+    // the GPU one second, then goes on without it: the first look at the timers has to wait for the decoder.
+    later();
+    a = fifo(0x00700000u, 0x00700000u);
+    cpu_fifo(a, false);
+    constexpr unsigned kCalls = 96;  // (nine bytes each: 27 bursts and no command across the end)
+    for (unsigned i = 0; i < kCalls; ++i) {
+        rt::g_pipe_write(c, 0x40, 1), rt::g_pipe_write(c, 0x00800000u, 4), rt::g_pipe_write(c, 0x01000000u, 4);
+    }
+    a.count = kCalls * 9, a.write = a.base + a.count;
+    static_assert(kCalls * 9 % 32 == 0 && kCalls * 9 < kSize);
+    gp_fifo_is(a, false);
+    const bool busy = !(status() & 4);
+    avf::g_time += avf::kTimerHz;
+    avf::g_poll_pe();
+    const bool decoded = status() & 4;
+    check(!busy || decoded, std::string("fifo: a second gone since the swap, the game goes on only once the frame is decoded") +
+                                (busy ? "" : " (decoded at once here: nothing to wait for)"));
     std::puts(g_failures ? "FAILED" : "all passed");
     std::fflush(nullptr);
     std::_Exit(g_failures ? 1 : 0);  // (the GPU thread is detached and waiting)

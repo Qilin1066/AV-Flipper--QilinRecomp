@@ -21,6 +21,7 @@
 // VertexLoader_*.h, PixelEngine.h; GPL-2.0-or-later; facts only, our code).
 #include "gpu.hpp"
 #include "hw.hpp"
+#include "load_trace.hpp"
 #include "priority.hpp"
 
 #include <algorithm>
@@ -353,10 +354,20 @@ unsigned g_cp_write_count = 0;
     }
     // The list, and how much of the FIFO is still to decode behind it: a list whose memory the game
     // has used again is a guest that ran on ahead of the GPU.
-    char where[120] = "";
-    if (in_display_list)
-        std::snprintf(where, sizeof where, " (at %zX of the %zX bytes at %08X; %llu bytes of commands waiting)", used, used + left, 0x80000000u | g_dl_address,
-                      static_cast<unsigned long long>(g_forwarded.load(std::memory_order_relaxed) - g_consumed.load(std::memory_order_relaxed)));
+    char where[320] = "";
+    if (in_display_list) {
+        char loaded[160];
+        g_load_trace.describe(loaded, sizeof loaded, time_base(), kTimerHz, g_dl_address, static_cast<uint32_t>(used + left));
+        std::snprintf(where, sizeof where, " (at %zX of the %zX bytes at %08X; %llu bytes of commands waiting; that memory: %s)", used, used + left,
+                      0x80000000u | g_dl_address,
+                      static_cast<unsigned long long>(g_forwarded.load(std::memory_order_relaxed) - g_consumed.load(std::memory_order_relaxed)), loaded);
+    }
+    // AVF_BAD_COMMAND_MEM=<file>: the console's memory as it is now, to see what the list's place holds.
+    if (const char* file = std::getenv("AVF_BAD_COMMAND_MEM"); file && *file)
+        if (FILE* f = rt::open_file(qilin::native_path(file), "wb")) {
+            std::fwrite(rt::guest_ptr(0x80000000u), 1, gx::kMem1Size, f);
+            std::fclose(f);
+        }
     rt::fatal(reported(c),
               "GX command stream: unknown command %02X %s(before: %s| from it: %s); the decoder has lost its place%s. "
               "The last primitive: %02X, %u vertices of %u bytes (VCD %08X %08X, VAT %08X %08X %08X); the last CP writes: %s",
@@ -952,7 +963,8 @@ static_assert(kCpWrite == kCpWriteLo && kCpWrite + 1 == kCpWriteHi);
 uint32_t cp_pair(unsigned i) { return uint32_t(g_cp[i]) | uint32_t(g_cp[i + 1]) << 16; }
 void set_cp_pair(unsigned i, uint32_t v) { g_cp[i] = static_cast<uint16_t>(v), g_cp[i + 1] = static_cast<uint16_t>(v >> 16); }
 uint64_t g_handed_end = 0;  // the stream offset where what run_gp_fifo last handed over ends
-uint64_t g_gpu_due = 0;     // when that is late (hold_for_gpu), or 0: decoded, or not looked at yet
+uint64_t g_gpu_due = 0;     // when that is late (hold_for_gpu), or 0: decoded
+constexpr uint64_t kGpuLate = kTimerHz / 4;
 
 // Every burst written now goes straight to the decoder.
 bool direct() { return (g_cp[kCpControl] & 0x11) == 0x11 && cp_pair(kCpDistance) == 0; }
@@ -966,8 +978,12 @@ uint32_t gp_undecoded() {
 // compiled, a device held up): past a quarter of a second the guest waits here with its clock
 // standing still. Super Monkey Ball gives the GPU one second by its clock, then goes on without it
 // and writes over memory it is still reading, which here ended in a decoder that lost its place.
-constexpr uint64_t kGpuLate = kTimerHz / 4;
-constexpr auto kHoldAtMost = std::chrono::seconds(10);  // then on without it: something else is wrong, and may say so
+// The quarter counts from the hand-over (run_gp_fifo), not from the first look at it here: a guest
+// thread the host leaves waiting right after it could come back with the game's second gone, and
+// went on while the GPU was still reading.
+// However long that takes (a main thread held up, say, whose queue of frames the decoder waits for):
+// going on would only end in that stop. After ten seconds the log says so.
+constexpr auto kHoldLong = std::chrono::seconds(10);
 void hold_for_gpu() {
     if (gp_undecoded() == 0) {
         g_gpu_due = 0;
@@ -979,8 +995,12 @@ void hold_for_gpu() {
     const auto t0 = std::chrono::steady_clock::now();
     {
         std::unique_lock l(g_gpu_lock);
-        while (gp_undecoded() != 0 && !pause_asked() && std::chrono::steady_clock::now() - t0 < kHoldAtMost)
+        for (bool told = false; gp_undecoded() != 0 && !pause_asked();) {
             g_gpu_cv.wait_for(l, std::chrono::milliseconds(20));
+            if (told || std::chrono::steady_clock::now() - t0 < kHoldLong) continue;
+            told = true;
+            rt::log("GPU: a frame's commands have taken over 10 s to decode: the game waits, its clock standing still");
+        }
     }
     release_clock();
     g_gpu_due = 0;
@@ -1023,7 +1043,7 @@ void run_gp_fifo(Cpu& c) {
     }
     set_cp_pair(kCpRead, read), set_cp_pair(kCpDistance, 0);
     g_handed_end = g_forwarded.load(std::memory_order_relaxed);
-    g_gpu_due = 0;  // (its own time: hold_for_gpu)
+    g_gpu_due = time_base() + kGpuLate;  // (its own time: hold_for_gpu)
 }
 
 void send_burst(Cpu& c) {

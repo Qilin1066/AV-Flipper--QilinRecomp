@@ -17,6 +17,7 @@
 #include "build.hpp"
 #include "boot.hpp"
 #include "later.hpp"
+#include "load_trace.hpp"
 #include "os.hpp"
 
 #ifdef AVF_DEVICES_STANDALONE
@@ -104,7 +105,7 @@ void ARStartDMA(Cpu& c) {
         rt::fatal(&c, "ARStartDMA(%u, %08X, %08X, %u): outside main memory or ARAM", to_main, c.r[4], c.r[5], c.r[6]);
     uint8_t* m = rt::guest_ptr(0x80000000u | main);
     uint8_t* a = aram_base() + aram;
-    if (to_main) std::memcpy(m, a, length);
+    if (to_main) std::memcpy(m, a, length), g_load_trace.note(time_base(), main, length, false, aram);
     else std::memcpy(a, m, length);
     g_in_flight = true;
     if (devices_log()) {

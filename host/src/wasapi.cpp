@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <future>
+#include <system_error>
 #include <thread>
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -287,7 +288,12 @@ std::unique_ptr<Exclusive> Exclusive::open(const std::string& device, const SDL_
     }
     std::promise<Opened> ready;
     std::future<Opened> answer = ready.get_future();
-    out->state_->thread = std::thread(run, out->state_.get(), device, source, std::move(ready));
+    try {
+        out->state_->thread = std::thread(run, out->state_.get(), device, source, std::move(ready));
+    } catch (const std::system_error&) {  // (shared through SDL then, as where the device refuses)
+        why = "no thread to be had for the device";
+        return nullptr;
+    }
     Opened r = answer.get();
     if (!r.ok) {
         out->state_->thread.join();  // (it has returned)

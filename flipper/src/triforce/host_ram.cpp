@@ -34,7 +34,11 @@ std::string HostRam::open(const std::filesystem::path& file, std::size_t size) {
     file_ = file;
     bytes_.assign(size, 0);
     if (there) std::memcpy(bytes_.data(), found.data(), size);
-    thread_ = std::thread([this] { run(); });
+    try {
+        thread_ = std::thread([this] { run(); });
+    } catch (const std::system_error& e) {
+        return std::string("there is no thread to save it with: ") + e.what();
+    }
     return {};
 }
 

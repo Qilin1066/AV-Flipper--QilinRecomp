@@ -48,6 +48,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <system_error>
 #include <thread>
 #include <type_traits>
 #include <unordered_map>
@@ -2017,9 +2018,20 @@ struct Renderer::Impl {
             // Leave a core each for the game and the drawing thread; at most 8.
             const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
             const unsigned n = std::clamp(cores > 2 ? cores - 2 : 1u, 1u, 8u);
-            for (unsigned i = 0; i < n; ++i) spec_workers.emplace_back([this] { compile_specialized(); });
+            // A thread the system won't give is done without: fewer compile; with none, the general
+            // pipelines go on drawing everything.
+            try {
+                spec_workers.reserve(n);
+                for (unsigned i = 0; i < n; ++i) spec_workers.emplace_back([this] { compile_specialized(); });
+            } catch (const std::system_error& e) {
+                rt::log("render: %zu of %u threads to compile pipelines (%s)", spec_workers.size(), n, e.what());
+            }
         }
-        if (specialize != Specialize::kOff) saver = std::thread([this] { save_loop(); });
+        try {
+            if (specialize != Specialize::kOff) saver = std::thread([this] { save_loop(); });
+        } catch (const std::system_error& e) {
+            rt::log("render: no thread to save the pipelines with: they aren't kept for the next start (%s)", e.what());
+        }
     }
     void stop_specialization() {
         {
@@ -2181,7 +2193,7 @@ struct Renderer::Impl {
     // write_buffers on the writer's thread (started the first time); the frame and the slot's
     // buffers are left alone until finish_writing.
     void post_writing(const gx::Frame& f, Slot& s) {
-        if (!writer.joinable())
+        if (!writer.joinable()) try {
             writer = std::thread([this] {
                 set_this_thread_priority(Priority::high);  // (a frame's submission waits for it)
                 std::unique_lock lock(writer_lock);
@@ -2195,6 +2207,9 @@ struct Renderer::Impl {
                     writer_done.notify_all();
                 }
             });
+        } catch (const std::system_error&) {  // none to be had now: written here; the next frame asks again
+            return write_buffers(f, s);
+        }
         {
             std::lock_guard lock(writer_lock);
             writer_frame = &f, writer_slot = &s;

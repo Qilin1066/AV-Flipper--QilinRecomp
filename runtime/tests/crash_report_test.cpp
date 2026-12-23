@@ -1,14 +1,17 @@
 // The crash handler writes a report (report.hpp), run by CTest once for each
 // kind and judged by what it prints: a bad access on a named host thread, and
 // a stack overflow, which needs the handler's own stack (prepare_crash_stack), an abort(), and a
-// C++ exception nothing catches, which must be named with what it says.
+// C++ exception nothing catches, which must be named with what it says; and one for want of
+// memory, which must say so, and only after asking for a while.
 // And the log file's size: it stops taking lines at 64 MiB, but a crash's report is still written.
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <new>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -41,7 +44,7 @@ int deeper(int n) {
 int main(int argc, char** argv) {
     namespace rt = qilin::rt;
     if (argc != 2) {
-        std::fprintf(stderr, "usage: qilin_crash_report_test overflow|fault|abort|exception|log\n");
+        std::fprintf(stderr, "usage: qilin_crash_report_test overflow|fault|abort|exception|memory|log\n");
         return 2;
     }
     if (std::strcmp(argv[1], "log") == 0) {
@@ -84,12 +87,35 @@ int main(int argc, char** argv) {
     rt::install_crash_handler();
     rt::set_build("the test's build 1.2.3");  // (named in the report, the platform after it)
     const bool overflow = std::strcmp(argv[1], "overflow") == 0, aborting = std::strcmp(argv[1], "abort") == 0,
-               throwing = std::strcmp(argv[1], "exception") == 0;
-    std::thread([overflow, aborting, throwing] {
+               throwing = std::strcmp(argv[1], "exception") == 0, memory = std::strcmp(argv[1], "memory") == 0;
+    if (memory) {
+        // What `new` does when the system refuses: it calls the handler until that gives up. Some
+        // memory in time is a request met; none for two seconds is bad_alloc, then at once.
+        const std::new_handler refused = std::get_new_handler();
+        const auto gave_up = [&](int calls) {
+            try {
+                for (int i = 0; i < calls; ++i) refused();
+            } catch (const std::bad_alloc&) {
+                return true;
+            }
+            return false;
+        };
+        const auto ms_since = [](std::chrono::steady_clock::time_point t) {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t).count();
+        };
+        if (!refused) return std::printf("FAIL no handler for memory refused\n"), 1;
+        if (gave_up(3)) return std::printf("FAIL it gave up at once\n"), 1;
+        const auto t0 = std::chrono::steady_clock::now();
+        if (!gave_up(1000) || ms_since(t0) < 1000) return std::printf("FAIL it didn't ask for two seconds, then give up\n"), 1;
+        const auto t1 = std::chrono::steady_clock::now();
+        if (!gave_up(1) || ms_since(t1) > 1000) return std::printf("FAIL it waited again just after\n"), 1;
+    }
+    std::thread([overflow, aborting, throwing, memory] {
         rt::set_thread_role("the test's thread");
         rt::prepare_crash_stack();
         if (overflow) g_sum = deeper(0);
         else if (aborting) std::abort();
+        else if (memory) throw std::bad_alloc();
         else if (throwing) throw std::runtime_error("what the test throws");
         else *g_nowhere = 1;
     }).join();

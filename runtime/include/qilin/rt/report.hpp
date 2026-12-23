@@ -36,7 +36,8 @@ void report_crash(const char* what);
 // thread"): a string that lives as long as the program.
 void set_thread_role(const char* role);
 // Report crashes the program didn't catch, then end it (exit code 70, as
-// fatal). Also an exception nothing caught (std::terminate).
+// fatal). Also an exception nothing caught (std::terminate). And memory the system refuses is
+// asked for again for up to two seconds before `new` throws (std::set_new_handler).
 void install_crash_handler();
 // On POSIX, a stack of its own for the handler on this thread, so a stack
 // overflow is reported too (the handler can't run on the stack that ran out).

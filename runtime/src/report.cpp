@@ -4,10 +4,15 @@
 // means a second fault inside the handler just ends it.
 #include "qilin/rt/report.hpp"
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <exception>
+#include <new>
 #include <string>
+#include <thread>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -20,10 +25,8 @@
 
 #include <csignal>
 #include <cstdint>
-#include <cstring>
 #else
 #include <csignal>
-#include <cstring>
 #endif
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
@@ -32,15 +35,63 @@
 namespace qilin::rt {
 
 namespace {
+// Memory the system refuses is asked for again for up to two seconds before `new` throws: a loaded
+// PC often has some again within a moment (Windows refuses while it makes its page file larger, or
+// until a compiler beside the game ends), and nearly nothing in the game can go on without.
+// Once the two seconds have passed in vain, the next ten don't wait: whoever catches bad_alloc
+// (a texture pack's picture, the settings menu) goes on without, and shouldn't stop the game each time.
+// Nothing is logged here: the log needs memory of its own, and a lock its caller may hold.
+constexpr int kMemoryTries = 40;
+constexpr auto kMemoryPause = std::chrono::milliseconds(50);
+std::atomic<int64_t> g_memory_refused{INT64_MIN};  // when the last wait ended in vain (steady clock, ms)
+std::atomic<unsigned> g_memory_waits{0};
+int64_t steady_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+void wait_for_memory() {
+    thread_local int tries = 0;
+    thread_local int64_t last = 0;
+    const int64_t now = steady_ms(), refused = g_memory_refused.load(std::memory_order_relaxed);
+    if (refused != INT64_MIN && now - refused < 10'000) throw std::bad_alloc();
+    if (now - last > 1000) tries = 0;  // (another request: this one's calls are 50 ms apart)
+    if (++tries > kMemoryTries) {
+        tries = 0;
+        g_memory_refused.store(now, std::memory_order_relaxed);
+        throw std::bad_alloc();
+    }
+    g_memory_waits.fetch_add(1, std::memory_order_relaxed);
+    std::this_thread::sleep_for(kMemoryPause);
+    last = steady_ms();
+}
+// What a crash for want of memory adds: how much the system has left, where that is known.
+void describe_memory(char* text, size_t room) {
+#if defined(_WIN32)
+    MEMORYSTATUSEX m{};
+    m.dwLength = sizeof m;
+    if (GlobalMemoryStatusEx(&m)) {
+        std::snprintf(text, room, "; the PC refused memory with %llu MB left of %llu, the page file's among them (asked again %u times)",
+                      static_cast<unsigned long long>(m.ullAvailPageFile >> 20), static_cast<unsigned long long>(m.ullTotalPageFile >> 20),
+                      g_memory_waits.load(std::memory_order_relaxed));
+        return;
+    }
+#endif
+    std::snprintf(text, room, "; the system refused memory (asked again %u times)", g_memory_waits.load(std::memory_order_relaxed));
+}
+
 [[noreturn]] void on_terminate() {
     const char* what = "an error nothing caught (std::terminate)";
-    std::string text;
+    char text[400];
     if (const std::exception_ptr e = std::current_exception()) {
         try {
             std::rethrow_exception(e);
+        } catch (const std::bad_alloc& x) {
+            char memory[160];
+            describe_memory(memory, sizeof memory);
+            std::snprintf(text, sizeof text, "an exception nothing caught: %s%s", x.what(), memory);
+            what = text;
         } catch (const std::exception& x) {
-            text = std::string("an exception nothing caught: ") + x.what();
-            what = text.c_str();
+            std::snprintf(text, sizeof text, "an exception nothing caught: %s", x.what());
+            what = text;
         } catch (...) {
             what = "an exception nothing caught";
         }
@@ -75,18 +126,25 @@ bool describe_cpp_exception(const EXCEPTION_RECORD& r, char* text, size_t room) 
             says = reinterpret_cast<const std::exception*>(object + type->displacement)->what();
     }
     if (!name) return false;
-    std::snprintf(text, room, "an exception nothing caught: %s (%s) at %p", says, name, r.ExceptionAddress);
+    char memory[160] = "";
+    if (std::strstr(name, "bad_alloc")) describe_memory(memory, sizeof memory);
+    std::snprintf(text, room, "an exception nothing caught: %s (%s) at %p%s", says, name, r.ExceptionAddress, memory);
     return true;
 }
 #endif
 LONG WINAPI on_exception(EXCEPTION_POINTERS* e) {
     const EXCEPTION_RECORD& r = *e->ExceptionRecord;
 #if defined(_MSC_VER) && defined(_WIN64)
-    char cpp[320];
+    char cpp[480];
     if (describe_cpp_exception(r, cpp, sizeof cpp)) {
         report_crash(cpp);
         std::_Exit(70);
     }
+#elif defined(__MINGW32__)
+    // MinGW's C++ exception ("CCG "), raised so that it may be gone on from: then its library finds
+    // that nothing catches it and calls std::terminate, and on_terminate can say what it is.
+    constexpr DWORD kGnuException = 0x20474343;
+    if (r.ExceptionCode == kGnuException && !(r.ExceptionFlags & EXCEPTION_NONCONTINUABLE)) return EXCEPTION_CONTINUE_EXECUTION;
 #endif
     const char* kind = r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION        ? "an access violation"
                        : r.ExceptionCode == EXCEPTION_STACK_OVERFLOW        ? "a stack overflow"
@@ -149,6 +207,7 @@ void install_crash_handler() {
     for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) sigaction(sig, &sa, nullptr);
 #endif
     prepare_crash_stack();
+    std::set_new_handler(wait_for_memory);
 }
 
 void prepare_crash_stack() {
