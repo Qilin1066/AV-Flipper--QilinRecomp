@@ -33,6 +33,7 @@
 #include "audio.hpp"
 #include "build.hpp"
 #include "boot.hpp"
+#include "gpu.hpp"
 #include "qilin/disc/disc.hpp"
 #include "qilin/rt/options.hpp"
 #include "later.hpp"
@@ -116,7 +117,7 @@ struct Fetch {
     std::atomic<bool> dropped{false};
     std::mutex lock;
     std::condition_variable ready;
-    bool done = false;  // under lock
+    std::atomic<bool> done{false};  // set under lock
 };
 
 // One reader thread, one fetch at a time in the order the drive starts them. A read that
@@ -166,6 +167,7 @@ Reader& reader() {
                     f->done = true;
                 }
                 f->ready.notify_all();
+                wake_idle();  // (the game's thread may be looking for exactly this: poll_drive)
             }
         }).detach();
         return made;
@@ -200,6 +202,10 @@ bool g_busy = false, g_completion_posted = false;
 bool g_finishing = false;
 uint64_t g_serial = 0;   // of the command running: a completion posted for one cancelled since finds another
 uint64_t g_done_at = 0;  // time base
+uint64_t g_given = 0;     // a read's bytes are here: what the GPU had been given then (gpu.hpp)
+uint64_t g_given_at = 0;  // when that was
+bool g_given_set = false;
+uint64_t g_look_at = 0;  // past g_done_at and the host's bytes not here: when to look again
 uint64_t g_head = 0;     // where the last read ended on the disc
 // DVDCancelAsync of the command running (801DE8B8): the SDK's Canceling flag (-23256(r13)) and
 // CancelCallback (-23252(r13)). The drive is told to stop; the command stays busy until its next
@@ -245,7 +251,7 @@ void start_next() {
     g_executing = g_waiting.front();
     g_waiting.pop_front();
     g_busy = true;
-    g_completion_posted = false;
+    g_completion_posted = false, g_given_set = false;
     ++g_serial;
     const uint32_t b = g_executing.block;
     rt::poke32(b + kState, kBusy);
@@ -318,12 +324,11 @@ void complete(Cpu& c, uint64_t serial) {  // as an interrupt
     if (cmd.kind != kRead) return complete_stream(c, cmd);
     const uint32_t b = cmd.block, offset = rt::peek32(b + kOffset), length = rt::peek32(b + kLength), addr = rt::peek32(b + kAddr);
     if (addr < 0x80000000u || uint64_t{addr} + length > uint64_t{0x80000000u} + build::current().memory_size) rt::fatal(&c, "DVD read of %u bytes to %08X, outside memory", length, addr);
-    // The bytes, which the reader thread has had the drive's time to fetch: waited for only if
-    // the host's disc is slower than the drive (or AVF_DVD_SPEED makes the drive instant).
+    // The bytes, which the reader thread has fetched (poll_drive ends no read before).
     const std::shared_ptr<Fetch> f = std::move(g_fetch);
     {
         std::unique_lock l(f->lock);
-        f->ready.wait(l, [&] { return f->done; });
+        f->ready.wait(l, [&] { return f->done.load(); });
     }
     if (f->offset != offset || f->length != length)
         rt::fatal(&c, "DVD read: its block (%08X) changed in flight, from %u bytes at %08llX to %u at %08X", b, f->length,
@@ -347,6 +352,32 @@ void poll_drive() {
             g_done_at = time_base() + ticks_from_us(500);
             note_deadline(g_done_at);
             return;
+        }
+        // A read whose bytes the host's own disc hasn't given yet takes longer, as one from a
+        // scratched disc does: the game runs on, its loading picture moving and its music playing.
+        // (Waited for here, it would stop the whole game.)
+        const uint64_t now = time_base();
+        if (g_executing.kind == kRead && !g_canceling && g_fetch && !g_fetch->done.load(std::memory_order_acquire)) {
+            g_look_at = now + ticks_from_us(500);  // (the reader thread wakes the game before that)
+            note_deadline(g_look_at);
+            return;
+        }
+        // Nor does it end while the GPU may still read what the bytes replace.
+        if (g_executing.kind == kRead && !g_canceling) {
+            if (!g_given_set) g_given = gpu_given(), g_given_set = true, g_given_at = now;
+            if (!gpu_has_read(g_given)) {
+                g_look_at = now + ticks_from_us(250);
+                note_deadline(g_look_at);
+                return;
+            }
+            if (now != g_given_at) gpu_kept_load(now - g_given_at);
+        }
+        if (const uint64_t late = g_given_set ? g_given_at - g_done_at : 0; g_executing.kind == kRead && late >= kTimerHz / 4) {
+            static unsigned said = 0;
+            if (++said <= 20)
+                rt::log("DVD: the drive the disc image is on took %llu ms longer than the console's for %u bytes at %08X: the game ran on meanwhile",
+                        static_cast<unsigned long long>(late * 1000 / kTimerHz), rt::peek32(g_executing.block + kLength),
+                        rt::peek32(g_executing.block + kOffset));
         }
         g_completion_posted = true;
         post_interrupt([serial = g_serial](Cpu& c) { complete(c, serial); });
@@ -389,7 +420,7 @@ void DVDInit(Cpu&) {  // OSInit calls it, and the game again
     done = true;
     // (Called from the audio's thread: the disc's reads may come from several at once.)
     set_disc_stream_reader([](uint64_t offset, uint8_t* out, size_t bytes) { return game_disc().read(offset, std::span(out, bytes)).has_value(); });
-    add_timer_source(poll_drive, [] { return g_busy && !g_completion_posted ? g_done_at : UINT64_MAX; });
+    add_timer_source(poll_drive, [] { return g_busy && !g_completion_posted ? std::max(g_done_at, g_look_at) : UINT64_MAX; });
 }
 
 void DVDConvertPathToEntrynum(Cpu& c) {

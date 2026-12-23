@@ -13,12 +13,21 @@ using namespace harness;
 
 namespace {
 bool card[2] = {};
+bool gpu_reading = false;     // the GPU hasn't read all it was given
+unsigned loads_kept = 0;
 }
 namespace avf {
 uint8_t* aram_base();  // ar.cpp's own block in this build
 bool card_present(uint32_t slot) { return slot < 2 && card[slot]; }
 void status_poll(rt::Cpu& c, uint32_t) { harness::deliver(c); }
 void ai_line_up_clocks(rt::Cpu&) {}  // dsp.cpp's
+// gpu.cpp's
+uint64_t gpu_given() { return 7; }
+bool gpu_has_read(uint64_t given) { return given == 7 && !gpu_reading; }
+void gpu_kept_load(uint64_t, uint64_t) { ++loads_kept; }
+void (*next_frame)() = nullptr;
+void before_next_frame(void (*land)()) { next_frame = land; }
+void sync_decoder() { gpu_reading = false; }
 }
 
 int main(int argc, char** argv) {
@@ -78,6 +87,34 @@ int main(int argc, char** argv) {
     check(std::memcmp(rt::guest_ptr(to), rt::guest_ptr(from), 0x2000) == 0, "ARAM to main memory");
     advance(cpu, us(200));
     check(callbacks.size() == 2, "each transfer ends with one callback");
+    // F-Zero GX loads a face over one that a frame it has just given to the GPU still draws.
+    gpu_reading = true;
+    std::memset(rt::guest_ptr(to), 0xEE, 0x2000);
+    ar("ARStartDMA", 1, to, 0x4000, 0x2000);
+    advance(cpu, us(3000));
+    check(*rt::guest_ptr(to) == 0xEE && *rt::guest_ptr(to + 0x1FFF) == 0xEE && callbacks.size() == 2, "a transfer to main memory the GPU may still read hasn't written, nor ended");
+    gpu_reading = false;
+    check(*rt::guest_ptr(to) == 0xEE, "(nor by itself)");
+    advance(cpu, us(300));
+    check(std::memcmp(rt::guest_ptr(to), rt::guest_ptr(from), 0x2000) == 0 && callbacks.size() == 3 && loads_kept == 1, "it does both once the GPU has read what it was given before");
+    gpu_reading = true;
+    ar("ARStartDMA", 0, from, 0x4000, 0x2000);
+    advance(cpu, us(140));
+    check(callbacks.size() == 4 && loads_kept == 1, "one to ARAM ends on time whatever the GPU reads");
+    gpu_reading = false;
+    // A game that doesn't ask: the next frame it gives the GPU finds the bytes.
+    gpu_reading = true;
+    std::memset(rt::guest_ptr(to), 0xEE, 0x2000);
+    ar("ARStartDMA", 1, to, 0x4000, 0x2000);
+    avf::next_frame();
+    check(*rt::guest_ptr(to) == 0xEE && gpu_reading, "a frame given before the console's transfer would be over changes nothing");
+    advance(cpu, us(3000));
+    check(*rt::guest_ptr(to) == 0xEE && callbacks.size() == 4, "(kept, the GPU still reading)");
+    avf::next_frame();
+    check(!gpu_reading && std::memcmp(rt::guest_ptr(to), rt::guest_ptr(from), 0x2000) == 0 && loads_kept == 2, "one given after waits for the GPU, and the bytes are there first");
+    advance(cpu, us(300));
+    check(callbacks.size() == 5 && loads_kept == 2, "and the transfer ends once");
+    callbacks.resize(2);
 
     // The registers hold addresses and the length in 32-byte units.
     std::memset(avf::aram_base() + 0x5000, 0, 0x100);

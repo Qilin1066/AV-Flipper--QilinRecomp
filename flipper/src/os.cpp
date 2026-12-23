@@ -33,6 +33,7 @@
 #include "build.hpp"
 #include "card.hpp"
 #include "guest_clock.hpp"
+#include "held.hpp"
 #include "priority.hpp"
 #include "qilin/rt/report.hpp"
 #include "texture.hpp"
@@ -873,6 +874,7 @@ bool g_menu_pause = false, g_background_pause = false;  // under g_pause_lock
 std::mutex& g_pause_lock = *new std::mutex;
 std::condition_variable& g_pause_cv = *new std::condition_variable;
 bool g_parked = false;  // under g_pause_lock
+int64_t g_looked_ns = 0;  // steady clock, when the last look at the timers ended (0: none, or a pause since)
 }  // namespace
 
 uint64_t time_base() {
@@ -916,6 +918,7 @@ void park_if_requested() {
     g_parked = true;
     g_pause_cv.wait(l, [] { return !g_pause_asked.load(std::memory_order_relaxed); });
     g_parked = false;
+    g_looked_ns = 0;  // (the pause isn't a freeze)
     if (froze) g_clock.thaw(host_ns());
 }
 
@@ -1120,8 +1123,58 @@ void set_interrupts_enabled(bool on) { g_enabled = on; }
 bool in_interrupt() { return g_in_interrupt; }
 
 namespace {
+// The processor time this thread and the whole program have used.
+struct CpuTime {
+    int64_t thread_ns = 0, program_ns = 0;
+};
+CpuTime cpu_time() {
+#if defined(_WIN32)
+    FILETIME made, ended, kernel, user;
+    const auto ns = [&] {
+        return ((int64_t(kernel.dwHighDateTime) << 32 | int64_t(kernel.dwLowDateTime)) +
+                (int64_t(user.dwHighDateTime) << 32 | int64_t(user.dwLowDateTime))) * 100;
+    };
+    CpuTime t;
+    if (GetThreadTimes(GetCurrentThread(), &made, &ended, &kernel, &user)) t.thread_ns = ns();
+    if (GetProcessTimes(GetCurrentProcess(), &made, &ended, &kernel, &user)) t.program_ns = ns();
+    return t;
+#else
+    const auto ns = [](clockid_t clock) {
+        timespec t{};
+        return clock_gettime(clock, &t) == 0 ? int64_t(t.tv_sec) * 1'000'000'000 + t.tv_nsec : 0;
+    };
+    return {ns(CLOCK_THREAD_CPUTIME_ID), ns(CLOCK_PROCESS_CPUTIME_ID)};
+#endif
+}
+
+// The game's thread between two looks at the timers: over a quarter of a second, the log says what
+// the time went on. Little processor time of the thread's own: it waited, or the PC didn't run it
+// (and with little of the program's too, the PC ran none of it).
+uint32_t g_looked_thread = 0;
+CpuTime g_looked_cpu;
+uint32_t this_thread_number() {
+    static std::atomic<uint32_t> last{0};
+    thread_local const uint32_t n = ++last;
+    return n;
+}
+void note_long_gap() {
+    const int64_t ns = held::now_ns() - g_looked_ns;
+    if (g_looked_ns == 0 || ns < held::kLongNs || !held::may_say("no safe point")) return;
+    const CpuTime cpu = cpu_time();
+    char own[96] = "another of its threads ran before";
+    if (g_looked_thread == this_thread_number())
+        std::snprintf(own, sizeof own, "%lld ms of it computing", static_cast<long long>((cpu.thread_ns - g_looked_cpu.thread_ns) / 1'000'000));
+    rt::log("held up: the game's thread came to no safe point for %lld ms: %s; the whole program computed %lld ms in that time",
+            static_cast<long long>(ns / 1'000'000), own, static_cast<long long>((cpu.program_ns - g_looked_cpu.program_ns) / 1'000'000));
+}
 void poll_timers() {
+    note_long_gap();
     for (const auto& timer : g_timers) timer.poll();
+    const int64_t now = held::now_ns();
+    static int64_t sampled = 0;  // (the processor times a hundred times a second at most)
+    const uint32_t me = this_thread_number();
+    if (now - sampled >= 10'000'000 || me != g_looked_thread) sampled = now, g_looked_cpu = cpu_time();
+    g_looked_ns = now, g_looked_thread = me;
 }
 
 bool run_pending(Cpu& c) {

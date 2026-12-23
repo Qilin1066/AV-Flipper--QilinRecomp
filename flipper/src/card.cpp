@@ -48,6 +48,7 @@
 #include "build.hpp"
 #include "boot.hpp"
 #include "card.hpp"
+#include "held.hpp"
 #include "later.hpp"
 #include "os.hpp"
 #include "save_history.hpp"
@@ -178,6 +179,7 @@ bool read_whole(const fs::path& p, std::vector<uint8_t>& out) {
 }
 // `image` becomes the file at `target`: complete, or not at all.
 bool replace_file(const fs::path& target, const std::vector<uint8_t>& image) {
+    const held::Wait wait("the game's thread", "a memory card file being written");
     fs::path temporary = target;
     temporary += kTempSuffix;
     std::error_code ec;

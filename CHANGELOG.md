@@ -13,6 +13,8 @@ Nothing has been released. All four games run and play in scripted tests on Wind
 ### Added
 
 - A wide picture and pictures between frames for all four games. The F-Zero games' own 16:9 picture is used from 16:9 on.
+- Sound at the console's true rates (48042.7 and 32028.5 Hz).
+- A slow host drive makes a load longer instead of stopping the game.
 - F-Zero AX's arcade hardware: coins, licence cards, the test menu and the rankings (`docs/triforce.md`).
 - F-Zero GX's main module, which is on the disc in a scrambled file, is made by running the game's own loader out of your disc (`recomp/src/module_loader.cpp`).
 - Each game's description: its SDK functions, its REL modules and its plan (`recomp/src/builds*`, `data/`).

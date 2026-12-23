@@ -5180,6 +5180,28 @@ int gp_fifo() {
     const bool decoded = status() & 4;
     check(!busy || decoded, std::string("fifo: a second gone since the swap, the game goes on only once the frame is decoded") +
                                 (busy ? "" : " (decoded at once here: nothing to wait for)"));
+    // The same busy frame, then a list the game's next transfer from audio RAM writes over at once,
+    // as F-Zero GX's does with a pilot's face: the frame is decoded with the list as it was.
+    constexpr uint32_t kList = 0x00730000u;
+    std::memset(rt::guest_ptr(0x80000000u | kList), 0, 32);
+    const std::vector<uint8_t> named = bp(0x48, 0x7171), raised = bp(0x47, 0x7171);
+    std::copy(named.begin(), named.end(), rt::guest_ptr(0x80000000u | kList));
+    std::copy(raised.begin(), raised.end(), rt::guest_ptr(0x80000000u | kList) + named.size());
+    a = fifo(0x00700000u, 0x00700000u);
+    cpu_fifo(a, false);
+    for (unsigned i = 0; i <= kCalls; ++i) {
+        rt::g_pipe_write(c, 0x40, 1), rt::g_pipe_write(c, i < kCalls ? 0x00800000u : kList, 4), rt::g_pipe_write(c, i < kCalls ? 0x01000000u : 32u, 4);
+    }
+    for (a.count = (kCalls + 1) * 9; a.count % 32; ++a.count) rt::g_pipe_write(c, 0, 1);
+    a.write = a.base + a.count;
+    gp_fifo_is(a, false);
+    const uint64_t given = avf::gpu_given();
+    const bool behind = !avf::gpu_has_read(given);
+    while (!avf::gpu_has_read(given)) std::this_thread::yield();
+    std::memset(rt::guest_ptr(0x80000000u | kList), 0x5A, 32);  // (no command: read now, it stops the decoder by name)
+    const bool read = idle();
+    later();
+    check(read && token() == 0x7171, std::string("fifo: memory a frame reads can be written over once the GPU has read what it was given") + (behind ? "" : " (at once here)"));
     std::puts(g_failures ? "FAILED" : "all passed");
     std::fflush(nullptr);
     std::_Exit(g_failures ? 1 : 0);  // (the GPU thread is detached and waiting)

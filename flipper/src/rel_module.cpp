@@ -22,6 +22,7 @@
 #include "boot.hpp"
 #include "build.hpp"
 #include "qilin/disc/disc.hpp"
+#include "held.hpp"
 #include "qilin/rt/report.hpp"
 #include "qilin/rt/system.hpp"
 #include "rel.hpp"
@@ -63,6 +64,7 @@ const std::vector<uint8_t>& file_of(size_t n) {
     const auto& disc = game_disc();
     const auto* entry = disc.find(m.name);
     if (!entry || entry->directory) rt::fatal(nullptr, "the disc has no %s", m.name.c_str());
+    const held::Wait wait("the game's thread", "a module read from the disc image");
     std::vector<uint8_t> file(entry->size);
     if (const auto read = disc.read_file(*entry, 0, file); !read)
         rt::fatal(nullptr, "can't read %s from the disc: %s", m.name.c_str(), read.error().c_str());

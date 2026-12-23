@@ -42,6 +42,7 @@
 
 #include "build.hpp"
 #include "os.hpp"
+#include "held.hpp"
 #include "gx.hpp"
 #include "recorder.hpp"
 #include "texture.hpp"
@@ -1025,6 +1026,8 @@ constexpr size_t kPendingTags = kTagRing;
 
 void forward_fifo(Cpu& c, uint32_t from, uint32_t bytes);
 
+void (*g_before_frame)() = nullptr;  // before_next_frame
+
 // What the CP has to read and may.
 void run_gp_fifo(Cpu& c) {
     if (g_cp[kCpControl] & 2) rt::fatal(&c, "GX sets a FIFO breakpoint (GXEnableBreakPt): not handled");
@@ -1035,6 +1038,7 @@ void run_gp_fifo(Cpu& c) {
     if (end <= base || read < base || read > end || left > end + 32 - base || !gx::in_memory(base, end + 32 - base))
         rt::fatal(&c, "the GPU's FIFO is %08X to %08X, read at %08X with %u bytes in it: not a FIFO", base, end, read, left);
     g_gp_fifo_base.store(base, std::memory_order_relaxed), g_gp_fifo_end.store(end, std::memory_order_relaxed);
+    if (g_before_frame) g_before_frame();
     while (left) {
         const uint32_t run = std::min(left, end + 32 - read);
         forward_fifo(c, read, run);
@@ -1084,6 +1088,7 @@ void hand_over() {
     // A bounded queue, as the hardware's FIFO is: the CPU waits when it's full.
     if (g_incoming.size() >= kMaxIncoming) {  // (timed for the report: the guest held up by the GPU thread)
         const auto t0 = std::chrono::steady_clock::now();
+        const held::Wait wait("the game's thread", "the GPU thread to take commands");
         g_gpu_cv.wait(l, [] { return g_incoming.size() < kMaxIncoming; });
         g_fifo_waits.fetch_add(1, std::memory_order_relaxed);
         g_fifo_wait_ns.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()),
@@ -1176,6 +1181,7 @@ void abort_fifo() {
         std::unique_lock l(g_gpu_lock);
         dropped = g_incoming.size();
         g_incoming.clear();
+        const held::Wait wait("the game's thread", "the GPU thread to stop (GXAbortFrame)");
         g_gpu_cv.wait(l, [] { return !g_gpu_busy; });  // the batch it has is decoded: the GPU had read it
     }
     dropped += g_fifo.size() - g_fifo_at;
@@ -1343,8 +1349,28 @@ void sync_decoder() {
     if (!g_gpu_threaded || (forwarded == synced && g_outgoing_size == 0)) return;
     hand_over();
     std::unique_lock l(g_gpu_lock);
+    const held::Wait wait("the game's thread", "the GPU thread to decode everything");
     g_gpu_cv.wait(l, [] { return g_incoming.empty() && !g_gpu_busy; });
     synced = forwarded;
+}
+
+uint64_t gpu_given() {
+    hand_over();  // (else the GPU might never get to it)
+    return g_forwarded.load(std::memory_order_relaxed);
+}
+void before_next_frame(void (*land)()) { g_before_frame = land; }
+bool gpu_has_read(uint64_t given) { return !g_gpu_threaded || g_consumed.load(std::memory_order_acquire) >= given; }
+namespace {
+KeptLoads g_kept;  // the guest's thread alone, its report too
+}
+void gpu_kept_load(uint64_t ticks, uint64_t held) {
+    ++g_kept.loads, g_kept.ticks += ticks, g_kept.longest = std::max(g_kept.longest, ticks);
+    if (held) ++g_kept.held_loads, g_kept.held_ticks += held;
+}
+KeptLoads gpu_kept_loads() {
+    const KeptLoads k = g_kept;
+    g_kept.longest = 0;
+    return k;
 }
 
 void load_position_matrix(Cpu& c, uint32_t matrix, uint32_t xf_address, uint32_t tag, uint32_t view, uint32_t id) {

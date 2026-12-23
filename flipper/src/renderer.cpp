@@ -26,6 +26,7 @@
 // Runtime code: no std::format (macOS 10.15).
 #include "renderer.hpp"
 #include "qilin/host/cache_file.hpp"
+#include "held.hpp"
 #include "interp.hpp"
 #include "recorder.hpp"
 #include "priority.hpp"
@@ -1380,10 +1381,15 @@ struct Renderer::Impl {
         start_warmup();
     }
 
+    void wait_fences(uint32_t n, const VkFence* fences) {
+        const held::Wait wait("the main thread", "the GPU to finish a frame");
+        check(vkWaitForFences(gpu.device, n, fences, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+    }
+
     template <class F>
     void one_time(F&& record) {
         Slot& s = slots[0];
-        check(vkWaitForFences(gpu.device, 1, &s.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+        wait_fences(1, &s.fence);
         check(vkResetFences(gpu.device, 1, &s.fence), "vkResetFences");
         check(vkResetCommandBuffer(s.cmd, 0), "vkResetCommandBuffer");
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -1407,6 +1413,7 @@ struct Renderer::Impl {
         si.commandBufferInfoCount = 1;
         si.pCommandBufferInfos = &cbi;
         if (ticket) si.signalSemaphoreInfoCount = 1, si.pSignalSemaphoreInfos = &signal;
+        const held::Wait wait("the main thread", "the driver to take a frame (vkQueueSubmit2)");
         check(vkQueueSubmit2(gpu.queue, 1, &si, fence), "vkQueueSubmit2");
     }
 
@@ -3190,12 +3197,12 @@ struct Renderer::Impl {
         // Pictures between frames read the slots' buffers, sets and images: none may be left drawing.
         if (held) {
             const VkFence fences[2] = {between[0].fence, between[1].fence};
-            check(vkWaitForFences(gpu.device, 2, fences, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+            wait_fences(2, fences);
         }
         slot = (slot + 1) % slot_count();
         Slot& s = slots[slot];
         const uint64_t w0 = gx::now_ns();  // the GPU finishing the frame slot_count() frames back
-        check(vkWaitForFences(gpu.device, 1, &s.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+        wait_fences(1, &s.fence);
         poll_readbacks();  // (the slot's are all passed: its buffer is free again)
         publish_z();
         s.readbacks.clear(), s.readbacks_handed = 0, s.parts_used = 0;
@@ -3608,7 +3615,7 @@ struct Renderer::Impl {
     void discard_held() {
         if (held) {
             const VkFence fences[2] = {between[0].fence, between[1].fence};
-            check(vkWaitForFences(gpu.device, 2, fences, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+            wait_fences(2, fences);
         }
         if (held_prev) gx::recycle_frame(std::move(held_prev));
         if (held) gx::recycle_frame(std::move(held));
@@ -3716,7 +3723,7 @@ struct Renderer::Impl {
         ++cost_pictures;
         between_slot ^= 1u;
         Slot& s = between[between_slot];
-        check(vkWaitForFences(gpu.device, 1, &s.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+        wait_fences(1, &s.fence);
         const uint64_t waited = gx::now_ns();
         cost_wait_ns += waited - cost0;
         recycle(s);  // (a picture made again at a new size left its old image here)

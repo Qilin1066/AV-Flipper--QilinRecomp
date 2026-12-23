@@ -4,6 +4,7 @@
 // then; none is lost or played twice), and the AI's sample counter across a change of the stream's rate and its interrupt, and the disc's
 // audio stream (blocks made here) decoded, mixed in, held over a stall, looped and stopped. No game data, no
 // microcode, no host device. (From Mario Kart: Double Dash!! QilinRecomp.)
+#include <cstring>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -41,6 +42,8 @@ namespace avf {
 void map_mmio(const MmioRange& range) { ranges.push_back(range); }
 uint32_t interrupt_mask() { return 0; }
 void wake_idle() {}
+int seen_waiting = -1;  // what main memory held when a transfer from ARAM waited for the GPU
+void sync_decoder() { seen_waiting = *qilin::rt::guest_ptr(0x80104000u); }  // gpu.cpp's
 bool set_this_thread_priority(Priority) { return true; }
 bool call_interrupt_handler(qilin::rt::Cpu& c, uint32_t n) {
     if (n == 8) {  // as the SDK's handler: the flag written back as 1
@@ -100,7 +103,7 @@ int main(int argc, char** argv) {
 #endif
     avf::init_audio();
     avf::set_audio_sink([](const int16_t* lr, size_t frames, unsigned rate, void*) {
-        check(rate == 32000 && frames == 160, "a DMA buffer of 20 blocks is 5 ms of stereo at 32 kHz");
+        check(rate == 32028 && frames == 160, "a DMA buffer of 20 blocks is 160 frames at the console's own 32 kHz");
         played.insert(played.end(), lr, lr + 2 * frames);
     }, nullptr);
     const auto write = [&](uint32_t offset, uint32_t v) { ranges[0].write(c, 0xCC005000 + offset, v, 2); };
@@ -128,7 +131,8 @@ int main(int argc, char** argv) {
     now += ms(150);
     deliver(c);
     check(interrupts == 3, "after a stall the next buffer is asked for at once");
-    check(next_deadline() == now + ms(5), "and the next period starts at that moment");
+    // 160 samples of 54 MHz / 1686: 1264.5 ticks of the time base each.
+    check(next_deadline() == now + 202320, "and the next period starts at that moment, 4.9956 ms long");
     const auto recovered = played.size();
     check(recovered == 640 && played[320] == 300 && played[321] == 400, "the buffer the stall overran is played: the next goes on from it");
     advance(c, ms(5));
@@ -192,7 +196,7 @@ int main(int argc, char** argv) {
     check(counter() == 320, "the AI's sample counter counts at 32 kHz");
     // AIInit times one step of the counter to within microseconds: a loop polling it must wake at
     // that step (os.cpp's poll_loop), not a millisecond's sleep after it (it retried for 30 s).
-    check(avf::ai_counter_next_step() == started + (321 * avf::kTimerHz + 31999) / 32000,
+    check(avf::ai_counter_next_step() == started + (321 * 2529 + 1) / 2,
           "a counter just read says when it next moves on");
     now += avf::kTimerHz / 5000;  // 200 us with no read
     check(avf::ai_counter_next_step() == UINT64_MAX, "nor once nobody has read it for a while");
@@ -217,7 +221,7 @@ int main(int argc, char** argv) {
     ai_write(0x63);
     constexpr uint64_t long_seconds = 200ull * 24 * 60 * 60;
     now += long_seconds * avf::kTimerHz;
-    check(counter() == static_cast<uint32_t>(long_seconds * 48000), "the AI sample counter tracks long runs modulo 32 bits");
+    check(counter() == static_cast<uint32_t>(long_seconds * avf::kTimerHz / 843), "the AI sample counter tracks long runs modulo 32 bits");
 
     // The counter's interrupt: at the count asked for, once, and again only at a new one.
     ai_write(0x20);  // stopped, 32 kHz, from 0
@@ -270,7 +274,7 @@ int main(int argc, char** argv) {
         const size_t n = played.size();
         check(n == before + 8 * 320 && std::abs(played[n - 2] - (100 + 4080)) <= 1 && std::abs(played[n - 1] - (200 + 4096)) <= 1,
               "the stream plays into the DMA's sound at the AI's volume, left and right");
-        // The track is 1024 blocks: 28672 samples, 597.3 ms. The next one asked for follows it.
+        // The track is 1024 blocks: 28672 samples, 596.8 ms. The next one asked for follows it.
         avf::disc_stream_prepare(0x10000, 0x8000);
         ready();
         check(avf::disc_stream_start() == 0x8000, "a track prepared while one plays waits for its end");
@@ -338,6 +342,20 @@ int main(int argc, char** argv) {
     }
     std::error_code removed;
     std::filesystem::remove(wav, removed);
+    // The audio RAM's transfers started by its registers: into main memory only once the GPU has read
+    // what it was given; out of it at once.
+    {
+        const auto transfer = [&](bool to_main) {
+            write(0x20, 0x0010), write(0x22, 0x4000), write(0x24, 0x0000), write(0x26, 0x5000), write(0x28, to_main ? 0x8000 : 0), write(0x2A, 0x20);
+        };
+        uint8_t* const memory = qilin::rt::guest_ptr(0x80104000u);
+        std::memset(memory, 0x21, 32);
+        transfer(false);
+        check(avf::aram_base()[0x5000] == 0x21 && avf::seen_waiting == -1, "a transfer to ARAM doesn't wait for the GPU");
+        std::memset(memory, 0xEE, 32);
+        transfer(true);
+        check(memory[0] == 0x21 && memory[31] == 0x21 && avf::seen_waiting == 0xEE, "one to main memory writes only once the GPU has read what it was given");
+    }
     std::puts(failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;
 }

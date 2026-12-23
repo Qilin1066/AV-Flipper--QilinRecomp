@@ -44,6 +44,24 @@ uint8_t set_matrix_context(uint8_t context);
 // return (the GPU thread is waited for; a frame those commands ended is queued). For a read
 // of a copy the CPU makes (texture.hpp's await_cpu_copy). Cheap when nothing was sent since.
 void sync_decoder();
+// The guest's thread, for what writes the game's memory without its code: the audio RAM's
+// transfers and the disc drive. The lists, vertices and textures a frame names are read as it is
+// decoded, and the game counts on the console's GPU being well past them: F-Zero GX gives it a
+// frame, then loads another pilot's face from audio RAM over one that frame draws. So a load ends
+// no sooner than gpu_has_read(the gpu_given() of when it would have written): it takes longer
+// meanwhile, as on a slow drive, and the game runs on.
+uint64_t gpu_given();
+bool gpu_has_read(uint64_t given);
+// Called before the GPU is given the next whole frame (a FIFO the game fills in memory): F-Zero GX
+// also loads without asking whether it is done, counting frames, and that frame may use the bytes.
+void before_next_frame(void (*land)());
+// For the report: a load ended `ticks` later for it, the game's thread itself waiting `held` of them.
+void gpu_kept_load(uint64_t ticks, uint64_t held = 0);
+struct KeptLoads {
+    uint64_t loads = 0, ticks = 0, held_loads = 0, held_ticks = 0;  // so far
+    uint64_t longest = 0;                                           // since the last call
+};
+KeptLoads gpu_kept_loads();
 // Commands given straight to the decoder on the calling thread, as the GPU
 // thread gives it the pipe's bursts (the tests and their bench: no registers
 // mapped, no GPU thread; a command may be split between calls).

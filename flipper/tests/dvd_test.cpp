@@ -4,6 +4,7 @@
 // an interrupt after a drive's time, with the data and the callback then and
 // not before; cancelling, synchronously and (AV-Flipper's SDK) asynchronously;
 // the reader thread, whose bytes reach the guest only when a read completes.
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -27,8 +28,20 @@ namespace {
 std::optional<qilin::disc::Disc> disc;
 }
 namespace avf {
-const qilin::disc::Disc& game_disc() { return *disc; }
-void wake_idle() {}
+// Held, the reader thread waits here: the host's disc is slow.
+std::atomic<bool> g_disc_held{false};
+std::atomic<unsigned> g_wakes{0};
+const std::thread::id g_test_thread = std::this_thread::get_id();
+const qilin::disc::Disc& game_disc() {
+    while (g_disc_held.load() && std::this_thread::get_id() != g_test_thread) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return *disc;
+}
+void wake_idle() { ++g_wakes; }
+bool g_gpu_reading = false;  // the GPU hasn't read all it was given
+unsigned g_loads_kept = 0;
+uint64_t gpu_given() { return 7; }
+bool gpu_has_read(uint64_t given) { return given == 7 && !g_gpu_reading; }
+void gpu_kept_load(uint64_t, uint64_t) { ++g_loads_kept; }
 // The CPU's interrupt flag, and how many callbacks came while it was off.
 bool g_enabled = true;
 size_t g_off_from = 0, g_with_interrupts_off = 0;
@@ -152,6 +165,9 @@ int main() {
     };
     dvd("DVDInit");
     dvd("DVDInit");  // the game calls it again after OSInit
+    // The test's clock runs far ahead of the host's, whose reader thread needs real time to read:
+    // each look at the timers gives it a little.
+    sources.emplace_back([] { std::this_thread::sleep_for(std::chrono::microseconds(200)); }, [] { return UINT64_MAX; });
     rt::poke32(file1 + 0x20, 123);
 
     // ---- lookups
@@ -264,8 +280,48 @@ int main() {
     advance(cpu, ms(500));
     check(callbacks.size() == 1 && callbacks[0].a0 == 0xFFFFFFFDu && *rt::guest_ptr(buffer) == 0 && *rt::guest_ptr(buffer + 0x7FFF) == 0,
           "cancelled after its fetch: nothing lands in guest memory");
-    // Three queued back to back, each completing as soon as the clock allows (the fetch may
-    // still be running then: completion waits for it): all whole, in their queue's order.
+    // The host's disc slower than the drive: the read isn't done, and nothing waits for it: the
+    // game's clock and its other timers run on. Then the reader wakes the game, and it is whole.
+    callbacks.clear();
+    avf::g_disc_held = true;
+    std::memset(rt::guest_ptr(buffer), 0, 0x8000);
+    dvd("DVDReadAsyncPrio", file2, buffer, 0x8000, 0x20000, cb, 2);
+    const uint64_t slow_from = now;
+    advance(cpu, ms(200));  // (0x8000 bytes take 16 ms)
+    check(now == slow_from + ms(200) && callbacks.empty() && rt::peek32(file2 + 0x0C) == 1 && *rt::guest_ptr(buffer + 1) == 0,
+          "with the host's disc slow the game runs on, the read still busy");
+    const unsigned wakes = avf::g_wakes;
+    avf::g_disc_held = false;
+    for (int i = 0; i < 2000 && avf::g_wakes == wakes; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    check(avf::g_wakes != wakes && callbacks.empty(), "the bytes come: the game's thread is woken");
+    advance(cpu, ms(1));
+    check(callbacks.size() == 1 && callbacks[0].fn == cb && callbacks[0].a0 == 0x8000 && holds(buffer, kBig + 0x20000, 0x8000),
+          "and the read ends within a millisecond, whole");
+    avf::g_disc_held = true;
+    dvd("DVDReadAsyncPrio", file2, buffer, 0x8000, 0x20000, cb, 2);
+    advance(cpu, ms(100));
+    check(dvd("DVDCancel", file2) == 0 && callbacks.size() == 2 && callbacks[1].a0 == 0xFFFFFFFDu, "a late read can be cancelled");
+    avf::g_disc_held = false;
+    // A frame the GPU was given before the bytes come may still read what they replace.
+    callbacks.clear();
+    std::memset(rt::guest_ptr(buffer), 0xEE, 0x8000);
+    avf::g_gpu_reading = true;
+    dvd("DVDReadAsyncPrio", file2, buffer, 0x8000, 0x20000, cb, 2);
+    advance(cpu, ms(300));
+    check(callbacks.empty() && rt::peek32(file2 + 0x0C) == 1 && *rt::guest_ptr(buffer) == 0xEE && *rt::guest_ptr(buffer + 0x7FFF) == 0xEE,
+          "a read into memory the GPU may still read hasn't written, nor ended");
+    const unsigned kept = avf::g_loads_kept;
+    avf::g_gpu_reading = false;
+    advance(cpu, ms(1));
+    check(callbacks.size() == 1 && callbacks[0].a0 == 0x8000 && holds(buffer, kBig + 0x20000, 0x8000) && avf::g_loads_kept == kept + 1,
+          "it does both once the GPU has read what it was given before");
+    avf::g_gpu_reading = true;
+    dvd("DVDReadAsyncPrio", file2, buffer, 0x8000, 0x20000, cb, 2);
+    advance(cpu, ms(300));
+    check(dvd("DVDCancel", file2) == 0 && callbacks.size() == 2 && callbacks[1].a0 == 0xFFFFFFFDu, "and can be cancelled before");
+    avf::g_gpu_reading = false;
+    // Three queued back to back, each completing as soon as the clock allows and its bytes are here:
+    // all whole, in their queue's order.
     callbacks.clear();
     check(open("/Course/big.bin", file1) == 1 && open("/Course/big.bin", file3) == 1, "two more files on big.bin");
     const uint32_t blocks[] = {file1, file2, file3};

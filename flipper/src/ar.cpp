@@ -10,12 +10,17 @@
 // A transfer copies between main memory and ARAM at 32 bytes in 246 cycles
 // of the 486 MHz processor, about 63 MB a second: the rate Dolphin's authors
 // measured on a console. The copy itself is made when the transfer starts,
-// since nothing may touch either end before it is reported done.
+// since nothing may touch either end before it is reported done. One into main
+// memory that the GPU may still be reading (gpu_has_read) is made at its end
+// instead, which comes once the GPU is past it. The games ask the status until it
+// is done or queue it with ARQ, which waits for the callback; what doesn't wait
+// finds the bytes there with the next frame (land_before_frame).
 #include <vector>
 #include <cstring>
 
 #include "build.hpp"
 #include "boot.hpp"
+#include "gpu.hpp"
 #include "later.hpp"
 #include "load_trace.hpp"
 #include "os.hpp"
@@ -95,6 +100,39 @@ void ARGetDMAStatus(Cpu& c) {
 void ARGetBaseAddress(Cpu& c) { c.r[3] = kUserBase; }
 void ARGetSize(Cpu& c) { c.r[3] = kAramSize; }
 
+// A transfer into main memory: made at `due`, or as soon after as the GPU has read `given`.
+struct Landing {
+    uint32_t main, aram, length;
+    uint64_t given, due;
+    bool pending;  // not made yet
+};
+Landing g_landing{};
+void land() {
+    std::memcpy(rt::guest_ptr(0x80000000u | g_landing.main), aram_base() + g_landing.aram, g_landing.length);
+    g_load_trace.note(time_base(), g_landing.main, g_landing.length, false, g_landing.aram);
+    g_landing.pending = false;
+}
+void land_late(uint64_t held = 0) {
+    land();
+    if (const uint64_t now = time_base(); now > g_landing.due) gpu_kept_load(now - g_landing.due, held);
+}
+// The next frame is given to the GPU and the console's transfer would be over: it may use the
+// bytes, so the game waits for the GPU to be done with the last one.
+void land_before_frame() {
+    if (!g_landing.pending || time_base() < g_landing.due) return;
+    const uint64_t from = time_base();
+    if (!gpu_has_read(g_landing.given)) sync_decoder();
+    land_late(time_base() - from);
+}
+void end_transfer(Cpu& c) {  // as an interrupt
+    if (g_landing.pending) {
+        if (!gpu_has_read(g_landing.given)) return run_after(ticks_from_us(250), end_transfer);
+        land_late();
+    }
+    g_in_flight = false;
+    if (g_callback) guest_callback(c, g_callback, 0, 0);
+}
+
 // (direction, main memory address, ARAM address, length): 0 to ARAM, 1 from
 // it. The hardware's registers drop the low five bits of each.
 void ARStartDMA(Cpu& c) {
@@ -105,8 +143,12 @@ void ARStartDMA(Cpu& c) {
         rt::fatal(&c, "ARStartDMA(%u, %08X, %08X, %u): outside main memory or ARAM", to_main, c.r[4], c.r[5], c.r[6]);
     uint8_t* m = rt::guest_ptr(0x80000000u | main);
     uint8_t* a = aram_base() + aram;
-    if (to_main) std::memcpy(m, a, length), g_load_trace.note(time_base(), main, length, false, aram);
-    else std::memcpy(a, m, length);
+    const uint64_t given = gpu_given();
+    const uint64_t ticks = uint64_t{length / 32} * 246 * kTimerHz / 486000000u;
+    g_landing = {main, aram, length, given, time_base() + ticks, to_main && !gpu_has_read(given)};
+    if (!to_main) std::memcpy(a, m, length);
+    else if (!g_landing.pending) land();
+    before_next_frame(land_before_frame);
     g_in_flight = true;
     if (devices_log()) {
         static uint64_t count = 0, bytes = 0;
@@ -115,10 +157,7 @@ void ARStartDMA(Cpu& c) {
             rt::log("ar: transfer %llu (%s ARAM %08X, main %08X, %u bytes); %llu KiB so far", static_cast<unsigned long long>(count),
                     to_main ? "from" : "to", aram, main, length, static_cast<unsigned long long>(bytes >> 10));
     }
-    run_after(uint64_t{length / 32} * 246 * kTimerHz / 486000000u, [](Cpu& cc) {
-        g_in_flight = false;
-        if (g_callback) guest_callback(cc, g_callback, 0, 0);
-    });
+    run_after(ticks, end_transfer);
 }
 
 const build::Native kReplacements[] = {

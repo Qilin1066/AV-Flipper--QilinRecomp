@@ -73,6 +73,7 @@
 #include "dsp_ax.hpp"
 #include "dsp_capture.hpp"
 #include "dsp_core.hpp"
+#include "gpu.hpp"
 #include "hw.hpp"
 #include "os.hpp"
 #include "qilin/path.hpp"
@@ -145,7 +146,13 @@ std::atomic<uint64_t> g_ai_counter_read_at{0};  // time base of the last read of
 // took from the AI DMA interrupt to sending the DSP the next frame's command list.
 uint64_t g_last_poll = 0, g_poll_gap_worst = 0, g_dma_late_worst = 0, g_aid_raised = 0, g_request_worst = 0;
 
-uint64_t dma_duration() { return uint64_t(g_dma_blocks) * 8 * kTimerHz / g_dma_rate; }
+// The two rates are names. The console makes both from its 54 MHz video clock: 48 kHz is 1/1124 of
+// it (48042.7 Hz) and 32 kHz 1/1686 (32028.5 Hz), 843 and 1264.5 ticks of the 40.5 MHz time base a
+// sample. F-Zero GX counts on it: it plays its movies' 24 kHz sound at 49108/65536 of the DMA's rate.
+uint64_t frames_in(uint64_t ticks, unsigned rate) { return rate == 48000 ? ticks / 843 : ticks / 2529 * 2 + ticks % 2529 * 2 / 2529; }
+uint64_t ticks_for(uint64_t frames, unsigned rate) { return rate == 48000 ? frames * 843 : (frames * 2529 + 1) / 2; }  // (rounded up)
+unsigned true_rate(unsigned rate) { return rate == 48000 ? 48043 : 32028; }  // in whole Hz, for the host's resampler
+uint64_t dma_duration() { return ticks_for(uint64_t(g_dma_blocks) * 8, g_dma_rate); }
 uint64_t dma_end() { return g_dma_t0 + dma_duration(); }
 unsigned ai_stream_rate() { return (g_ai_control & 2) ? 48000 : 32000; }
 
@@ -560,6 +567,7 @@ void aram_dma(Cpu& c) {
     if (count) {
         uint8_t* m = dsp::physical(&c, main_address, count);
         uint8_t* a = aram_base();
+        if (from_aram) sync_decoder();  // (at once, unlike ar.cpp's: a frame given before may still read what is there)
         for (uint32_t done = 0; done < count;) {  // (the address wraps at ARAM's size)
             const uint32_t at = (aram_address + done) & static_cast<uint32_t>(kAramSize - 1);
             const uint32_t n = std::min<uint32_t>(count - done, static_cast<uint32_t>(kAramSize) - at);
@@ -590,7 +598,7 @@ bool dma_on() { return (g_dma_control & 0x8000) != 0; }
 void trace_stream(const char* what, uint32_t a, uint32_t b = 0) {
     if (!g_trace) return;
     const uint64_t now = time_base();
-    dsp::trace::stream(what, a, b, g_stats.frames + (dma_on() && now > g_dma_t0 ? (now - g_dma_t0) * g_dma_rate / kTimerHz : 0));
+    dsp::trace::stream(what, a, b, g_stats.frames + (dma_on() && now > g_dma_t0 ? frames_in(now - g_dma_t0, g_dma_rate) : 0));
 }
 
 void stream_clock_restart(uint64_t t) { g_stream_t0 = t, g_stream_samples = 0; }
@@ -598,8 +606,8 @@ void stream_clock_restart(uint64_t t) { g_stream_t0 = t, g_stream_samples = 0; }
 // DMA buffer will carry them, else they pass unheard.
 void stream_advance(uint64_t t) {
     if (!g_stream_used || t <= g_stream_t0) return;
-    const uint64_t ticks = t - g_stream_t0, rate = ai_stream_rate();
-    const uint64_t due = ticks / kTimerHz * rate + ticks % kTimerHz * rate / kTimerHz;
+    const unsigned rate = ai_stream_rate();
+    const uint64_t due = frames_in(t - g_stream_t0, rate);
     if (due <= g_stream_samples) return;
     const uint64_t n = due - g_stream_samples;
     g_stream_samples = due;
@@ -650,8 +658,8 @@ void play(Cpu* c, uint32_t source, uint32_t blocks) {
         stream_advance(dma_end());
         g_stream_mixer.add_to(out.data(), frames);
     }
-    if (g_trace) dsp::trace::samples(out.data(), frames, g_dma_rate);
-    if (g_sink) g_sink(out.data(), frames, g_dma_rate, g_sink_user);
+    if (g_trace) dsp::trace::samples(out.data(), frames, true_rate(g_dma_rate));
+    if (g_sink) g_sink(out.data(), frames, true_rate(g_dma_rate), g_sink_user);
 }
 
 // --- the sample counter's interrupt ---
@@ -684,8 +692,8 @@ uint64_t ai_deadline() {
     if ((g_ai_control & (kAiRun | kAiEnable | kAiFlag | kAiHold)) != (kAiRun | kAiEnable)) return UINT64_MAX;
     // The tick at which the counter, frames since t0 at the stream's rate, gets there.
     const uint32_t to_timing = g_ai_timing - g_ai_checked;
-    const uint64_t rate = ai_stream_rate(), frames = uint64_t{g_ai_checked - g_ai_counter} + (to_timing ? to_timing : uint64_t{1} << 32);
-    return g_ai_counter_t0 + frames / rate * kTimerHz + (frames % rate * kTimerHz + rate - 1) / rate;
+    const uint64_t frames = uint64_t{g_ai_checked - g_ai_counter} + (to_timing ? to_timing : uint64_t{1} << 32);
+    return g_ai_counter_t0 + ticks_for(frames, ai_stream_rate());
 }
 
 void poll() {
@@ -762,7 +770,7 @@ uint16_t dsp_read16(Cpu& c, uint32_t off) {
             const uint64_t now = time_base();
             const uint64_t elapsed = now <= g_dma_t0 ? 0 : now - g_dma_t0;
             if (elapsed >= dma_duration()) return 0;
-            const uint64_t played = elapsed * g_dma_rate / (8 * kTimerHz);
+            const uint64_t played = frames_in(elapsed, g_dma_rate) / 8;
             const uint64_t left = played >= g_dma_blocks ? 0 : g_dma_blocks - played;
             return static_cast<uint16_t>(left > 0 ? left - 1 : 0);
         }
@@ -844,10 +852,7 @@ void dsp_write(Cpu& c, uint32_t a, uint32_t v, unsigned size) {
 uint32_t ai_counter() {
     uint32_t n = g_ai_counter;
     if (g_ai_control & 1) {
-        const uint64_t ticks = time_base() - g_ai_counter_t0;
-        const unsigned rate = ai_stream_rate();
-        const uint64_t frames = ticks / kTimerHz * rate + ticks % kTimerHz * rate / kTimerHz;
-        n += static_cast<uint32_t>(frames);
+        n += static_cast<uint32_t>(frames_in(time_base() - g_ai_counter_t0, ai_stream_rate()));
     }
     return n;
 }
@@ -919,9 +924,8 @@ uint64_t ai_counter_next_step() {
     const uint64_t now = time_base(), read = g_ai_counter_read_at.load(std::memory_order_relaxed);
     if (now - read > kTimerHz / 10000) return UINT64_MAX;  // not read in the last 100 us: no loop is timing it
     // The tick at which the count (frames since t0 at the stream rate) goes up by one.
-    const uint64_t rate = ai_stream_rate(), since = now - g_ai_counter_t0;
-    const uint64_t frames = since / kTimerHz * rate + since % kTimerHz * rate / kTimerHz + 1;
-    return g_ai_counter_t0 + frames / rate * kTimerHz + (frames % rate * kTimerHz + rate - 1) / rate;
+    const unsigned rate = ai_stream_rate();
+    return g_ai_counter_t0 + ticks_for(frames_in(now - g_ai_counter_t0, rate) + 1, rate);
 }
 
 void ai_line_up_clocks(Cpu& c) {
@@ -1086,7 +1090,7 @@ void audio_report() {
             d(a.dma_periods, last.dma_periods), per_buffer, d(a.late_buffers, last.late_buffers), d(a.ax_lists, last.ax_lists),
             frames ? double(a.voice_frames - last.voice_frames) / double(frames) : 0.0, a.voices_max, d(a.mails_in, last.mails_in),
             d(a.mails_out, last.mails_out));
-    const double played_ms = double(a.frames - last.frames) * 1000.0 / g_dma_rate, dsp_ms = double(a.dsp_ns - last.dsp_ns) / 1e6;
+    const double played_ms = double(a.frames - last.frames) * 1000.0 / true_rate(g_dma_rate), dsp_ms = double(a.dsp_ns - last.dsp_ns) / 1e6;
     rt::log("  the DSP: %.3f ms of host time an AX frame (%.2f%% of the sound's time) in %.1f runs a frame", frames ? dsp_ms / double(frames) : 0.0,
             played_ms > 0 ? dsp_ms / played_ms * 100.0 : 0.0, frames ? double(a.dsp_runs - last.dsp_runs) / double(frames) : 0.0);
     if (g_stream_used)

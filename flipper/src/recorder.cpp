@@ -31,6 +31,7 @@
 #include <utility>
 
 #include "gx.hpp"
+#include "held.hpp"
 #include "hud.hpp"
 #include "qilin/path.hpp"
 #include "qilin/rt/file.hpp"
@@ -1399,7 +1400,10 @@ void submit(std::unique_ptr<Frame> frame) {
     if (!g_rendering) return;
     // Two frames ahead at most: the CPU waits, as it does on a full FIFO.
     const uint64_t t0 = now_ns();
-    g_queue_cv.wait(l, [] { return g_queue.size() < 2 || !g_rendering; });
+    {
+        const held::Wait wait("the GPU thread", "the main thread to draw a frame");
+        g_queue_cv.wait(l, [] { return g_queue.size() < 2 || !g_rendering; });
+    }
     g_stats.wait_ns.fetch_add(now_ns() - t0, std::memory_order_relaxed);
     g_queue.push_back(std::move(frame));
     cpu_copies_queued(*g_queue.back());  // (the game's read of them waits from now on: texture.hpp)

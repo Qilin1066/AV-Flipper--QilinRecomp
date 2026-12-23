@@ -47,6 +47,7 @@
 #include "triforce/triforce.hpp"
 #include "../games/game.hpp"
 #include "enhance.hpp"
+#include "held.hpp"
 #include "hud.hpp"
 #include "interp.hpp"
 #include "input.hpp"
@@ -1211,6 +1212,7 @@ int main(int argc, char** argv) {
                 }() : 0, vi_ahead)) {
                 if (!f->confirming) ++taken;  // (AVF_LATENCY numbers the passes' frames)
                 main_doing("drawing a frame of the game (the GPU, or compiling a pipeline new to this run)");
+                const avf::held::Wait drawing("the main thread", "a frame of the game to be drawn (above: what for)");
                 avf::enhance::frame_taken(f->serial);  // (its shape: 4:3, or wide with a scene in it)
                 for (const auto& c : f->copies)
                     if (c.to_xfb) xfb_frame[c.dest & 0x1FFFFFFFu] = taken, newest_xfb = c.dest, newest_foretold = f->foretold;
@@ -1313,6 +1315,7 @@ int main(int argc, char** argv) {
         // A frame buffer the CPU wrote (the crash screen), copies having stopped: VI's, from memory.
         const bool cpu_xfb = vi_xfb && renderer->cpu_wrote_xfb(vi_xfb);
         main_doing("showing the picture (presenting to the display)");
+        const avf::held::Wait showing("the main thread", "the picture to be shown");
         if (newest && vi_xfb && !cpu_xfb) {
             const bool vsynced = display->sdl_window() && display->picture().vsync;
             uint64_t now = clock_ns(), seen = now;

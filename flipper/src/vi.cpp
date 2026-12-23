@@ -107,6 +107,14 @@ void report() {
                 "before deadlines a retrace; %.1f thread switches a retrace",
                 busy / n, busy / wall * 100.0, double(fifo - fifo_last) / 1e6 / n, double(waits - waits_last) / n, double(polls - polls_last) / n, double(sets - sets_last) / n,
                 double(spin - spin_last) / 1e6 / n, double(switches - switches_last) / n);
+        static KeptLoads before;
+        if (const KeptLoads k = gpu_kept_loads(); k.loads != before.loads) {
+            const auto ms = [](uint64_t ticks) { return double(ticks) * 1000.0 / kTimerHz; };
+            rt::log("  loads from the disc or audio RAM that ended later, the GPU still reading a frame: %llu, on average %.2f ms, at most %.2f ms; the game waited for %llu of them, %.2f ms in all",
+                    static_cast<unsigned long long>(k.loads - before.loads), ms(k.ticks - before.ticks) / double(k.loads - before.loads),
+                    ms(k.longest), static_cast<unsigned long long>(k.held_loads - before.held_loads), ms(k.held_ticks - before.held_ticks));
+            before = k;
+        }
         t_last = t, idle_last = idle, fifo_last = fifo, waits_last = waits, polls_last = polls, sets_last = sets, spin_last = spin, switches_last = switches, retraces_last = g_retraces;
     }
     // Drawing: per frame, the guest thread's recording and the main thread's drawing.
