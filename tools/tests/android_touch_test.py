@@ -10,8 +10,11 @@ p.add_argument('--javac', default='javac')
 p.add_argument('--java', default='java')
 a=p.parse_args()
 root=Path(__file__).resolve().parents[2]
+# Java 8's language and library whatever the compiler (CI's Windows runners have 8 itself, which knows no --release).
+version=subprocess.run([a.javac,'-version'],capture_output=True,text=True)
+release=[] if ' 1.8' in version.stdout+version.stderr else ['--release','8','-Xlint:-options']
 with tempfile.TemporaryDirectory() as tmp:
-    subprocess.run([a.javac,'-encoding','UTF-8','-d',tmp,
+    subprocess.run([a.javac,*release,'-encoding','UTF-8','-d',tmp,
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/TouchLayout.java'),
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/DiscCheck.java'),
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/GameList.java'),

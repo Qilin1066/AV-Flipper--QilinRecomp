@@ -3,6 +3,7 @@ package io.github.qilin1066.avf;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 
 // The phone's compiled files kept between builds (ObjectCache) on a desktop JVM.
@@ -17,9 +18,9 @@ public final class ObjectCacheTest {
     }
     public static void main(String[] args) throws Exception {
         Path root = Files.createTempDirectory("objects");
-        String a = ObjectCache.key(List.of("flags", "one")), b = ObjectCache.key(List.of("flags", "two"));
-        check(a.length() == 64 && !a.equals(b) && a.equals(ObjectCache.key(List.of("flags", "one"))), "a key is its parts'");
-        check(!ObjectCache.key(List.of("ab", "c")).equals(ObjectCache.key(List.of("a", "bc"))), "and where they end");
+        String a = ObjectCache.key(Arrays.asList("flags", "one")), b = ObjectCache.key(Arrays.asList("flags", "two"));
+        check(a.length() == 64 && !a.equals(b) && a.equals(ObjectCache.key(Arrays.asList("flags", "one"))), "a key is its parts'");
+        check(!ObjectCache.key(Arrays.asList("ab", "c")).equals(ObjectCache.key(Arrays.asList("a", "bc"))), "and where they end");
         ObjectCache first = new ObjectCache(root.resolve("game"));
         check(first.find(a) == null, "nothing kept yet");
         Path kept = first.keep(a, compiled(root, "object one"));
