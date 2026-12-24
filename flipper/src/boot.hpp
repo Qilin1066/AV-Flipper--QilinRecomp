@@ -30,6 +30,13 @@ std::span<const qilin::rt::Provided> dvd_replacements();
 // (any thread), and the drive's state (the guest's running thread only).
 std::string dvd_last_open();
 void log_dvd_state();
+// Why the game was told of a disc error, for the player, once ("": nothing new). Its own message says
+// only that one has occurred. Any thread.
+std::string take_dvd_problem();
+// How the player is shown a disc error that stops the program (a message box), besides the log.
+void on_dvd_lost(void (*show)(const char* message));
+// Bytes just read from the disc, before the game is given them (rel_module.cpp keeps the modules'; the reader thread).
+void keep_module_bytes(uint64_t offset, std::span<const uint8_t> bytes);
 std::span<const qilin::rt::Provided> vi_replacements();
 // The console settings the game reads from SRAM (os.cpp), from the settings
 // file; after main.dol has chosen the build, before the game starts. `language`

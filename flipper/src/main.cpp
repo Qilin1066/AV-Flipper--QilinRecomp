@@ -45,7 +45,9 @@
 #include "gpu.hpp"
 #include "cabinet_pad.hpp"
 #include "triforce/triforce.hpp"
+#include "../games/blend_states.hpp"
 #include "../games/game.hpp"
+#include "qilin/host/later.hpp"
 #include "enhance.hpp"
 #include "held.hpp"
 #include "hud.hpp"
@@ -636,6 +638,10 @@ int main(int argc, char** argv) {
         start_notes.push_back("The save chosen to restore couldn't be restored (" + restore_error + "): the saves are as they were.");
     }
     avf::load_game(folder);
+#if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)  // (these show every fatal error already)
+    if (!headless && !offscreen)
+        avf::on_dvd_lost([](const char* message) { SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, avf::game().title, message, nullptr); });
+#endif
     // The natives, at the places of the build main.dol has chosen (load_game; build.hpp).
     rt::provide(avf::os_replacements());
     rt::provide(avf::dvd_replacements());
@@ -762,6 +768,7 @@ int main(int argc, char** argv) {
         }
         if (!again) apply_texture_packs();
     };
+    avf::Renderer::known_states(avf::games::blend_states(avf::game().exe));
     if (!headless) start_drawing(false);
     std::unique_ptr<qilin::host::AudioOut> audio;
     // (AVF_AUDIO=1: sound without a window too, to test its queue; SDL_AUDIO_DRIVER=dummy plays to nowhere.)
@@ -844,6 +851,9 @@ int main(int argc, char** argv) {
         if (!dump_index) rt::fatal(nullptr, "AVF_DUMP: can't write %s", qilin::utf8_path(dump / "frames.csv").c_str());
         dump_index << "file,vi_retrace\n";
     }
+    // The dumps' files are written beside the main loop, which a slow disk held for a third of a
+    // second a picture (eight pictures wait at most, 5 MB each: past that the loop waits, by name).
+    qilin::host::Later dump_writer(8);
     const uint64_t every = std::max<uint64_t>(1, rt::env_integer<uint64_t>("AVF_DUMP_EVERY").value_or(60));
     // Convert game seconds to frame indices without overflowing uint32_t.
     const double dump_seconds = rt::env_finite_real("AVF_DUMP_FROM").value_or(0.0);
@@ -928,6 +938,8 @@ int main(int argc, char** argv) {
         // The menu's changes saved, as its own Close saves them: the menu's Quit and the window
         // closed with the menu open lost them.
         if (menu && menu->is_open()) menu->close_now();
+        dump_writer.finish();
+        if (menu) menu->finish_screenshots();
         avf::before_exit();
         std::fflush(nullptr);
         std::_Exit(0);  // guest threads are parked on host threads: no static destructors
@@ -982,6 +994,7 @@ int main(int argc, char** argv) {
                                         "driver, or lower the render resolution in the settings.";
         if (losses.size() >= kLosses) {
             rt::log("the graphics device was lost %zu times in two minutes: the game ends here (saves are kept)", losses.size());
+            dump_writer.finish();
             avf::before_exit();
             std::fflush(nullptr);
             if (windowed) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, avf::game().title, told.c_str(), nullptr);
@@ -1093,6 +1106,9 @@ int main(int argc, char** argv) {
 #endif
             // A save the host couldn't write (card.cpp): why, on screen, as the game says only that it failed.
             if (const std::string problem = avf::take_card_problem(); !problem.empty()) menu->notify(problem);
+            // The disc image couldn't be read (dvd.cpp): which, and how to check it. The game's own message
+            // stays until the program is closed, so this does too, near enough.
+            if (const std::string problem = avf::take_dvd_problem(); !problem.empty()) menu->notify(problem, 3'600'000);
             if (menu->quit_requested() && !quit_by) leave("quit from the settings menu");
             if (menu->take_controls_changed()) look_up_controls();
             if (menu->take_reload_textures()) apply_texture_packs(true);  // (read now; drawn from once the menu closes)
@@ -1567,14 +1583,16 @@ int main(int argc, char** argv) {
         if (!dump.empty() && ++shown % every == 0 && avf::frame_count() >= dump_from) {
             main_doing("saving a test's pictures (AVF_DUMP)");
             const avf::held::Wait saving("the main thread", "a picture to be saved (AVF_DUMP)");
-            const auto write = [&](const char* name, const std::vector<uint8_t>& px, double phase) {
-                const auto path = dump / name;
-                if (!rt::write_ppm(path, px, dump_w, dump_h, dump_w, dump_h))
-                    rt::fatal(nullptr, "cannot write capture frame %s", qilin::utf8_path(path).c_str());
-                dump_index << name << ',' << sequence << '\n';
-                dump_index.flush();
-                if (!dump_index) rt::fatal(nullptr, "capture frame index write failed");
-                rt::log("dumped %s at %.1f s of game time (phase %.3f)", name, avf::frame_count() / 60.0, phase);
+            const auto write = [&](const char* named, std::vector<uint8_t> px, double phase) {  // (dump_index: that thread's alone from here on)
+                dump_writer.post([&dump, &dump_index, name = std::string(named), px = std::move(px), phase, at = sequence, seconds = avf::frame_count() / 60.0] {
+                    const auto path = dump / name;
+                    if (!rt::write_ppm(path, px, dump_w, dump_h, dump_w, dump_h))
+                        rt::fatal(nullptr, "cannot write capture frame %s", qilin::utf8_path(path).c_str());
+                    dump_index << name << ',' << at << '\n';
+                    dump_index.flush();
+                    if (!dump_index) rt::fatal(nullptr, "capture frame index write failed");
+                    rt::log("dumped %s at %.1f s of game time (phase %.3f)", name.c_str(), seconds, phase);
+                });
             };
             char name[80];
             std::snprintf(name, sizeof name, "frame%05llu.ppm", static_cast<unsigned long long>(shown / every));

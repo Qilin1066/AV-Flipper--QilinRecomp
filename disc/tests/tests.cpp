@@ -892,6 +892,17 @@ void test_image_check(const fs::path& dir, const Bytes& disc) {
     const Bytes rvz = seal(t::write_wia(source, {true, t::kZstd, 0x8000}));
     expect("whole.rvz", rvz, "");
     expect("whole.wia", seal(t::write_wia(source, {false, t::kLzma, 0x200000})), "");
+    // WIA's purge: a byte changed inside a chunk still unpacks, and only the chunk's SHA-1 shows it.
+    t::purge_hash = sha1;
+    Bytes purged = seal(t::write_wia(source, {false, t::kPurge, 0x200000}));
+    t::purge_hash = nullptr;
+    expect("whole-purge.wia", purged, "");
+    size_t tail = disc.size() - 16;  // the last 16 bytes of the disc with no zero among them: in a segment as they are
+    while (tail && std::count(disc.begin() + static_cast<ptrdiff_t>(tail), disc.begin() + static_cast<ptrdiff_t>(tail + 16), uint8_t{0})) --tail;
+    const auto place = std::search(purged.begin(), purged.end(), disc.begin() + static_cast<ptrdiff_t>(tail), disc.begin() + static_cast<ptrdiff_t>(tail + 16));
+    CHECK(place != purged.end());
+    if (place != purged.end()) *place ^= 1;
+    expect("hurt-purge.wia", purged, "doesn't match its SHA-1");
     Bytes hurt = rvz;
     hurt[0x48 + 0x20] ^= 1;  // (the disc's title, in the image's own copy of its header)
     expect("header.rvz", hurt, "second header is damaged");

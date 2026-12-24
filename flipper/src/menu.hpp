@@ -23,11 +23,13 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "qilin/host/display.hpp"
+#include "qilin/host/later.hpp"
 #include "card.hpp"
 #include "settings.hpp"
 #include "save_history.hpp"
@@ -55,6 +57,7 @@ public:
     // Once per pass of the main loop, after the display's poll: opens once
     // the game has parked, builds the menu's (or the hint's) drawing.
     void tick();
+    void finish_screenshots() { shot_writer_.finish(); }  // before the program ends
     // After each new picture the main loop presents: a capture takes it.
     void frame_shown();
     bool quit_requested() const { return quit_; }
@@ -118,6 +121,7 @@ private:
     void draw_frame_times();
     void bind(const Binding& b);
     void take_capture_frame();
+    void say_screenshot();  // what became of an F12 picture, once it is written
     void finish_capture();
     void take_screenshot();
 
@@ -164,6 +168,10 @@ private:
     // When F9 was pressed or the most recent frame arrived.
     uint64_t capture_last_frame_ms_ = 0;
     bool capture_stuck_ = false;
+    // F12's pictures are encoded and written beside the game: a busy disk held it for seconds.
+    std::mutex shot_lock_;
+    std::string shot_said_;             // (shot_lock_) for the player, from the writer
+    qilin::host::Later shot_writer_{2};  // (after what it writes to: it ends first)
     // AVF_MENU (scripted()): the steps, the next one, and the pictures left before it.
     struct ScriptStep {
         std::string what, arg;

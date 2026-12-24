@@ -23,6 +23,7 @@
 #include "build.hpp"
 #include "qilin/disc/disc.hpp"
 #include "held.hpp"
+#include "module_bytes.hpp"
 #include "qilin/rt/report.hpp"
 #include "qilin/rt/system.hpp"
 #include "rel.hpp"
@@ -55,6 +56,20 @@ std::vector<Loaded>& modules() {
     return all;
 }
 
+// The modules' files as the game reads them, by number.
+ModuleBytes& kept() {
+    static ModuleBytes& files = [] () -> ModuleBytes& {
+        ModuleBytes& made = *new ModuleBytes;  // (never destroyed: the reader thread may be in it at exit)
+        for (const auto& m : build::current().modules) {
+            const auto* entry = m.loader.empty() && m.lifted() ? game_disc().find(m.path) : nullptr;
+            if (entry && !entry->directory) made.add(entry->offset, entry->size);
+            else made.add(0, 0);
+        }
+        return made;
+    }();
+    return files;
+}
+
 // The file from the disc, which must be the one the code was lifted from.
 const std::vector<uint8_t>& file_of(size_t n) {
     Loaded& m = modules()[n];
@@ -64,10 +79,16 @@ const std::vector<uint8_t>& file_of(size_t n) {
     const auto& disc = game_disc();
     const auto* entry = disc.find(m.name);
     if (!entry || entry->directory) rt::fatal(nullptr, "the disc has no %s", m.name.c_str());
-    const held::Wait wait("the game's thread", "a module read from the disc image");
-    std::vector<uint8_t> file(entry->size);
-    if (const auto read = disc.read_file(*entry, 0, file); !read)
-        rt::fatal(nullptr, "can't read %s from the disc: %s", m.name.c_str(), read.error().c_str());
+    std::vector<uint8_t> file;
+    if (auto read_by_game = kept().take(n)) {
+        file = std::move(*read_by_game);
+    } else {  // (the game read it otherwise than from its start to its end)
+        const held::Wait wait("the game's thread", "a module read from the disc image");
+        rt::log("%s is read again from the disc image: the game hasn't read it whole itself", m.name.c_str());
+        file.resize(entry->size);
+        if (const auto read = disc.read_file(*entry, 0, file); !read)
+            rt::fatal(nullptr, "can't read %s from the disc: %s", m.name.c_str(), read.error().c_str());
+    }
     if (qilin::sha256_hex(file) != build::current().modules[n].sha256)
         rt::fatal(nullptr, "%s differs from the module the game was lifted with", m.name.c_str());
     m.file = std::move(file);
@@ -207,6 +228,8 @@ const build::Native kWrappers[] = {
 };
 
 }  // namespace
+
+void keep_module_bytes(uint64_t offset, std::span<const uint8_t> bytes) { kept().read(offset, bytes); }
 
 std::span<const rt::Provided> rel_replacements() {
     static std::vector<rt::Provided> at;  // (the running build's addresses)

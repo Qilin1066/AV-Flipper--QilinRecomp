@@ -28,6 +28,9 @@ Nothing has been released. All four games run and play in scripted tests on Wind
 - A slow host drive makes a load longer instead of stopping the game.
 - A graphics driver that stops while you play no longer ends the game: the window closes for a moment, everything is made again and the game goes on. If it happens three times in two minutes, a message says so; saves stay safe.
 - On phones and other GPUs that can't set blending per draw, a new effect's pipeline is built beside the drawing instead of in it.
+- On those GPUs the effects each game is known to use are built from the start, so few are left to wait for (`tools/blend_states.py`).
+- On Android, building pipelines and other background work leave the phone's fastest cores to the game.
+- A display list the game makes again while the GPU thread is behind no longer changes a frame already sent.
 - F-Zero AX's arcade hardware: coins, licence cards, the test menu and the rankings (`docs/triforce.md`).
 - F-Zero GX's main module, which is on the disc in a scrambled file, is made by running the game's own loader out of your disc (`recomp/src/module_loader.cpp`).
 - Each game's description: its SDK functions, its REL modules and its plan (`recomp/src/builds*`, `data/`).

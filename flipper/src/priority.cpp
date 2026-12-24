@@ -1,6 +1,9 @@
 // Host thread priorities (priority.hpp).
 #include "priority.hpp"
 
+#include <algorithm>
+#include <bit>
+
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -19,6 +22,12 @@
 #include <pthread.h>
 #include <pthread/qos.h>
 #else
+#if defined(__ANDROID__)
+#include <sched.h>
+#include <cstdio>
+#include <vector>
+#include "qilin/rt/system.hpp"
+#endif
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -41,6 +50,69 @@ std::atomic<bool> g_above_normal{false};
 }  // namespace
 #endif
 
+uint64_t background_cpus(std::span<const uint32_t> speeds) {
+    if (speeds.size() > 64 || std::any_of(speeds.begin(), speeds.end(), [](uint32_t s) { return s == 0; })) return 0;
+    constexpr size_t kFrames = 3, kLeast = 2;  // (the frame's threads; the cores left to the rest)
+    uint64_t rest = 0;
+    for (size_t i = 0; i < speeds.size(); ++i) rest |= uint64_t{1} << i;
+    size_t kept = 0;
+    while (kept < kFrames) {
+        uint32_t fastest = 0;
+        for (size_t i = 0; i < speeds.size(); ++i)
+            if (rest >> i & 1) fastest = std::max(fastest, speeds[i]);
+        uint64_t kind = 0;
+        for (size_t i = 0; i < speeds.size(); ++i)
+            if ((rest >> i & 1) && speeds[i] == fastest) kind |= uint64_t{1} << i;
+        if (size_t(std::popcount(rest & ~kind)) < kLeast) break;
+        rest &= ~kind, kept += size_t(std::popcount(kind));
+    }
+    return kept ? rest : 0;
+}
+
+#if defined(__ANDROID__)
+namespace {
+// Each core's speed as the kernel says it (Documentation/ABI/testing/sysfs-devices-system-cpu): its
+// capacity, 1024 for the fastest, or else its highest clock. One of the two for all, or none.
+uint32_t number_in(const char* format, unsigned cpu) {
+    char path[96];
+    std::snprintf(path, sizeof path, format, cpu);
+    unsigned v = 0;
+    if (std::FILE* f = std::fopen(path, "re")) {
+        if (std::fscanf(f, "%u", &v) != 1) v = 0;
+        std::fclose(f);
+    }
+    return v;
+}
+uint64_t slower_cpus() {
+    static const uint64_t cpus = [] {
+        const long n = sysconf(_SC_NPROCESSORS_CONF);
+        if (n < 1 || n > 64) return uint64_t{0};
+        for (const char* what : {"/sys/devices/system/cpu/cpu%u/cpu_capacity", "/sys/devices/system/cpu/cpu%u/cpufreq/cpuinfo_max_freq"}) {
+            std::vector<uint32_t> speeds;
+            for (unsigned i = 0; i < unsigned(n); ++i) speeds.push_back(number_in(what, i));
+            if (std::find(speeds.begin(), speeds.end(), 0u) != speeds.end()) continue;
+            const uint64_t slow = background_cpus(speeds);
+            qilin::rt::log("priority: background work on %d of the %ld cores%s", slow ? std::popcount(slow) : int(n), n, slow ? ", the fastest kept for the frames" : "");
+            return slow;
+        }
+        return uint64_t{0};
+    }();
+    return cpus;
+}
+// (Refused where the system allows this app none of them just now: then it stays as it was.)
+void keep_to(uint64_t cpus) {
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    for (unsigned i = 0; i < 64; ++i)
+        if (cpus >> i & 1) CPU_SET(i, &set);
+    sched_setaffinity(0, sizeof set, &set);  // (0: this thread)
+}
+}  // namespace
+unsigned background_cpu_count() { return unsigned(std::popcount(slower_cpus())); }
+#else
+unsigned background_cpu_count() { return 0; }
+#endif
+
 bool set_this_thread_priority(Priority p) {
 #if defined(_WIN32)
     if (p == Priority::high) {
@@ -54,6 +126,10 @@ bool set_this_thread_priority(Priority p) {
 #elif defined(__APPLE__)
     return pthread_set_qos_class_self_np(p == Priority::high ? QOS_CLASS_USER_INTERACTIVE : QOS_CLASS_UTILITY, 0) == 0;
 #else
+#if defined(__ANDROID__)
+    if (p == Priority::background)
+        if (const uint64_t cpus = slower_cpus()) keep_to(cpus);
+#endif
     const id_t tid = static_cast<id_t>(syscall(SYS_gettid));  // per thread on Linux
     return setpriority(PRIO_PROCESS, tid, p == Priority::high ? -5 : 10) == 0;
 #endif

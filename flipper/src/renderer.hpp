@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 
 #include "gx.hpp"
 #include "interp.hpp"
@@ -76,6 +77,10 @@ public:
     // has come for a tenth of a second (a crash screen or debug print): show the
     // frame buffer in guest memory (video.hpp's take_frame), not xfb()'s picture.
     bool cpu_wrote_xfb(uint32_t address);
+    // The render states this game is known to draw with (games/blend_states.hpp), before the first
+    // renderer is made: on a GPU without dynamic blend state their pipelines are built from the
+    // start, beside the drawing, so that few draws are left to wait for one.
+    static void known_states(std::span<const gx::PipelineKey> states);
     // Tests: the next work given to the GPU is answered with VK_ERROR_DEVICE_LOST.
     void lose_device();
     // On a GPU without dynamic blend state (renderer.cpp's blend_worker): pipelines built beside the

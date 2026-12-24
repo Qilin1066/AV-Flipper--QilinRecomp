@@ -181,11 +181,22 @@ void cp_written() {
     g_vertex_size_known = 0;
     gx::cp_changed();
 }
+// The registers GX writes: the matrix indices, the descriptors, the attribute tables of eight formats and
+// the arrays' bases and strides. Whether the console's CP takes another number for one of these isn't
+// known; here it is kept under its own and changes nothing, and the log names it once.
+bool cp_register_known(uint32_t reg) {
+    return reg == 0x30 || reg == 0x40 || reg == 0x50 || reg == 0x60 || (reg >= 0x70 && reg < 0xA0 && (reg & 15) < 8) || (reg >= 0xA0 && reg < 0xC0);
+}
+void unknown_cp_register(uint32_t reg) {
+    static bool said[256] = {};
+    if (!said[reg & 255]) said[reg & 255] = true, rt::log("gpu: CP register %02X is written (%08X), which GX has no name for: not modelled", reg, g_cpmem[reg & 255]);
+}
 // One CP register changed: only what reads it is made again. The vertex sizes read the descriptors and
 // the attribute tables (0x50-0x9F); the recorder's format and plan those, the matrix indices (0x30, 0x40)
 // and vertex arrays 0-11 (0xA0-0xAB, 0xB0-0xBB). Arrays 12-15 hold the indexed loads' matrices, read by
 // the loads themselves: a Mario Kart race frame changed array 12's base 600 times, between shapes of one format.
 void cp_register_written(uint32_t reg) {
+    if (!cp_register_known(reg)) [[unlikely]] unknown_cp_register(reg);
     if (reg >= 0x50 && reg < 0xA0) g_vertex_size_known = 0;
     if (reg == 0x30 || reg == 0x40 || (reg >= 0x50 && reg < 0xA0)) gx::cp_changed();
     else if ((reg & 0xEF) - 0xA0 < 12) gx::cp_arrays_changed();
@@ -1026,6 +1037,34 @@ constexpr size_t kPendingTags = kTagRing;
 
 void forward_fifo(Cpu& c, uint32_t from, uint32_t bytes);
 
+// The CPU's pipe pointed at memory that is no FIFO of the GPU's: the game makes a display list there
+// (GXBeginDisplayList). A list is read as its call is decoded, which here can be well after the
+// console's GPU would have been past it, and the call isn't known before (the commands ahead of it
+// say how long each is). So the first burst into a list waits until everything sent before it is
+// decoded: a list made again in the same place, or over another's, never changes one still to be
+// read. The FIFOs themselves need none of it: their bytes are copied as they are handed over
+// (run_gp_fifo). What the game stores to a list without the pipe isn't seen: there, as on the
+// console, its own waits for the GPU count (the CP's status, the draw done).
+bool g_pipe_moved = false;            // the PI's FIFO base was written since the last burst
+std::vector<uint32_t> g_gpu_fifos;    // the bases of the FIFOs the CP has read
+void gpu_reads_fifo(uint32_t base) {
+    if (std::find(g_gpu_fifos.begin(), g_gpu_fifos.end(), base) != g_gpu_fifos.end()) return;
+    if (g_gpu_fifos.size() >= 16) g_gpu_fifos.erase(g_gpu_fifos.begin());
+    g_gpu_fifos.push_back(base);
+}
+void before_list(uint32_t base) {
+    if (!g_gpu_threaded || std::find(g_gpu_fifos.begin(), g_gpu_fifos.end(), base) != g_gpu_fifos.end()) return;
+    static uint64_t lists = 0, waited = 0, waited_ns = 0;  // (the guest's thread alone)
+    ++lists;
+    if (g_outgoing_size == 0 && g_consumed.load(std::memory_order_acquire) == g_forwarded.load(std::memory_order_relaxed)) return;
+    const uint64_t t0 = gx::now_ns();
+    sync_decoder();
+    waited_ns += gx::now_ns() - t0;
+    if (std::has_single_bit(++waited))  // (the 1st, 2nd, 4th, 8th ...)
+        rt::log("GPU: the game makes display lists while commands sent before wait to be decoded: it waited for %llu of %llu lists, %.2f ms in all",
+                static_cast<unsigned long long>(waited), static_cast<unsigned long long>(lists), double(waited_ns) / 1e6);
+}
+
 void (*g_before_frame)() = nullptr;  // before_next_frame
 
 // What the CP has to read and may.
@@ -1038,6 +1077,7 @@ void run_gp_fifo(Cpu& c) {
     if (end <= base || read < base || read > end || left > end + 32 - base || !gx::in_memory(base, end + 32 - base))
         rt::fatal(&c, "the GPU's FIFO is %08X to %08X, read at %08X with %u bytes in it: not a FIFO", base, end, read, left);
     g_gp_fifo_base.store(base, std::memory_order_relaxed), g_gp_fifo_end.store(end, std::memory_order_relaxed);
+    gpu_reads_fifo(base);
     if (g_before_frame) g_before_frame();
     while (left) {
         const uint32_t run = std::min(left, end + 32 - read);
@@ -1057,6 +1097,11 @@ void send_burst(Cpu& c) {
     if (end > base) {
         const uint32_t w = g_pi[kPiFifoWrite] & kFifoAddress;
         if (!gx::in_memory(w, 32)) rt::fatal(&c, "the CPU's FIFO writes to %08X, outside MEM1", w);
+        if (g_pipe_moved) [[unlikely]] {
+            g_pipe_moved = false;
+            if (linked()) gpu_reads_fifo(base);
+            else before_list(base);
+        }
         std::memcpy(rt::guest_ptr(0x80000000u | w), g_gather, 32);
         g_pi[kPiFifoWrite] = next_write_pointer(g_pi[kPiFifoWrite], base, end);
     }
@@ -1263,6 +1308,7 @@ void write_reg(Cpu& c, uint32_t a, uint32_t v, unsigned size) {
     if (a >= 0xCC003000u && a < 0xCC003100u && size == 4) {
         if ((off & 0xFF) / 4 == kPiFifoReset && (v & 1)) abort_fifo();
         g_pi[(off & 0xFF) / 4] = v;
+        if ((off & 0xFF) / 4 == kPiFifoBase) g_pipe_moved = true;
         return;
     }
     rt::fatal(&c, "store of %u bytes (%08X) to hardware register %08X: not handled", size, v, a);

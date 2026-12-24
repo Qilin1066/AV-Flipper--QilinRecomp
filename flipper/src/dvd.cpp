@@ -36,6 +36,8 @@
 #include "gpu.hpp"
 #include "qilin/disc/disc.hpp"
 #include "qilin/rt/options.hpp"
+#include "qilin/rt/report.hpp"
+#include "dvd_retry.hpp"
 #include "later.hpp"
 #include "load_trace.hpp"
 #include "os.hpp"
@@ -137,6 +139,7 @@ Reader& reader() {
             // Ahead of background work: on a loaded machine (shader compiles on every core) a
             // fetch behind them would make complete() wait, and the game's thread with it.
             set_this_thread_priority(Priority::high);
+            const unsigned first_ms = dvd_retry::first_ms();
             for (;;) {
                 std::shared_ptr<Fetch> f;
                 {
@@ -149,12 +152,13 @@ Reader& reader() {
                     f->data.resize(f->length);
                     auto read = game_disc().read(f->offset, std::span(f->data));
                     unsigned retries = 0;
-                    for (; !read && retries < 6 && !f->dropped.load(std::memory_order_relaxed); ++retries) {
+                    for (; !read && retries < dvd_retry::kTimes && !f->dropped.load(std::memory_order_relaxed); ++retries) {
                         rt::log("DVD read of %u bytes at %08llX failed (%s): trying again", f->length,
                                 static_cast<unsigned long long>(f->offset), read.error().c_str());
-                        std::this_thread::sleep_for(std::chrono::milliseconds(100u << retries));  // 0.1 s, then twice as long: 6.3 s in all
+                        std::this_thread::sleep_for(dvd_retry::wait(retries, first_ms));  // 0.1 s, then twice as long: 6.3 s in all
                         read = game_disc().read(f->offset, std::span(f->data));
                     }
+                    if (read) keep_module_bytes(f->offset, f->data);
                     if (!read) f->error = read.error();
                     // Said too when a retry got the bytes: the log then shows a passing hiccup (the drive
                     // the image is on), not only the failures, which read as if the game had stopped there.
@@ -221,7 +225,15 @@ bool g_stream_finishing = false;
 bool g_failed = false;
 uint64_t g_failed_at = 0;     // time base
 uint32_t g_failed_heard = 0;  // how often the game has been told
-std::string g_failure;        // for the log: what failed, and the image's name
+std::string g_failure;        // what failed, and the image's name
+std::mutex g_problem_lock;
+std::string g_problem;  // take_dvd_problem's, under the lock
+std::atomic<void (*)(const char*)> g_show_lost{nullptr};  // on_dvd_lost
+// The end of a game that shows no message of its own: the log and, with a window, a message box.
+[[noreturn]] void disc_lost(Cpu* c) {
+    if (const auto show = g_show_lost.load()) rt::on_fatal(show);
+    rt::fatal(c, "%s", g_failure.c_str());
+}
 constexpr uint64_t kFailedUnheard = 10;  // seconds
 
 // How long a read takes. The drive turns at a constant rate, so data passes
@@ -330,16 +342,24 @@ void complete_stream(Cpu& c, const Command& cmd) {
 // A read that can't be had, however often it was tried: the drive's fatal error (cbForStateError's end).
 void fail_drive(Cpu& c, uint32_t length, uint32_t offset, const std::string& why) {
     const auto name = game_disc().path().filename().u8string();
-    char text[1024];
-    std::snprintf(text, sizeof text,
-                  "the disc image %s can't be read: %u bytes at %08X: %s. The image is damaged, or was removed, or the drive it is on "
-                  "stopped answering (\"qilin-disc verify\" with the image says which)",
-                  reinterpret_cast<const char*>(name.c_str()), length, offset, why.c_str());
+    const std::string image(name.begin(), name.end());
+    std::string problem = "The disc image " + image + " can't be read.\nIt is damaged, or was removed, or the drive it is on stopped answering.\n";  // (short lines: the menu doesn't wrap them)
+#if defined(QILIN_IOS) || defined(QILIN_ANDROID)
+    problem += "Copy the image to this device again.";  // (no command line here)
+#else
+    problem += "To check it: qilin-disc verify \"" + image + "\"";
+#endif
+    char where[64];
+    std::snprintf(where, sizeof where, " (%u bytes at %08X: ", length, offset);
+    g_failure = problem + where + why + ")";
+    std::replace(g_failure.begin(), g_failure.end(), '\n', ' ');
     // F-Zero AX has the same question in its loading, but nothing to show for the answer (80007160):
     // it would wait for ever on a still picture.
-    if (build::current().disc_id == "GFZJ8P") rt::fatal(&c, "%s", text);
-    rt::log("DVD: %s. The game is told of a fatal disc error, as by the console's drive", text);
-    g_failed = true, g_failed_at = time_base(), g_failure = text;
+    if (build::current().disc_id == "GFZJ8P") disc_lost(&c);
+    rt::log("DVD: %s. The game is told of a fatal disc error, as by the console's drive", g_failure.c_str());
+    g_failed = true, g_failed_at = time_base();
+    const std::lock_guard lock(g_problem_lock);
+    g_problem = std::move(problem);
 }
 // Whether the game has taken note, so its own message is up. Super Monkey Ball asks once and then
 // only shows it (800ACB10); the others ask again at each frame of it, and F-Zero GX's music library
@@ -384,7 +404,7 @@ void complete(Cpu& c, uint64_t serial) {  // as an interrupt
 void poll_drive() {
     // A game that isn't waiting for its reads where it asks the drive would stand still, or run on
     // without what it wanted, with nothing said: stopped, with the reason.
-    if (g_failed && !failure_shown() && time_base() - g_failed_at >= kFailedUnheard * kTimerHz) rt::fatal(nullptr, "%s", g_failure.c_str());
+    if (g_failed && !failure_shown() && time_base() - g_failed_at >= kFailedUnheard * kTimerHz) disc_lost(nullptr);
     if (g_busy && !g_completion_posted && time_base() >= g_done_at) {
         // A stream starts with its first bytes in the drive's buffer: the host's disc may be busy
         // with a read of the game's, and the music would start silent.
@@ -716,6 +736,12 @@ void DVDCheckDisk(Cpu& c) { c.r[3] = 1; }  // the game's disc is in the drive
 void DVDGetCurrentDiskID(Cpu& c) { c.r[3] = 0x80000000u; }  // where the boot ROM read it to
 
 }  // namespace
+
+std::string take_dvd_problem() {
+    const std::lock_guard lock(g_problem_lock);
+    return std::exchange(g_problem, {});
+}
+void on_dvd_lost(void (*show)(const char*)) { g_show_lost = show; }
 
 std::string dvd_last_open() {
     const int32_t n = g_last_opened.load(std::memory_order_acquire);

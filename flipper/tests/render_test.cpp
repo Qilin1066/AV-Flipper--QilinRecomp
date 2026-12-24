@@ -43,6 +43,8 @@
 #include "os.hpp"
 #include "recorder.hpp"
 #include "renderer.hpp"
+#include "priority.hpp"
+#include "../games/blend_states.hpp"
 #include "texture.hpp"
 #include "video.hpp"
 #include "fsr3/fsr3_inputs.hpp"
@@ -5281,7 +5283,34 @@ int gp_fifo() {
     std::memset(rt::guest_ptr(0x80000000u | kList), 0x5A, 32);  // (no command: read now, it stops the decoder by name)
     const bool read = idle();
     later();
-    check(read && token() == 0x7171, std::string("fifo: memory a frame reads can be written over once the GPU has read what it was given") + (behind ? "" : " (at once here)"));
+    const bool written_after = read && token() == 0x7171;
+    // And the game making that list again through the pipe (GXBeginDisplayList) as soon as the frame
+    // that calls it is sent: the frame has the list as it was, the next one as it is now.
+    std::memset(rt::guest_ptr(0x80000000u | kList), 0, 32);
+    std::copy(named.begin(), named.end(), rt::guest_ptr(0x80000000u | kList));
+    std::copy(raised.begin(), raised.end(), rt::guest_ptr(0x80000000u | kList) + named.size());
+    pe(0x0A, 0xF), avf::g_raised.clear();
+    gp_fifo_is(a, false);
+    const uint64_t sent = avf::gpu_given();
+    const bool late = !avf::gpu_has_read(sent);
+    cpu_fifo(fifo(kList, kList), false);
+    put(bp(0x48, 0x7272)), put(bp(0x47, 0x7272));
+    for (unsigned n = 10; n % 32; ++n) rt::g_pipe_write(c, 0, 1);
+    const bool waited = avf::gpu_has_read(sent);
+    later();
+    const uint32_t old_list = token();
+    pe(0x0A, 0xF), avf::g_raised.clear();
+    a = fifo(0x00700000u, 0x00700000u);
+    cpu_fifo(a, false);
+    rt::g_pipe_write(c, 0x40, 1), rt::g_pipe_write(c, kList, 4), rt::g_pipe_write(c, 32u, 4);
+    for (a.count = 9; a.count % 32; ++a.count) rt::g_pipe_write(c, 0, 1);
+    a.write = a.base + a.count;
+    gp_fifo_is(a, false);
+    const bool again = idle();
+    later();
+    check(waited && again && old_list == 0x7171 && token() == 0x7272,
+          std::string("fifo: a list made again right after its call was sent: the call has the old one, the next call the new") + (late ? "" : " (at once here)"));
+    check(written_after, std::string("fifo: memory a frame reads can be written over once the GPU has read what it was given") + (behind ? "" : " (at once here)"));
     std::puts(g_failures ? "FAILED" : "all passed");
     std::fflush(nullptr);
     std::_Exit(g_failures ? 1 : 0);  // (the GPU thread is detached and waiting)
@@ -5378,6 +5407,20 @@ int blend_states(host::Gpu& gpu) {
     check(beside == dynamic, "... and the picture is the device's own way's");
     picture(gpu, true);
     check(picture(gpu, false) == dynamic, "a renderer made after a lost device draws the same");
+    // States known before (games/blend_states.hpp): built from the start, without a draw's asking. Each of
+    // the lists' rows is a state Vulkan has.
+    for (const char* exe : {"supermonkeyball", "supermonkeyball2", "fzerogx", "fzeroax"}) {
+        const std::span<const gx::PipelineKey> states = avf::games::blend_states(exe);
+        check(!states.empty() && std::all_of(states.begin(), states.end(), [](const gx::PipelineKey& k) {
+            return k.topology < 3 && k.blend < 2 && std::max({k.src, k.dst, k.src_alpha, k.dst_alpha}) <= VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA &&
+                   std::max(k.op, k.op_alpha) <= VK_BLEND_OP_MAX && k.write_mask < 16 && k.logic <= 16 && k.depth_out < 3 && k.small_vertices < gx::kLayouts && k.no_clip < 2;
+        }), std::string(exe) + "'s known render states");
+    }
+    // Background work's cores: what a phone's kinds of cores leave to it.
+    const auto cores = [](std::initializer_list<uint32_t> speeds) { return avf::background_cpus(std::span(speeds.begin(), speeds.size())); };
+    check(cores({300, 300, 300, 300, 800, 800, 800, 1024}) == 0x0F && cores({500, 500, 500, 500, 500, 500, 1024, 1024}) == 0x3F &&
+              cores({400, 400, 400, 400, 1024, 1024, 1024, 1024}) == 0x0F && cores({1024, 1024, 1024, 1024}) == 0 && cores({0, 1024, 1024}) == 0 && cores({500, 1024}) == 0,
+          "background work leaves the fastest cores to the frame's threads, where there are kinds of cores");
     std::error_code ec;
     std::filesystem::remove_all(folder, ec);
     return g_failures ? 1 : 0;

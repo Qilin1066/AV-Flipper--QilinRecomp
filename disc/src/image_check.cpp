@@ -20,6 +20,7 @@ constexpr size_t kStep = 1u << 20;       // read at a time
 constexpr size_t kPiece = 32u << 10;     // and, where that fails, at a time to find how far the damage goes
 constexpr size_t kMaxFailures = 512;     // pieces that can't be read before the check gives up
 constexpr size_t kMaxNamed = 5;          // files named for one damaged part
+constexpr uint32_t kPurge = 1;           // WIA's compression method
 
 std::string num(uint64_t n) { return std::to_string(n); }
 uint32_t le32(const uint8_t* p) { return uint32_t{p[3]} << 24 | uint32_t{p[2]} << 16 | uint32_t{p[1]} << 8 | uint32_t{p[0]}; }
@@ -127,7 +128,7 @@ struct Checker {
     }
 
     // WIA and RVZ: wia_file_head_t (0x48 bytes), then wia_disc_t.
-    void wia(const uint8_t* header) {
+    void wia(const Disc& contents_of, const uint8_t* header) {
         const std::string kind = header[0] == 'R' ? "RVZ" : "WIA";
         bool right = true;
         const auto matches = [&](std::span<const uint8_t> bytes, const uint8_t* hash, const char* what) {
@@ -149,8 +150,66 @@ struct Checker {
         }
         matches(disc, header + 0x10, "second header");
         if (right) result.checked.push_back("the image's headers match their SHA-1s, and the file has the size it was made with");
+        if (disc.size() >= 0xD4 && be32(&disc[4]) == kPurge) return purged(contents_of, disc);
         result.unproved.push_back(kind + " keeps no checksum of a GameCube disc's contents: damage to them shows as data that no longer unpacks, "
                                          "which most damage does, but not all");
+    }
+
+    // A purged chunk or table: segments (an offset and a size, then the bytes), then a SHA-1 of them.
+    // Its segments, if that matches.
+    std::optional<std::vector<uint8_t>> purged_at(uint64_t offset, uint64_t stored) const {
+        if (stored < 20 || offset > image.size() || stored > image.size() - offset) return std::nullopt;
+        std::vector<uint8_t> bytes(static_cast<size_t>(stored));
+        if (!image.read(offset, bytes)) return std::nullopt;
+        const auto is = sha1(std::span(bytes).first(bytes.size() - 20));
+        if (!std::equal(is.begin(), is.end(), bytes.end() - 20)) return std::nullopt;
+        bytes.resize(bytes.size() - 20);
+        return bytes;
+    }
+    std::optional<std::vector<uint8_t>> purged_table(uint64_t offset, uint64_t stored, uint64_t size) const {
+        const auto in = purged_at(offset, stored);
+        if (!in) return std::nullopt;
+        std::vector<uint8_t> out(static_cast<size_t>(size));  // (Disc::open has bounded it)
+        for (size_t at = 0; at < in->size();) {
+            if (in->size() - at < 8) return std::nullopt;
+            const uint32_t to = be32(in->data() + at), n = be32(in->data() + at + 4);
+            at += 8;
+            if (n > in->size() - at || to > out.size() || n > out.size() - to) return std::nullopt;
+            std::copy_n(in->begin() + static_cast<std::ptrdiff_t>(at), n, out.begin() + static_cast<std::ptrdiff_t>(to));
+            at += n;
+        }
+        return out;
+    }
+    // A purged WIA: the one kind whose chunks have a hash each. `d` is its wia_disc_t.
+    void purged(const Disc& contents_of, std::span<const uint8_t> d) {
+        const uint64_t before = done;
+        const uint32_t chunk = be32(&d[0xC]), n_raw = be32(&d[0xB4]), n_groups = be32(&d[0xC4]);
+        const auto raw = purged_table(be64(&d[0xB8]), be32(&d[0xC0]), uint64_t{n_raw} * 24);
+        const auto groups = purged_table(be64(&d[0xC8]), be32(&d[0xD0]), uint64_t{n_groups} * 8);
+        if (!raw || !groups) {
+            result.problems.push_back("one of the image's tables doesn't match its SHA-1");
+        } else {
+            uint64_t count = 0, wrong = 0;
+            for (uint32_t i = 0; i < n_raw; ++i) {
+                const uint8_t* const r = &(*raw)[size_t{i} * 24];
+                const uint64_t start = be64(r) / 0x8000 * 0x8000, end = be64(r) + be64(r + 8);
+                const uint32_t first = be32(r + 16);
+                for (uint32_t k = 0; k < be32(r + 20) && uint64_t{first} + k < n_groups; ++k) {
+                    const uint8_t* const g = &(*groups)[(size_t{first} + k) * 8];
+                    const uint32_t stored = be32(g + 4);
+                    if (!stored) continue;  // (all zero)
+                    ++count;
+                    advance(stored);
+                    if (purged_at(uint64_t{be32(g)} * 4, stored)) continue;
+                    if (++wrong > 8) continue;
+                    const uint64_t from = start + uint64_t{k} * chunk, to = std::min(from + chunk, end);
+                    result.problems.push_back("the disc from " + hex(from) + " to " + hex(to) + " doesn't match its SHA-1, " + touches(contents_of, from, to));
+                }
+            }
+            if (wrong > 8) result.problems.push_back("and " + num(wrong - 8) + " more parts don't match theirs");
+            if (!wrong) result.checked.push_back("all " + num(count) + " chunks match their SHA-1s");
+        }
+        if (done - before < image.size()) advance(image.size() - (done - before));
     }
 
     // What lies on this part of the disc, for a player to know what the damage touches.
@@ -265,9 +324,11 @@ Result<ImageCheck> check_image(const std::filesystem::path& path, const Progress
     const bool gcz = disc->format() == Format::gcz, wia = disc->format() == Format::wia || disc->format() == Format::rvz;
     if (image.member) check.total += image.size();
     if (gcz) check.total += le64(header + 8);
+    uint8_t method[4] = {};  // (wia_disc_t's second word)
+    if (wia && image.read(0x4C, method) && be32(method) == kPurge) check.total += image.size();
     if (image.member) check.zip();
     if (gcz) check.gcz(header), check.end_left_out(le64(header + 16));
-    else if (wia) check.wia(header), check.end_left_out(be64(header + 0x24));
+    else if (wia) check.wia(*disc, header), check.end_left_out(be64(header + 0x24));
     else if (disc->format() == Format::iso) check.end_left_out(image.size());
     if (!gcz && !wia && !image.member)
         result.unproved.push_back("this kind of image has no checksums: a byte changed in it can't be noticed");

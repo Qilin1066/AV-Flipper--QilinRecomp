@@ -18,6 +18,8 @@
 #include "audio.hpp"
 #include "boot.hpp"
 #include "device_harness.hpp"
+#include "../src/dvd_retry.hpp"
+#include "../src/module_bytes.hpp"
 #include "qilin/disc/disc.hpp"
 #include "builds.hpp"
 
@@ -37,6 +39,8 @@ const qilin::disc::Disc& game_disc() {
     return *disc;
 }
 void wake_idle() { ++g_wakes; }
+std::atomic<uint64_t> g_bytes_kept{0};  // what was offered to the modules' keeper
+void keep_module_bytes(uint64_t, std::span<const uint8_t> bytes) { g_bytes_kept += bytes.size(); }
 bool g_gpu_reading = false;  // the GPU hasn't read all it was given
 unsigned g_loads_kept = 0;
 uint64_t gpu_given() { return 7; }
@@ -142,11 +146,40 @@ bool holds(uint32_t guest, uint32_t disc_offset, uint32_t n) {
 
 int main() {
     qilin::set_running_build(qilin::pinned_build());  // (the places of GEZE8P, the build these tests are written for: builds.cpp)
+    const auto set = [](const char* name, const char* value) {
 #if defined(_WIN32)
-    _putenv("AVF_DVD_SPEED=1");
+        _putenv_s(name, value);  // ("" takes it away)
 #else
-    setenv("AVF_DVD_SPEED", "1", 1);
+        if (*value) setenv(name, value, 1);
+        else unsetenv(name);
 #endif
+    };
+    set("AVF_DVD_SPEED", "1");
+    // A failed read is tried again for 6.3 s: checked by its numbers, and waited out here in a 50th of that.
+    set("AVF_DVD_RETRY_MS", "");
+    check(avf::dvd_retry::first_ms() == 100 && avf::dvd_retry::wait(0, 100).count() == 100 && avf::dvd_retry::wait(5, 100).count() == 3200 &&
+              avf::dvd_retry::whole(avf::dvd_retry::first_ms()).count() == 6300,
+          "a read that fails is tried 6 times more, 0.1 s to 3.2 s apart");
+    set("AVF_DVD_RETRY_MS", "2");
+    check(avf::dvd_retry::first_ms() == 2, "which a test can shorten");
+    {  // The modules' files kept from the game's reads.
+        avf::ModuleBytes kept;
+        kept.add(100, 50), kept.add(0, 0), kept.add(200, 10);
+        std::vector<uint8_t> disc_bytes(300);
+        for (size_t i = 0; i < disc_bytes.size(); ++i) disc_bytes[i] = static_cast<uint8_t>(i);
+        const auto read = [&](size_t from, size_t n) { kept.read(from, std::span(disc_bytes).subspan(from, n)); };
+        const auto right = [&](size_t n, size_t from, size_t size) {
+            const auto file = kept.take(n);
+            return file && file->size() == size && std::equal(file->begin(), file->end(), disc_bytes.begin() + static_cast<std::ptrdiff_t>(from));
+        };
+        read(120, 32);
+        check(!kept.take(0), "a module isn't kept from its middle");
+        read(100, 32), read(200, 4);
+        check(!kept.take(0) && !kept.take(1) && !kept.take(2), "nor given before all of it is read");
+        read(116, 40), read(190, 32);
+        check(right(0, 100, 50) && right(2, 200, 10), "read in pieces, past its end or from before it, it is the file");
+        check(!kept.take(0) && !kept.take(9), "and is given once");
+    }
     const auto path = std::filesystem::temp_directory_path() / ("avf_dvd_test-" + std::to_string(std::random_device{}()) + ".iso");  // this run's own
     {
         const Bytes image = build();
@@ -188,7 +221,13 @@ int main() {
     dvd("DVDInit");  // the game calls it again after OSInit
     // The test's clock runs far ahead of the host's, whose reader thread needs real time to read:
     // each look at the timers gives it a little.
-    sources.emplace_back([] { std::this_thread::sleep_for(std::chrono::microseconds(200)); }, [] { return UINT64_MAX; });
+    // (Not slept: a system's shortest sleep can be 15 ms, which made this test a minute long.)
+    sources.emplace_back(
+        [] {
+            const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(200);
+            while (std::chrono::steady_clock::now() < until) std::this_thread::yield();
+        },
+        [] { return UINT64_MAX; });
     rt::poke32(file1 + 0x20, 123);
 
     // ---- lookups
@@ -439,7 +478,7 @@ int main() {
           "DVDReadAbsAsyncPrio reads from the start of the disc");
 
     // A damaged image: a read of the bad part ends as the drive's fatal error, and so does all after it.
-    // (The reader thread tries it for 6 s first. The drive's state is asked 30 times and more, as F-Zero GX's
+    // (The drive's state is asked 30 times and more, as F-Zero GX's
     // message does: else the runtime stops the game after 10 s, and this test with it.)
     qilin::set_running_build(*qilin::region_for("GFZE01", 0));
     disc.reset();
@@ -463,6 +502,10 @@ int main() {
         check(!callbacks.empty() && callbacks[0].fn == cb && callbacks[0].a0 == 0xFFFFFFFFu && rt::peek32(file2 + 0x0C) == 0xFFFFFFFFu &&
                   dvd("DVDGetDriveStatus") == 0xFFFFFFFFu,
               "the damaged part: result -1, state -1, and the drive's state -1");
+        const std::string problem = avf::take_dvd_problem(), name = path.filename().string();
+        check(problem.contains("The disc image " + name) && problem.contains("qilin-disc verify \"" + name) && avf::take_dvd_problem().empty(),
+              "the player is told once which image, and how to check it");
+        check(avf::g_bytes_kept.load() >= 0x20, "what is read is offered to the modules' keeper");
         advance(cpu, ms(1));
         check(callbacks.size() == 2 && callbacks[1].fn == cb + 4 && callbacks[1].a0 == 0xFFFFFFFFu && dvd("DVDReadPrio", file1, buffer, 0x20, 0, 2) == 0xFFFFFFFFu,
               "the read waiting behind it and the next one fail too");

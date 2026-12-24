@@ -505,6 +505,7 @@ void Menu::tick() {
         ImGui::GetIO().ClearInputKeys();
     }
     run_script();
+    say_screenshot();
     ImGuiIO& io = ImGui::GetIO();
     if (open_ && capture_ >= 0) {
         // A pad's button, stick or trigger, or a click, pressed since it began sets the control.
@@ -655,22 +656,35 @@ void Menu::take_screenshot() {
     char stamp[32] = "unknown";
     const std::time_t now = std::time(nullptr);
     if (const std::tm* local = std::localtime(&now)) std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", local);
-    const std::filesystem::path dir = folder_ / "screenshots";
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-    const std::string base = std::string("avf-") + stamp;
-    std::string error;
-    for (int n = 1; n < 100; ++n) {
-        const std::filesystem::path file = dir / ((n == 1 ? base : base + "-" + std::to_string(n)) + ".png");
-        const host::NewPng made = host::save_new_png(file, w, h, rgba.data(), error);
-        if (made == host::NewPng::kept) continue;  // (one this second already: the next name)
-        banner_ = made == host::NewPng::written ? "Screenshot: " + qilin::utf8_path(file)
-                                                : "The screenshot couldn't be saved to " + qilin::utf8_path(file) + ": " + error;
-        banner_until_ = SDL_GetTicks() + kBannerMs;
-        qilin::rt::log("%s", banner_.c_str());
-        return;
+    shot_writer_.post([this, w, h, rgba = std::move(rgba), dir = folder_ / "screenshots", base = std::string("avf-") + stamp] {
+        std::string said = "The screenshot couldn't be saved: too many in this second.", error;
+        try {
+            std::error_code ec;
+            std::filesystem::create_directories(dir, ec);
+            for (int n = 1; n < 100; ++n) {
+                const std::filesystem::path file = dir / ((n == 1 ? base : base + "-" + std::to_string(n)) + ".png");
+                const host::NewPng made = host::save_new_png(file, w, h, rgba.data(), error);
+                if (made == host::NewPng::kept) continue;  // (one this second already: the next name)
+                said = made == host::NewPng::written ? "Screenshot: " + qilin::utf8_path(file)
+                                                     : "The screenshot couldn't be saved to " + qilin::utf8_path(file) + ": " + error;
+                break;
+            }
+        } catch (const std::exception& e) {  // (out of memory, above all: no reason to end the game)
+            said = std::string("The screenshot couldn't be saved: ") + e.what();
+        }
+        qilin::rt::log("%s", said.c_str());
+        const std::lock_guard lock(shot_lock_);
+        shot_said_ = std::move(said);
+    });
+}
+
+void Menu::say_screenshot() {
+    std::string said;
+    {
+        const std::lock_guard lock(shot_lock_);
+        said.swap(shot_said_);
     }
-    notify("The screenshot couldn't be saved: too many in this second.", kBannerMs);
+    if (!said.empty()) banner_ = std::move(said), banner_until_ = SDL_GetTicks() + kBannerMs;
 }
 
 // F3: how evenly frames reach the screen, top left. The lows are the frame

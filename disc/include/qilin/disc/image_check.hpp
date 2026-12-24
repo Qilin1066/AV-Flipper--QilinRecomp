@@ -3,7 +3,8 @@
 //
 //   GCZ        an Adler-32 of every block, as stored
 //   WIA, RVZ   the SHA-1s of the headers, and the file's own size; the disc's contents only as far
-//              as they still decompress (neither format keeps a hash of a GameCube disc's contents)
+//              as they still decompress (neither format keeps a hash of a GameCube disc's contents),
+//              but for a WIA whose chunks are "purged": each of those has a SHA-1
 //   CISO, ISO  nothing but the sizes
 //   .zip       the CRC-32 of the image inside
 //

@@ -1005,6 +1005,7 @@ struct Renderer::Impl {
     size_t foretold_in_all = 0;
     uint64_t blend_new = 0, blend_waits = 0;  // new to this run; draws that waited
     double blend_wait_ms = 0;
+    uint64_t blend_said = 0;  // blend_new as the log last had it
     // The frame's vertices, indices, states and draw constants are written to its buffers on a thread of their own
     // (write_buffers) while this one records the frame's commands; every submission waits for them.
     std::thread writer;
@@ -1747,6 +1748,17 @@ struct Renderer::Impl {
         }
     }
     // Queue every remembered pipeline (records after the header).
+    // A key made on a GPU with dual-source blending, as a draw here asks for it (draw_blend): the
+    // second output's alpha is the shader's only one, and the constant alpha a pass of its own.
+    void without_dual(gx::PipelineKey& k) const {
+        if (dual) return;
+        for (uint8_t* f : {&k.src, &k.dst}) {
+            if (*f == VK_BLEND_FACTOR_SRC1_ALPHA) *f = VK_BLEND_FACTOR_SRC_ALPHA;
+            else if (*f == VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA) *f = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            else if (*f == VK_BLEND_FACTOR_SRC1_COLOR || *f == VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR) *f = VK_BLEND_FACTOR_ONE;  // (no draw's)
+        }
+    }
+    static inline std::span<const gx::PipelineKey> known;  // Renderer::known_states
     void queue_remembered(const uint8_t* p, size_t n, std::deque<Job>& uber, std::deque<Job>& spec) {
         const size_t one = 1 + sizeof(gx::PipelineKey);
         while (n >= one) {
@@ -1761,9 +1773,8 @@ struct Renderer::Impl {
                 k.op > VK_BLEND_OP_MAX || k.op_alpha > VK_BLEND_OP_MAX || k.write_mask > 15 || k.logic > 16 || k.depth_out > 2 ||
                 k.small_vertices >= gx::kLayouts || k.no_clip > 1)
                 return;
+            without_dual(k);
             k = base_key(k);
-            const auto src1 = [](uint8_t f) { return f >= VK_BLEND_FACTOR_SRC1_COLOR && f <= VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA; };
-            if (!dual && (src1(k.src) || src1(k.dst))) k.src = k.dst = VK_BLEND_FACTOR_ONE;  // (remembered on a GPU with dual-source blending: not buildable here)
             if (kind == 0) {
                 if (uber_requested.insert({k, samples}).second) uber.push_back({true, {k, 0, 0, samples}});
                 p += one, n -= one;
@@ -1843,8 +1854,19 @@ struct Renderer::Impl {
         if (!uber.empty())
             rt::log("pipelines: the ubershader's %llu built in %.0f ms before the first frame", static_cast<unsigned long long>(uber.size()),
                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        // Then, without dynamic blend state, the game's known states this GPU's own runs haven't met:
+        // ahead of the specialised ones, which nothing waits for.
+        std::deque<Job> first;
+        if (!gpu.dynamic_blend)
+            for (gx::PipelineKey k : known) {
+                without_dual(k);
+                const PipelineKey key{base_key(k), samples};
+                if (!pipelines.contains(key) && blend_foretold.insert(key).second) first.push_back({true, {key.k, 0, 0, key.samples}});
+            }
+        if (!first.empty()) rt::log("pipelines: %zu more this game is known to draw with, built beside the drawing (this GPU can't set blending per draw)", first.size());
         {
             std::lock_guard lock(spec_lock);
+            spec_queue.insert(spec_queue.end(), first.begin(), first.end());
             spec_queue.insert(spec_queue.end(), spec.begin(), spec.end());
         }
         spec_wake.notify_all();
@@ -2138,7 +2160,8 @@ struct Renderer::Impl {
                     static_cast<unsigned long long>(requested.size() - specialized.size()),
                     100.0 * double(draws_specialized) / double(draws_total), static_cast<unsigned long long>(stalls), stall_ms);
         }
-        if (frames % 600 == 0 && blend_new)
+        if (frames % 600 == 0 && blend_new != blend_said)
+            blend_said = blend_new,
             rt::log("pipelines: %llu blend states new to this run, built beside the drawing (this GPU can't set blending per draw): %llu draws waited (%.0f ms in all)",
                     static_cast<unsigned long long>(blend_new), static_cast<unsigned long long>(blend_waits), blend_wait_ms);
         if (frames % 600 == 0) draws_specialized = draws_total = 0;
@@ -2225,7 +2248,8 @@ struct Renderer::Impl {
         if (specialize == Specialize::kAsync) {
             // Leave a core each for the game and the drawing thread; at most 8.
             const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
-            const unsigned n = std::clamp(cores > 2 ? cores - 2 : 1u, 1u, 8u);
+            unsigned n = std::clamp(cores > 2 ? cores - 2 : 1u, 1u, 8u);
+            if (const unsigned slower = background_cpu_count()) n = std::min(n, slower);  // (they share these: more would only take turns)
             // A thread the system won't give is done without: fewer compile; with none, the general
             // pipelines go on drawing everything.
             try {
@@ -4163,6 +4187,7 @@ struct Renderer::Impl {
     }
 };
 
+void Renderer::known_states(std::span<const gx::PipelineKey> states) { Impl::known = states; }
 void Renderer::lose_device() { impl_->lose_device = true; }
 Renderer::BlendStates Renderer::blend_states() const {
     return {impl_->blend_new, impl_->blend_waits, impl_->foretold_in_all, impl_->stalls};
