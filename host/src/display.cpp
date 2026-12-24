@@ -1633,9 +1633,9 @@ static const SDL_DisplayMode* even_mode(SDL_DisplayID id, const Picture& p, std:
     // is left as it is: it was taken for an uneven one, and the display switched to another mode
     // with a note about "0.00 Hz".
     if (!(desk->refresh_rate > 0.0f)) return nullptr;
-    const auto even = [](const SDL_DisplayMode& m) {
+    const auto even = [at50 = p.at_50](const SDL_DisplayMode& m) {
         return even_refresh(m.refresh_rate_numerator && m.refresh_rate_denominator
-                                ? double(m.refresh_rate_numerator) / double(m.refresh_rate_denominator) : double(m.refresh_rate));
+                                ? double(m.refresh_rate_numerator) / double(m.refresh_rate_denominator) : double(m.refresh_rate), at50);
     };
     if (even(*desk)) return nullptr;
     int n = 0;
@@ -1647,12 +1647,12 @@ static const SDL_DisplayMode* even_mode(SDL_DisplayID id, const Picture& p, std:
             best = modes[i];
     char line[320];
     if (best)
-        std::snprintf(line, sizeof line, "fullscreen at %dx%d %.2f Hz: the desktop's %.2f Hz isn't a multiple of 60 Hz (frames would be uneven)",
-                      best->w, best->h, double(best->refresh_rate), double(desk->refresh_rate));
+        std::snprintf(line, sizeof line, "fullscreen at %dx%d %.2f Hz: the desktop's %.2f Hz isn't a multiple of %d Hz (frames would be uneven)",
+                      best->w, best->h, double(best->refresh_rate), double(desk->refresh_rate), p.at_50 ? 50 : 60);
     else
-        std::snprintf(line, sizeof line, "the desktop's %.2f Hz isn't a multiple of 60 Hz and the display has no mode at %dx%d that is: "
+        std::snprintf(line, sizeof line, "the desktop's %.2f Hz isn't a multiple of %d Hz and the display has no mode at %dx%d that is: "
                       "frames are uneven (variable refresh, if the display has it, shows them evenly)",
-                      double(desk->refresh_rate), desk->w, desk->h);
+                      double(desk->refresh_rate), p.at_50 ? 50 : 60, desk->w, desk->h);
     why = line;
     static SDL_DisplayMode chosen;  // SDL keeps a pointer to the mode it's given only for the call
     if (best) chosen = *best;

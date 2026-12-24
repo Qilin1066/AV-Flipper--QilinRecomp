@@ -123,7 +123,7 @@ const build::Native kWrappers[] = {
 
 }  // namespace
 
-bool aspect_supported() { return build::has("game_SetPerspective") || build::has("game_ApplyCamera"); }
+bool aspect_supported() { return build::has("game_SetPerspective") || (build::has("game_ApplyCamera") && build::hand_described()); }
 bool distance_supported() { return aspect_supported(); }
 unsigned draw_distance() { return g_distance.load(std::memory_order_relaxed); }
 

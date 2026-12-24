@@ -495,7 +495,7 @@ int main(int argc, char** argv) {
         check(avf::parse_settings("[console]\nlanguage = german\npal60 = true\n", s, e) && s.language == 1 && s.eu_rgb60,
               "a European language and the 60 Hz mode");
     }
-    check(error_has("[console]\nlanguage = dutch\n", "language is english, german"), "a language no disc has");
+    check(error_has("[console]\nlanguage = polish\n", "language is english, german"), "a language no disc has");
     check(error_has("[console]\nlanguage = 1\n", "language is english, german"), "nor a number for one");
     check(error_has("[console]\nsound = surround\n", "sound is mono or stereo"), "the console's sound is mono or stereo");
     {

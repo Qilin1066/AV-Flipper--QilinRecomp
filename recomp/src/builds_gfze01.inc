@@ -241,6 +241,8 @@ constexpr Place kGfze01Places[] = {
     {"game_ReadFile", 0x80006354u, true},
     // The page table's set-up at start-up (SDR1 and the segment registers): on a 24 MB console it maps nothing.
     {"game_PageTableInit", 0x800071B8u, true},
+    {"game_PageTableWords", 0x801A6710u, false, "game_PageTableInit"},  // what the table is, word after word
+    {"game_MemoryFlags", 0x801A6CE0u, false, "game_PageTableInit"},
     // Pages added to it (address, memory, bytes, ...) and protected (address, bytes, read-only).
     {"game_MapPages", 0x800074C4u, true},
     {"game_ProtectPages", 0x800075ACu, true},

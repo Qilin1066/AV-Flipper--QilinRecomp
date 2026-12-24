@@ -575,31 +575,20 @@ void OSGetResetButtonState(Cpu& c) { c.r[3] = g_reset_button.load(std::memory_or
 // follow one another alike in both. Every address the games use otherwise goes through the block
 // address registers, not through it: on a console with 24 MB it holds no page until GX's main
 // module maps one window (game_MapPages, below). With more memory (bit 3 of the game's memory flags) it maps all of it: stop here.
-struct PageTableFacts {
-    std::string_view disc_id;
-    uint32_t words;  // the table's address, whether it's set up, its size, its groups, ...
-    uint32_t memory_flags;
-};
-constexpr PageTableFacts kPageTables[] = {
-    {"GFZE01", 0x801A6710u, 0x801A6CE0u},  // (800071B8)
-    {"GFZJ8P", 0x80443A48u, 0x80444758u},  // (800863D0)
-};
+// game_PageTableWords: the table's address, whether it's set up, its size, its groups, ...
 // F-Zero GX makes a code to show the player out of the processor's serial number, which every
 // console has its own of. This port has none to give: one number, the same everywhere.
 void game_ConsoleId(Cpu& c) { c.r[3] = 1; }
 
 void game_PageTableInit(Cpu& c) {
-    const std::string_view id = build::current().disc_id;
-    const auto facts = std::ranges::find(kPageTables, id, &PageTableFacts::disc_id);
-    if (facts == std::end(kPageTables)) rt::fatal(&c, "game_PageTableInit: this build's page table isn't described (os.cpp, kPageTables)");
-    const uint32_t flags = rt::peek32(facts->memory_flags);
+    const uint32_t flags = rt::peek32(build::at("game_MemoryFlags"));
     if (flags & 8) rt::fatal(&c, "game_PageTableInit: the game wants its memory mapped by pages (flags %08X), which isn't modelled", flags);
     constexpr uint32_t kSize = 0x40000u, kGroups = kSize / 64;
     const uint32_t arena_hi = build::at("__OSArenaHi"), table = (rt::peek32(arena_hi) - kSize) & ~(kSize - 1);
     if (table < rt::peek32(build::at("__OSArenaLo"))) rt::fatal(&c, "game_PageTableInit: no room for the page table in the arena");
     rt::poke32(arena_hi, table);
     std::memset(rt::guest_ptr(table), 0, kSize);
-    const uint32_t w = facts->words;
+    const uint32_t w = build::at("game_PageTableWords");
     rt::poke32(w, (table & 0x0FFFFFFFu) | 0xC0000000u);
     rt::poke32(w + 4, 1);
     rt::poke32(w + 8, kSize);
@@ -773,9 +762,39 @@ const SdkFacts& sdk() {
         const std::string_view id = build::current().disc_id;
         for (const SdkFacts& f : kSdks)
             if (f.disc_id == id) return f;
-        rt::fatal(nullptr, "%s: its SDK's facts aren't recorded (os.cpp, kSdks)", std::string(id).c_str());
+        static const SdkFacts read = sdk_of_code();
+        rt::log("%s's SDK, by its code: an OSThread of %X bytes, %u error handlers, OSInit %s the drive", std::string(id).c_str(),
+                read.thread_size, read.error_handlers, read.init_starts_drive ? "starts" : "doesn't start");
+        return read;
     }();
     return facts;
+}
+
+// Each told by one instruction, alike in the games' own programs (looked at in all four):
+//  - OSCreateThread clears the thread's two specific pointers, from +310, only where it has them;
+//  - OSSetErrorHandler compares the error with 16, the floating-point one, only where there is one;
+//  - OSInit calls DVDInit, or the game does.
+// A routine the program doesn't contain says nothing: then it is the older SDK's.
+SdkFacts sdk_of_code() {
+    const auto any = [](std::string_view routine, auto is) {
+        constexpr uint32_t kBlr = 0x4E800020u, kMost = 400;  // (OSInit is the longest: 250 or so)
+        const uint32_t at = build::current().address(routine);
+        for (uint32_t i = 0; at && i < kMost; ++i) {
+            const uint32_t word = rt::peek32(at + 4 * i);
+            if (is(word, at + 4 * i)) return true;
+            if (word == kBlr) break;
+        }
+        return false;
+    };
+    const uint32_t drive = build::current().address("DVDInit");
+    SdkFacts f{build::current().disc_id, 0x310, 16, false};
+    if (any("OSCreateThread", [](uint32_t w, uint32_t) { return w >> 26 == 36 && (w & 0xFFFFu) == 0x310 && (w >> 16 & 31) != 1; })) f.thread_size = 0x318;
+    if (any("OSSetErrorHandler", [](uint32_t w, uint32_t) { return (w & 0xFFE0FFFFu) == 0x28000010u; })) f.error_handlers = 17;
+    f.init_starts_drive = any("OSInit", [&](uint32_t w, uint32_t at) {  // bl
+        const uint32_t by = w & 0x03FFFFFCu;
+        return drive && (w & 0xFC000003u) == 0x48000001u && at + (by & 0x02000000u ? by | 0xFC000000u : by) == drive;
+    });
+    return f;
 }
 
 void set_console(unsigned language, bool stereo, bool progressive, bool eurgb60) {

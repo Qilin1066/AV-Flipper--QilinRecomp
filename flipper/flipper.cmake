@@ -392,6 +392,11 @@ if(BUILD_TESTING)
     target_include_directories(flipper_card_test PRIVATE ${avf_src} host/include)
     target_link_libraries(flipper_card_test PRIVATE qilin_dol qilin_rt qilin_warnings)
     add_test(NAME flipper_card_test COMMAND flipper_card_test)
+    # What a release's region changes (50 Hz, its refresh, a save's letters), without a disc.
+    add_executable(flipper_region_test flipper/tests/region_test.cpp)
+    target_include_directories(flipper_region_test PRIVATE ${avf_src} host/include)
+    target_link_libraries(flipper_region_test PRIVATE qilin_warnings)
+    add_test(NAME flipper_region_test COMMAND flipper_region_test)
     # The player's own files, damaged or made up (runtime/tests/fuzz.hpp): saves, licence cards, settings, the sealed cache.
     add_executable(flipper_files_fuzz_test flipper/tests/files_fuzz_test.cpp ${avf_src}/card.cpp ${avf_src}/later.cpp
                    ${avf_src}/save_history.cpp ${avf_src}/settings.cpp ${avf_src}/triforce/card_reader.cpp host/src/cache_file.cpp)

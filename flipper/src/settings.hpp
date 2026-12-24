@@ -22,8 +22,10 @@
 namespace avf {
 
 inline constexpr unsigned kPlayers = 4;  // the GameCube's controller ports
-// [console] language's names, by the OS's code (OSGetLanguage).
+// [display] menu_language's names (menu_text.hpp's languages).
 inline constexpr std::array<const char*, 5> kLanguageNames = {"english", "german", "french", "spanish", "italian"};
+// [console] language's names, by the OS's code (OSGetLanguage).
+inline constexpr std::array<const char*, 6> kGameLanguages = {"english", "german", "french", "spanish", "italian", "dutch"};
 
 // The GameCube controller's controls, in the menu's order. L and R are the
 // analogue triggers (with the click at their end); the stick and C-stick
@@ -161,7 +163,7 @@ struct Settings {
     std::string gpu;                  // the graphics device's name (empty: the best one)
     unsigned menu_language = 0;       // the settings menu's own words: 0 the system's language, else 1 + its place in kLanguageNames
     bool performance_overlay = false; // frame rate, 1% and 0.1% lows and frame times in a corner (F3 switches it)
-    bool match_refresh = true;        // fullscreen: a refresh that's a multiple of 60 Hz when the desktop's isn't
+    bool match_refresh = true;        // fullscreen: a refresh that's a multiple of 60 Hz (PAL: 50) when the desktop's isn't
     bool variable_refresh = false;    // a G-Sync/FreeSync/VRR display: no mode switch, no locking to the refresh
     bool texture_dump = false;        // texture packs: every texture the game draws saved to textures/dump in the data folder
     bool texture_load = true;         // ... the replacements in textures/load drawn in their place
@@ -190,7 +192,7 @@ struct Settings {
     // [console]: what the game reads as the GameCube's own settings (its SRAM). The os layer
     // answers OSGetLanguage, OSGetSoundMode, OSGetProgressiveMode and OSGetEuRgb60Mode from these;
     // component_cable is the console's hardware, not SRAM (VIGetDTVStatus).
-    unsigned language = 0;            // OS_LANG_*: 0 English to 4 Italian (kLanguageNames); a disc without it reads its own
+    unsigned language = 0;            // OS_LANG_*: 0 English to 5 Dutch (kGameLanguages); a disc without it reads its own
     unsigned sound = 1;               // OSGetSoundMode: 0 mono, 1 stereo
     bool eu_rgb60 = false;            // OSGetEuRgb60Mode ("pal60"): a PAL disc's 60 Hz; NTSC discs ignore it
 };

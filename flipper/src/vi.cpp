@@ -7,11 +7,15 @@
 // (480p), which is what it always is here: the game's question about it is
 // answered yes at start-up, unasked (ask_progressive, below). PAL (the
 // European release, found by shape): 50 fields a second (PAL 576i, TV format
-// 1), or EuRGB60's 59.94 (TV format 5), as the game configures it.
+// 1), or EuRGB60's 59.94 (TV format 5), as the game configures it. The frame
+// buffer's lines (528 at most) fill the picture in every mode: a game whose
+// PAL picture leaves lines of the 574 black, as many from NTSC consoles do, is
+// shown without those bars, in the shape it has with 60 Hz.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <string_view>
 #include <vector>
 #include <atomic>
@@ -26,18 +30,19 @@
 #include "video.hpp"
 #include "os.hpp"
 #include "threads.hpp"
+#include "tv.hpp"
 #include "texture.hpp"
 
 namespace avf {
 namespace rt = qilin::rt;
 using rt::Cpu;
 
-void set_pal50(bool on);  // (below: the field rate of a PAL console showing PAL)
+void show_mode(uint32_t tv);  // (below: the field rate of the mode shown)
 
 namespace {
 std::atomic<bool> g_stuck_report{false};  // request_stuck_report: at the next retrace
 
-constexpr uint64_t kRetraceTicks = kTimerHz * 1001 / 60000;  // 59.94 Hz until the main thread matches it to the display
+constexpr uint64_t kRetraceTicks = tv::field_ticks(false, kTimerHz);  // 59.94 Hz until the main thread matches it to the display
 // The retrace period in time-base ticks: set by the main thread, read by the game's.
 std::atomic<uint64_t> g_period{kRetraceTicks};
 constexpr uint32_t kRetraceQueue = 0x00000100u;  // threads in VIWaitForRetrace (a key of our own)
@@ -230,8 +235,8 @@ void poll_retrace() {
             if (g_retraces % 300 == 0) report();
             if (g_pre_cb) guest_callback(c, g_pre_cb, g_retraces, 0);
             if (g_flush_pending) {
-                if (g_flushed.tv != g_shown.tv) set_pal50(g_flushed.tv == 1);  // the field rate changes with the mode shown
                 g_shown = g_flushed, g_flush_pending = false;
+                show_mode(g_shown.tv);  // the field rate changes with the mode shown
             }
             show_frame(g_shown.black ? 0 : g_shown.fb, g_shown.width, g_shown.height);
             if (g_post_cb) guest_callback(c, g_post_cb, g_retraces, 0);
@@ -242,6 +247,9 @@ void poll_retrace() {
 
 void VIInit(Cpu&) {
     if (g_next_retrace) return;
+    // Until the game configures one, the console's own mode: a European one starts with PAL's 50 fields.
+    g_set.tv = g_flushed.tv = g_shown.tv = build::current().video == qilin::Video::Pal ? tv::kPal : tv::kNtsc;
+    show_mode(g_shown.tv);
     g_next_retrace = time_base() + g_period.load(std::memory_order_relaxed);
     add_timer_source(poll_retrace, [] { return g_next_retrace; }, true);  // it paces the frames
 }
@@ -272,16 +280,12 @@ void VIWaitForRetrace(Cpu& c) {
 // a PAL one 1 (PAL, 50 Hz) and 5 (EuRGB60).
 void VIConfigure(Cpu& c) {
     const uint32_t mode = c.r[3], tv = rt::peek32(mode), format = tv >> 2;
-    if (build::current().video == qilin::Video::Ntsc) {
-        if (format != 0 && !(format == 6 && build::current().triforce()))
-            rt::fatal(&c, "VIConfigure for TV format %u: this is an NTSC console (0)", format);
-    } else if (format != 1 && format != 5) {
-        rt::fatal(&c, "VIConfigure for TV format %u: this is a PAL console (1, or 5 for EuRGB60)", format);
-    }
+    if (const std::string why = tv::refused(tv, build::current().video == qilin::Video::Pal, build::current().triforce()); !why.empty())
+        rt::fatal(&c, "VIConfigure: %s", why.c_str());
     g_set.width = rt::peek16(mode + 4);
     g_set.height = rt::peek16(mode + 8);
-    g_set.progressive = (tv & 3) == 2;
-    g_set.tv = format == 6 ? 0 : format;  // (VIGetTvFormat says NTSC for the arcade board's too: 801977B0)
+    g_set.progressive = (tv & 3) == tv::kProgressive;
+    g_set.tv = format == tv::kArcade ? tv::kNtsc : format;  // (VIGetTvFormat says NTSC for the arcade board's too: 801977B0)
 }
 void VIFlush(Cpu&) {
     g_flushed = g_set;
@@ -308,14 +312,16 @@ void VIGetNextField(Cpu& c) { c.r[3] = (g_retraces & 1) ^ 1; }
 void VIGetCurrentLine(Cpu& c) {
     const uint64_t period = g_period.load(std::memory_order_relaxed), now = time_base();
     const uint64_t since = g_next_retrace > now ? period - std::min(period, g_next_retrace - now) : period - 1;
-    const uint64_t half_lines = g_shown.progressive ? 1050 : g_shown.tv == 1 ? 625 : 525;  // (PAL: 625 lines, 312.5 a field)
-    c.r[3] = static_cast<uint32_t>(since * half_lines / period / 2);
+    c.r[3] = tv::line_at(since, period, g_shown.tv, g_shown.progressive);
 }
 // VI_NTSC 0, VI_PAL 1, VI_EURGB60 5: the mode last configured, else the console's own.
 void VIGetTvFormat(Cpu& c) {
-    c.r[3] = g_set.width ? g_set.tv : build::current().video == qilin::Video::Pal ? 1u : 0u;
+    c.r[3] = g_set.width ? g_set.tv : build::current().video == qilin::Video::Pal ? tv::kPal : tv::kNtsc;
 }
-void VIGetDTVStatus(Cpu& c) { c.r[3] = g_component_cable.load(std::memory_order_relaxed); }
+// (A European console has no component cable, nor progressive scan.)
+void VIGetDTVStatus(Cpu& c) {
+    c.r[3] = build::current().video == qilin::Video::Ntsc && g_component_cable.load(std::memory_order_relaxed);
+}
 
 // The game's "ask about progressive scan?" (8000F59C, the plan's wrap; called once at start-up,
 // from 8000F0F8): true with a component cable in and SRAM's progressive flag on or B held on the
@@ -363,15 +369,15 @@ uint32_t frame_count() { return g_frames_seen.load(std::memory_order_relaxed); }
 namespace {
 std::atomic<double> g_base_period{double(kRetraceTicks)};  // the rate's period, before set_retrace_speed
 std::atomic<double> g_speed{1.0};
-std::atomic<bool> g_pal50{false};  // a PAL console showing PAL (50 Hz): its own rate, whatever the display's
 void apply_period() {
-    const double base = g_pal50.load(std::memory_order_relaxed) ? double(kTimerHz) / 50.0 : g_base_period.load(std::memory_order_relaxed);
+    const double base = g_base_period.load(std::memory_order_relaxed);
     g_period.store(uint64_t(base / g_speed.load(std::memory_order_relaxed) + 0.5), std::memory_order_relaxed);
 }
 }  // namespace
 
-void set_retrace_rate(uint32_t num, uint32_t den) {
-    if (num == 0 || den == 0) num = 60000, den = 1001;  // the console's own
+void set_retrace_rate(uint32_t num, uint32_t den, bool at50) {
+    if (at50 != at_50()) return;
+    if (num == 0 || den == 0) num = at50 ? 50 : 60000, den = at50 ? 1 : 1001;  // the console's own
     g_base_period.store(double(kTimerHz) * double(den) / double(num), std::memory_order_relaxed);
     apply_period();
 }
@@ -379,9 +385,12 @@ uint64_t next_retrace_ns() {
     const uint64_t t = g_next_retrace_seen.load(std::memory_order_relaxed);
     return t ? steady_ns_at(t) : 0;
 }
-void set_pal50(bool on) {
-    if (g_pal50.exchange(on, std::memory_order_relaxed) == on) return;
+void show_mode(uint32_t tv) {
+    const bool on = tv::at_50(tv);
+    if (g_at_50.exchange(on, std::memory_order_relaxed) == on) return;
     rt::log("VI: %s", on ? "PAL, 50 fields a second" : "60 fields a second (59.94)");
+    // The mode's own rate, until the main thread has matched it to the display (within a second).
+    g_base_period.store(double(tv::field_ticks(on, kTimerHz)), std::memory_order_relaxed);
     apply_period();
 }
 void set_retrace_speed(double speed) {

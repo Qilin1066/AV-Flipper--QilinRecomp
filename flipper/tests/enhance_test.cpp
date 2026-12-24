@@ -14,6 +14,13 @@
 #include <memory>
 #include <string>
 #include <vector>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#endif
 
 #include "enhance.hpp"
 #include "gx.hpp"
@@ -1185,6 +1192,91 @@ void test_rgba8_tiles() {
 
 }  // namespace
 
+// The vertex decoders (recorder.cpp's check: the one a primitive gets, the general one and the
+// reference give the same bytes, or the program ends), on random numbers of every bit pattern: the
+// layouts the games use inline, then any other. The commands end where readable memory ends, and
+// each indexed array's last element where the main memory does.
+void test_decoders() {
+    constexpr size_t kPages = 1u << 16;
+#if defined(_WIN32)
+    auto* const pages = static_cast<uint8_t*>(VirtualAlloc(nullptr, 2 * kPages, MEM_RESERVE, PAGE_NOACCESS));
+    const bool have = pages && VirtualAlloc(pages, kPages, MEM_COMMIT, PAGE_READWRITE);
+#else
+    void* const got = mmap(nullptr, 2 * kPages, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    auto* const pages = got == MAP_FAILED ? nullptr : static_cast<uint8_t*>(got);
+    const bool have = pages && mprotect(pages, kPages, PROT_READ | PROT_WRITE) == 0;
+#endif
+    check(have, "memory that ends where it should");
+    if (!have) return;
+    uint32_t seed = 0x2545F491u;
+    const auto random = [&](uint32_t below) {
+        seed ^= seed << 13, seed ^= seed >> 17, seed ^= seed << 5;
+        return uint32_t((uint64_t{seed} * below) >> 32);
+    };
+    uint8_t* const memory = rt::guest_ptr(0x80000000u);
+    for (uint32_t i = 0; i < 0x4000; ++i) memory[gx::kMem1Size - 1 - i] = uint8_t(random(256));
+    Gx g;
+    g.setup();
+    gx::check_decoding(true);
+    const auto size_of = [](uint32_t fmt) { return fmt <= 1 ? 1u : fmt <= 3 ? 2u : 4u; };
+    static constexpr uint32_t kColorSize[6] = {2, 3, 4, 2, 3, 4};
+    for (uint32_t round = 0; round < 6000; ++round) {
+        const bool games = round % 2 == 0, tangents = round >= 5000;  // (tangents last: once sent, every vertex has them)
+        uint32_t lo = 0, hi = 0, a = 0, b = 0, c = 0, bytes = 0;
+        const uint32_t format = random(2) ? 4 : 3, colours = games ? random(2) : random(4), uvs = games ? random(4) : random(9);
+        const auto how = [&] { return games ? 1u : 1u + random(3); };
+        // An attribute's bytes in the commands, its array set up when it has one.
+        const auto put = [&](uint32_t kind, uint32_t array, uint32_t element) {
+            bytes += kind == 1 ? element : kind - 1;
+            const uint32_t stride = random(41);  // (odd ones too, and 0)
+            g.CP(0xA0 + array, gx::kMem1Size - element - stride * 255), g.CP(0xB0 + array, stride);
+        };
+        lo |= random(4) == 0, bytes += lo & 1;
+        if (!games && random(4) == 0) lo |= 2u << random(8), ++bytes;
+        const uint32_t pos_fmt = games ? format : random(5), nrm_fmt = games ? format : random(5);
+        const bool three = games || random(2), nbt = tangents && random(2);
+        uint32_t h = how();
+        lo |= h << 9, a |= uint32_t(three) | (pos_fmt << 1) | (random(32) << 4), put(h, 0, size_of(pos_fmt) * (three ? 3 : 2));
+        if (random(8)) h = how(), lo |= h << 11, a |= (nrm_fmt << 10) | (uint32_t(nbt) << 9), put(h, 1, size_of(nrm_fmt) * (nbt ? 9 : 3));
+        for (uint32_t i = 0; i < 2; ++i)
+            if (colours >> i & 1) {
+                const uint32_t fmt = games ? 5 : random(6);
+                h = how(), lo |= h << (13 + 2 * i), a |= fmt << (14 + 4 * i), put(h, 2 + i, kColorSize[fmt]);
+            }
+        a |= random(2) << 30;
+        for (uint32_t i = 0; i < uvs; ++i) {
+            const uint32_t two = games || random(2), fmt = games ? format : random(5), word = two | (fmt << 1), shift = random(32);
+            h = how(), hi |= h << (2 * i), put(h, 4 + i, size_of(fmt) * (two ? 2 : 1));
+            if (i == 0) a |= (word << 21) | (shift << 25);
+            else if (i < 4) b |= (word | (shift << 4)) << (9 * (i - 1));
+            else if (i == 4) b |= word << 27, c |= shift;
+            else c |= (word | (shift << 4)) << (5 + 9 * (i - 5));
+        }
+        g.CP(0x50, lo), g.CP(0x60, hi), g.CP(0x70, a), g.CP(0x80, b), g.CP(0x90, c), g.CP(0x30, random(1u << 30)), g.CP(0x40, random(1u << 24));
+        const uint32_t count = 1 + random(40), length = count * bytes;
+        // (16-bit indices reach 255: their high bytes are 0. An index's place is found by going through the attributes.)
+        uint8_t* const data = pages + kPages - length;
+        for (uint32_t i = 0; i < length; ++i) data[i] = uint8_t(random(256));
+        for (uint32_t v = 0; v < count; ++v) {
+            uint8_t* p = data + size_t{v} * bytes + (lo & 1);
+            for (uint32_t i = 0; i < 8; ++i) p += (lo >> (1 + i)) & 1;
+            const auto skip = [&](uint32_t kind, uint32_t element) {
+                if (kind == 3) *p = 0;
+                p += kind == 0 ? 0 : kind == 1 ? element : kind - 1;
+            };
+            skip((lo >> 9) & 3, size_of(pos_fmt) * (three ? 3 : 2)), skip((lo >> 11) & 3, size_of(nrm_fmt) * (nbt ? 9 : 3));
+            for (uint32_t i = 0; i < 2; ++i) skip((lo >> (13 + 2 * i)) & 3, kColorSize[(a >> (14 + 4 * i)) & 7]);
+            for (uint32_t i = 0; i < uvs; ++i) {
+                const uint32_t word = i == 0 ? a >> 21 : i < 5 ? b >> (9 * (i - 1)) : c >> (5 + 9 * (i - 5));
+                skip((hi >> (2 * i)) & 3, size_of((word >> 1) & 7) * (word & 1 ? 2 : 1));
+            }
+        }
+        gx::record_primitive(g.regs(), 0xB8, data, count);
+        if (round % 500 == 499) g.end();
+    }
+    gx::check_decoding(false);
+}
+
 int main() {
     qilin::set_running_build(qilin::pinned_build());  // (the places of GEZE8P, the build these tests are written for: builds.cpp)
     test_rgba8_tiles();
@@ -1201,6 +1293,7 @@ int main() {
     test_aspects();
     test_partial_matrix();
     test_texture_expiry();
+    test_decoders();
     if (g_failures) {
         std::printf("enhance_test: %d check(s) failed\n", g_failures);
         return 1;

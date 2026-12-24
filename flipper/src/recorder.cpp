@@ -52,7 +52,7 @@ bool env_set(const char* name) {
     const char* e = std::getenv(name);
     return e && *e && *e != '0';
 }
-const bool g_check_decode = env_set("AVF_CHECK_DECODE");  // the fast decoders and incremental states checked
+bool g_check_decode = env_set("AVF_CHECK_DECODE");  // the fast decoders and incremental states checked
 const bool g_force_full = env_set("AVF_FULL_VERTICES");   // always the full vertex layout (tests both)
 const bool g_join_on = [] { const char* e = std::getenv("AVF_JOIN"); return !(e && *e == '0'); }();  // AVF_JOIN=0: a draw a primitive
 
@@ -829,6 +829,24 @@ constexpr Fused kFused[] = {
     fused<P(kDirect, kF32, 3), N(kDirect, kF32)>(),
     fused<P(kDirect, kF32, 2), C(0, kDirect, kRGBA8), U(0, kDirect, kF32, 2)>(),
     fused<PM, P(kDirect, kF32, 3), C(0, kDirect, kRGBA8), U(0, kDirect, kF32, 2)>(),
+    // The models of F-Zero GX and AX and of both Super Monkey Ball games: everything inline in the display list.
+    fused<P(kDirect, kF32, 3)>(),
+    fused<P(kDirect, kS16, 3), N(kDirect, kS16)>(),
+    fused<P(kDirect, kS16, 3), N(kDirect, kS16), U(0, kDirect, kS16, 2)>(),
+    fused<P(kDirect, kS16, 3), N(kDirect, kS16), U(0, kDirect, kS16, 2), U(1, kDirect, kS16, 2)>(),
+    fused<P(kDirect, kS16, 3), N(kDirect, kS16), U(0, kDirect, kS16, 2), U(1, kDirect, kS16, 2), U(2, kDirect, kS16, 2)>(),
+    fused<P(kDirect, kS16, 3), N(kDirect, kS16), C(0, kDirect, kRGBA8), U(0, kDirect, kS16, 2)>(),
+    fused<P(kDirect, kS16, 3), N(kDirect, kS16), C(0, kDirect, kRGBA8), U(0, kDirect, kS16, 2), U(1, kDirect, kS16, 2)>(),
+    fused<P(kDirect, kF32, 3), N(kDirect, kF32), U(0, kDirect, kF32, 2)>(),
+    fused<P(kDirect, kF32, 3), N(kDirect, kF32), U(0, kDirect, kF32, 2), U(1, kDirect, kF32, 2)>(),
+    fused<P(kDirect, kF32, 3), N(kDirect, kF32), U(0, kDirect, kF32, 2), U(1, kDirect, kF32, 2), U(2, kDirect, kF32, 2)>(),
+    fused<P(kDirect, kF32, 3), N(kDirect, kF32), C(0, kDirect, kRGBA8), U(0, kDirect, kF32, 2)>(),
+    fused<P(kDirect, kF32, 3), N(kDirect, kF32), C(0, kDirect, kRGBA8), U(0, kDirect, kF32, 2), U(1, kDirect, kF32, 2)>(),
+    fused<P(kDirect, kF32, 3), N(kDirect, kF32), C(0, kDirect, kRGBA8), U(0, kDirect, kF32, 2), U(1, kDirect, kF32, 2), U(2, kDirect, kF32, 2)>(),
+    fused<PM, P(kDirect, kS16, 3), N(kDirect, kS16)>(),
+    fused<PM, P(kDirect, kS16, 3), N(kDirect, kS16), U(0, kDirect, kS16, 2)>(),
+    fused<PM, P(kDirect, kS16, 3), N(kDirect, kS16), C(0, kDirect, kRGBA8), U(0, kDirect, kS16, 2)>(),
+    fused<PM, P(kDirect, kF32, 3), N(kDirect, kF32), U(0, kDirect, kF32, 2)>(),
 };
 // The plan's steps as Attrs (the fields that don't apply to a kind zeroed).
 void attrs_of(const Plan& pl, Attr* attrs) {
@@ -899,8 +917,8 @@ size_t decode_best(const Registers& r, const Format& f, const Plan& pl, const ui
     }
 }
 
-// decode_best, and with AVF_CHECK_DECODE=1 checked against
-// decode_vertex vertex by vertex (byte for byte, the last normals too): a
+// decode_best, and with AVF_CHECK_DECODE=1 checked against decode_vertex vertex by vertex
+// and against decode_columns (byte for byte, the last normals too): a
 // fatal error at the first difference. For tests and after changing either.
 template <class V>
 size_t decode_checked(const Registers& r, const Format& f, const Plan& pl, const uint8_t* data, uint32_t count, V* out) {
@@ -918,6 +936,12 @@ size_t decode_checked(const Registers& r, const Format& f, const Plan& pl, const
     for (uint32_t i = 0; i < count; ++i) ref_used += decode_vertex(r, f, pl, data + ref_used, ref[i]);
     if (ref_used != used) rt::fatal(nullptr, "AVF_CHECK_DECODE: %llu bytes by columns, %llu by vertex",
                                     static_cast<unsigned long long>(used), static_cast<unsigned long long>(ref_used));
+    {
+        std::vector<Ref> columns(count);
+        std::memcpy(g_last_normal, last[0], 12), std::memcpy(g_last_tangent, last[1], 12), std::memcpy(g_last_binormal, last[2], 12);
+        if (decode_columns(r, f, pl, data, count, columns.data()) != used || std::memcmp(columns.data(), ref.data(), count * sizeof(Ref)) != 0)
+            rt::fatal(nullptr, "AVF_CHECK_DECODE: the general decoder differs");
+    }
     for (uint32_t i = 0; i < count; ++i) {
         if constexpr (std::is_same_v<V, GroundVertex>) {
             const Draw::Constants c = ground_constants(pl);
@@ -1591,6 +1615,7 @@ struct Layout {
 };
 static std::vector<Layout> g_layouts;
 static bool g_capture_next = false;
+void check_decoding(bool on) { g_check_decode = on; }
 void mark_captured_frame() { g_capture_next = true; }
 static uint32_t g_primitive_serial = 0;
 void set_primitive_serial(uint32_t n) { g_primitive_serial = n; }

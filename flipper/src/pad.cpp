@@ -25,6 +25,8 @@
 #include "later.hpp"
 #include "latency.hpp"
 #include "os.hpp"
+#include "tv.hpp"
+#include "video.hpp"
 #if defined(QILIN_ANDROID)
 #include "android_touch.hpp"
 #endif
@@ -253,8 +255,8 @@ bool g_sampling_source = false, g_sampling_posted = false;
 // Use uniform spacing across the nominal field.
 void update_sampling_period(bool restart) {
     if (!g_steering_sampling) return;
-    constexpr uint8_t ntsc_polls[] = {2, 19, 9, 6, 5, 4, 3, 3, 3, 2, 2, 2};
-    const uint64_t period = kTimerHz * 1001 / (60000 * ntsc_polls[g_sample_rate]);  // (the games are NTSC)
+    const bool pal = at_50();
+    const uint64_t period = tv::field_ticks(pal, kTimerHz) / tv::wheel_polls(g_sample_rate, pal);
     if (!restart && period == g_sampling_period) return;
     g_sampling_period = period;
     g_next_sampling = time_base() + period;

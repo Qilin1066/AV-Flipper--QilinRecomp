@@ -20,7 +20,8 @@
 namespace avf {
 
 // What the SDKs the games link lay out or start differently (all else the natives touch is at
-// the same offsets in the four: the code of each was compared). One row per build, in os.cpp.
+// the same offsets in the four: the code of each was compared). One row for each of those builds, in
+// os.cpp; another's are read from its own code (sdk_of_code).
 struct SdkFacts {
     std::string_view disc_id;
     uint32_t thread_size;     // an OSThread, in bytes: what OSCreateThread may write
@@ -29,7 +30,9 @@ struct SdkFacts {
     // DVDInit itself), or clears the arena and starts it.
     bool init_starts_drive;
 };
-const SdkFacts& sdk();  // the running build's; stops for a build without a row
+const SdkFacts& sdk();  // the running build's
+// The same three read from the running build's program in memory: what sdk() goes by without a row.
+SdkFacts sdk_of_code();
 
 // Run just before the program ends without destructors (the game leaving,
 // a reset, the window closing): main.cpp saves the pipeline cache there.

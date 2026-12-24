@@ -953,12 +953,13 @@ void Menu::draw_frame_times() {
         // display shows each one more than once, with less wait before it's seen.
         const double hz = avf::g_display_hz.load(std::memory_order_relaxed);
         if (hz > 0) {
-            const host::RetraceRate r = host::retrace_rate(uint32_t(std::lround(hz * 1000.0)), 1000, s_.vsync, s_.variable_refresh);
+            const host::RetraceRate r = host::retrace_rate(uint32_t(std::lround(hz * 1000.0)), 1000, s_.vsync, s_.variable_refresh, at_50());
             // (With pictures between frames the refreshes between show those, not the frame again.)
-            const bool between = interp::between_frames() && (interp::unlimited() || interp::custom() || hz > 60.5);
+            const bool between = interp::between_frames() && (interp::unlimited() || interp::custom() || faster_than_game(hz));
             if (between) ImGui::Text("display %.0f Hz: pictures between the game's frames", hz);
             else if (r.locked && r.every >= 2) ImGui::Text("display %.0f Hz: each frame shown %u times", hz, r.every);
-            else if (!r.locked && s_.vsync && !s_.variable_refresh) ImGui::Text("display %.1f Hz: not a multiple of 59.94 (uneven)", hz);
+            else if (!r.locked && s_.vsync && !s_.variable_refresh)
+                ImGui::Text(at_50() ? "display %.1f Hz: not a multiple of 50 (uneven)" : "display %.1f Hz: not a multiple of 59.94 (uneven)", hz);
             else ImGui::Text("display %.0f Hz", hz);
         }
         const std::vector<float> recent = t.recent(240);
@@ -1358,7 +1359,7 @@ void Menu::controls_page() {
     percent("Rumble strength", s_.rumble_strength, 0, 100);
     display_.set_input_thresholds(s_.stick_threshold, s_.trigger_threshold);
 
-    if (game().motion_steers) motion_section();
+    if (game().motion_steers && build::hand_described()) motion_section();
     if (std::string_view(game().exe).starts_with("fzero")) wheel_section();
 
     ImGui::SeparatorText("The GameCube controller's controls");
@@ -1631,7 +1632,8 @@ void Menu::display_page() {
         explain("(off while the frame rate is Unlimited)");
     }
     {
-        static constexpr const char* kRates[] = {"60 (original)", "60", "The display's refresh rate", "Unlimited", "A number of my own"};
+        // (A European disc's 50 Hz: 60 is then a rate with pictures between, as main.cpp has it.)
+        const char* const kRates[] = {at_50() ? "50 (original)" : "60 (original)", "60", "The display's refresh rate", "Unlimited", "A number of my own"};
         const bool can = enhance::frame_rate_supported();
         int rate = int(s_.frame_rate);
         ImGui::BeginDisabled(!can);
@@ -1660,16 +1662,24 @@ void Menu::display_page() {
         // (The display's rate on a display no faster than the game: nothing is put between, as main.cpp has
         // it, and the interpolation delay does nothing; said, rather than promising pictures between.)
         const double display_hz = g_display_hz.load(std::memory_order_relaxed);
-        const bool display_slow = display_hz > 0 && display_hz <= 60.5;
+        const bool display_slow = display_hz > 0 && !faster_than_game(display_hz);
+        const bool sixty = s_.frame_rate == FrameRate::sixty && at_50();
+        const unsigned own = game_rate(), late = tick_ms();
+        char note[320];
+        const auto with_rate = [&](const char* format) {
+            std::snprintf(note, sizeof note, format, own, late);
+            return static_cast<const char*>(note);
+        };
         ImGui::TextDisabled("%s", !can ? kNeedsFrameRate
                                   : s_.frame_rate == FrameRate::display && display_slow
                                       ? "(this display refreshes no faster than the game draws: each of its frames as it comes, nothing between)"
                                   : s_.frame_rate == FrameRate::display
-                                      ? "(pictures drawn between the game's 60 frames, one for each refresh of a faster display; one frame, 17 ms, later)"
+                                      ? with_rate("(pictures drawn between the game's %u frames, one for each refresh of a faster display; one frame, %u ms, later)")
                                   : s_.frame_rate == FrameRate::unlimited
-                                      ? "(pictures between the game's 60 frames as fast as they draw, without vsync; one frame, 17 ms, later)"
-                                  : s_.frame_rate == FrameRate::custom
-                                      ? "(that many pictures a second drawn between the game's 60 frames; one frame, 17 ms, later)"
+                                      ? with_rate("(pictures between the game's %u frames as fast as they draw, without vsync; one frame, %u ms, later)")
+                                  : s_.frame_rate == FrameRate::custom || sixty
+                                      ? with_rate("(that many pictures a second drawn between the game's %u frames; one frame, %u ms, later)")
+                                  : at_50() ? "(each of the game's frames as it comes)"
                                       : "(each of the game's frames as it comes; for this game original and 60 are the same)");
     }
     ImGui::BeginDisabled(!display_.gpu().present_wait);
@@ -1682,7 +1692,8 @@ void Menu::display_page() {
 #if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)  // iPadOS and Android: the display's own refresh, no modes to choose
     ImGui::SeparatorText("Refresh rate");
     const bool was_match = s_.match_refresh, was_vrr = s_.variable_refresh;
-    ImGui::Checkbox("Fullscreen at a multiple of 60 Hz (120 Hz on a 144 Hz monitor)", &s_.match_refresh);
+    ImGui::Checkbox(at_50() ? "Fullscreen at a multiple of 50 Hz (100 Hz on a 144 Hz monitor)"
+                            : "Fullscreen at a multiple of 60 Hz (120 Hz on a 144 Hz monitor)", &s_.match_refresh);
     ImGui::Checkbox("Variable refresh (G-Sync, FreeSync: on in the driver too)", &s_.variable_refresh);
     if ((was_match != s_.match_refresh || was_vrr != s_.variable_refresh) && display_.fullscreen()) {
         display_.set_picture(picture_of(s_));
@@ -1731,8 +1742,8 @@ void Menu::display_page() {
         const unsigned scale = s_.scale ? std::min(s_.scale, 8u) : running_scale_;
         // Pictures between frames turn FSR 3 off: as main.cpp has it, at a display above 60 Hz, unlimited or a number.
         const bool between = enhance::frame_rate_supported() &&
-                             (s_.frame_rate == FrameRate::unlimited || s_.frame_rate == FrameRate::custom ||
-                              (s_.frame_rate == FrameRate::display && g_display_hz.load(std::memory_order_relaxed) > 60.5));
+                             (s_.frame_rate == FrameRate::unlimited || s_.frame_rate == FrameRate::custom || (s_.frame_rate == FrameRate::sixty && at_50()) ||
+                              (s_.frame_rate == FrameRate::display && faster_than_game(g_display_hz.load(std::memory_order_relaxed))));
         if (ImGui::BeginCombo("AMD FSR 3", kFsr3[unsigned(s_.fsr3)])) {
             for (unsigned m = 0; m < 5; ++m) {
                 const unsigned need = fsr3_min_scale(Fsr3(m));
@@ -1752,7 +1763,7 @@ void Menu::display_page() {
         else if (scale < need)
             ImGui::TextDisabled("Raise Render resolution to %ux for FSR 3: until then MSAA is used.", need);
         else if (between)
-            ImGui::TextDisabled("FSR 3 works at the game's own frame rate (60): with pictures between frames, MSAA is used.");
+            ImGui::TextDisabled("FSR 3 works at the game's own frame rate (%u): with pictures between frames, MSAA is used.", game_rate());
         else
             ImGui::TextDisabled("Temporal anti-aliasing of the 3D scene, before the effects and the HUD, in MSAA's place.");
         if (s_.fsr3 != Fsr3::off) {
@@ -2196,12 +2207,12 @@ void Menu::game_page() {
 #endif
     {
         // The disc's languages (builds.hpp).
-        static constexpr const char* kShown[] = {"English", "German", "French", "Spanish", "Italian"};
+        static constexpr const char* kShown[] = {"English", "German", "French", "Spanish", "Italian", "Dutch"};
         const qilin::Build* disc = qilin::running_build();
         const auto offered = [&](unsigned code) { return disc ? disc->offers_language(code) : code == 0; };
-        const unsigned now = s_.language < kLanguageNames.size() && offered(s_.language) ? s_.language : 0;
+        const unsigned now = s_.language < std::size(kShown) && offered(s_.language) ? s_.language : disc ? disc->default_language % unsigned(std::size(kShown)) : 0u;
         if (ImGui::BeginCombo("The game's language (from the next start)", kShown[now])) {
-            for (unsigned code = 0; code < kLanguageNames.size(); ++code)
+            for (unsigned code = 0; code < std::size(kShown); ++code)
                 if (offered(code) && ImGui::Selectable(kShown[code], code == now)) s_.language = code;
             ImGui::EndCombo();
         }
@@ -2213,7 +2224,7 @@ void Menu::game_page() {
     if (ImGui::Combo("Sound", &sound, kSound, 2)) s_.sound = unsigned(sound);
     if (const qilin::Build* disc = qilin::running_build(); disc && disc->video == qilin::Video::Pal)
         ImGui::Checkbox("60 Hz (EuRGB60) rather than 50 Hz", &s_.eu_rgb60);
-    else
+    else if (!disc || !disc->triforce())
         ImGui::TextDisabled("The console reports a component cable: a game that offers progressive scan (480p) can use it.");
 
     cards_section();

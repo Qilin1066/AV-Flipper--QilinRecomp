@@ -1,4 +1,5 @@
 #include "settings.hpp"
+#include "video.hpp"
 
 #include <algorithm>
 #include <array>
@@ -391,6 +392,7 @@ host::Picture picture_of(const Settings& s) {
     p.vsync = s.vsync;
     p.low_latency = s.low_latency;
     p.match_refresh = s.match_refresh;
+    p.at_50 = at_50();
     p.variable_refresh = s.variable_refresh;
     return p;
 }
@@ -707,11 +709,11 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
         }
         if (section == "console") {
             if (name == "language") {
-                // Any of the five: a disc without it reads its own default (os.cpp's set_console).
+                // Any of the six: a disc without it reads its own default (os.cpp's set_console).
                 bool known = false;
-                for (unsigned code = 0; code < kLanguageNames.size(); ++code)
-                    if (v == kLanguageNames[code]) s.language = code, known = true;
-                if (!known) return fail("language is english, german, french, spanish or italian");
+                for (unsigned code = 0; code < kGameLanguages.size(); ++code)
+                    if (v == kGameLanguages[code]) s.language = code, known = true;
+                if (!known) return fail("language is english, german, french, spanish, italian or dutch");
             } else if (name == "pal60") {
                 if (!boolean(s.eu_rgb60)) return false;
             } else if (name == "sound") {
@@ -960,7 +962,8 @@ std::string settings_text(const Settings& s) {
         "# display (pictures drawn between the game's frames, one for each refresh of a faster display),\n"
         "# unlimited (as fast as they draw, without vsync) or a number from 31 to 1000 (that many pictures\n"
         "# between them a second: 120, 144, 240; vsync, if on, still waits for the display). The game itself\n"
-        "# always runs at 59.94; all but the first two show it one frame (17 ms) later.\n"
+        "# always runs at 59.94 (a European disc's 50 Hz at 50: '60' then draws pictures between too); all but the first\n"
+        "# two show it one frame (17 ms) later.\n"
         "frame_rate = " + (s.frame_rate == FrameRate::custom ? std::to_string(s.frame_rate_hz) : std::string(kFrameRates[unsigned(s.frame_rate)])) + "\n"
         "# With pictures between frames: how far behind the game's newest frame they are, 0 to 100 percent of a\n"
         "# frame. 100, all between its two newest (the smoothest; a frame, 17 ms, later); less, sooner, and\n"
@@ -1081,8 +1084,8 @@ std::string settings_text(const Settings& s) {
     t += "\n"
          "[console]\n"
          "# What the game reads as the GameCube's own settings, from the next start.\n"
-         "# language: english, german, french, spanish or italian; a disc without it reads its own.\n"
-         "language = " + std::string(kLanguageNames[s.language < kLanguageNames.size() ? s.language : 0]) + "\n"
+         "# language: english, german, french, spanish, italian or dutch; a disc without it reads its own.\n"
+         "language = " + std::string(kGameLanguages[s.language < kGameLanguages.size() ? s.language : 0]) + "\n"
          "# sound: mono or stereo.\n"
          "sound = " + std::string(s.sound == 0 ? "mono" : "stereo") + "\n"
          "# pal60: a European disc's 60 Hz (EuRGB60) rather than 50 Hz: true or false (the game sets it too).\n"

@@ -35,6 +35,17 @@ inline const qilin::Build& current() {
 // Whether the running build has the place: for what is optional.
 inline bool has(std::string_view place) { return current().address(place) != 0; }
 
+// Whether the running build is one whose own code flipper/games describes beyond the places: the return
+// addresses its hooks tell callers by, and the numbers its modes and scenes have. In any other (another
+// region's release, a later revision) they would be wrong, so what needs them stays off.
+inline bool hand_described() {
+    const qilin::Build* b = qilin::running_build();
+    if (!b || b->revision != 0) return false;
+    for (const std::string_view id : {"GMBE8P", "GM2E8P", "GFZE01", "GFZJ8P"})
+        if (b->disc_id == id) return true;
+    return false;
+}
+
 // The address of a place in the running build; 0 if its program doesn't contain it (not_linked);
 // stops if its description says nothing of it.
 inline uint32_t find(std::string_view place) {

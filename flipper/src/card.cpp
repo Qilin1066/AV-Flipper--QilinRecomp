@@ -48,6 +48,7 @@
 #include "build.hpp"
 #include "boot.hpp"
 #include "card.hpp"
+#include "card_text.hpp"
 #include "held.hpp"
 #include "later.hpp"
 #include "os.hpp"
@@ -1638,12 +1639,6 @@ bool in_card(uint32_t slot, const fs::path& file) {
     std::error_code ec;
     return fs::equivalent(file.parent_path(), card_folder(slot), ec) && !ec;
 }
-// A card file's bytes as text to show: printable ASCII, anything else '?', up to a NUL.
-std::string shown_text(const uint8_t* bytes, size_t most) {
-    std::string out;
-    for (size_t i = 0; i < most && bytes[i]; ++i) out += bytes[i] >= 0x20 && bytes[i] < 0x7F ? static_cast<char>(bytes[i]) : '?';
-    return out;
-}
 }  // namespace
 
 std::vector<CardSave> card_saves(uint32_t slot, std::vector<std::string>* problems) {
@@ -1652,8 +1647,9 @@ std::vector<CardSave> card_saves(uint32_t slot, std::vector<std::string>* proble
     for (const Entry& f : folder_entries(slot, problems)) {
         CardSave s;
         s.file = f.host;
-        s.game = shown_text(f.e.data() + kGame, 6);
-        s.name = shown_text(f.e.data() + kName, kNameLength);
+        const bool shift_jis = writes_shift_jis(f.e.data() + kGame);
+        s.game = card_text(f.e.data() + kGame, 6, false).text;
+        s.name = card_text(f.e.data() + kName, kNameLength, shift_jis).text;
         s.blocks = blocks_of(f);
         s.time = get32(f, kTime);
         s.this_game = own(f, slot);
@@ -1662,7 +1658,7 @@ std::vector<CardSave> card_saves(uint32_t slot, std::vector<std::string>* proble
             uint8_t line[32] = {};
             if (FILE* in = open_file(f.host, "rb")) {
                 if (rt::seek_file(in, static_cast<int64_t>(kEntrySize + at), SEEK_SET) && std::fread(line, 1, sizeof line, in) == sizeof line)
-                    s.comment = shown_text(line, sizeof line);
+                    if (CardText said = card_text(line, sizeof line, shift_jis); said.readable()) s.comment = std::move(said.text);
                 std::fclose(in);
             }
         }

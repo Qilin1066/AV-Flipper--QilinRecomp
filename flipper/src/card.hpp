@@ -49,8 +49,8 @@ void set_disk_space_query(DiskSpaceQuery query);
 struct CardSave {
     std::filesystem::path file;  // its .gci in the card's folder
     std::string game;            // the game and maker codes: GMBE8P
-    std::string name;            // the card file's name, as the game gives it (a byte past ASCII as '?')
-    std::string comment;         // its comment's first line, where it has one
+    std::string name;            // the card file's name, as the game gives it, in UTF-8 (card_text.hpp)
+    std::string comment;         // its comment's first line, where it has one the menu can show
     uint32_t blocks = 0;
     uint32_t time = 0;           // when last written: seconds since 2000-01-01 on the console's calendar
     bool this_game = false;      // the running game's

@@ -9,7 +9,8 @@
 // retraces are run from the display instead: one frame per refresh, or every
 // second, third ... one. Otherwise (75, 144, 165 Hz in a window; no vsync; a
 // variable-refresh display, which follows the game by itself) they run free
-// at the console's own rate.
+// at the console's own rate. A European console showing PAL has 50 fields a
+// second instead: the same, of 50 Hz (100 Hz, 150 Hz, 200 Hz ...).
 #pragma once
 
 #include <cmath>
@@ -25,16 +26,18 @@ struct RetraceRate {
     uint32_t every = 0;                       // locked: one frame per this many refreshes
     double hz() const { return double(num) / double(den); }
 };
+// Whether a refresh is one the console's fields can be run at: 59.64 to 60.3 Hz, or 49.75 to 50.25.
+inline bool near_console(double hz, bool at50) { return at50 ? hz >= 49.75 && hz <= 50.25 : hz >= 59.94 - 0.3 && hz <= 60.0 + 0.3; }
 
 // `refresh_num / refresh_den`: the display's refresh (0: unknown). Locks to
 // refreshes of 59.64 to 60.3 Hz and their multiples up to eight (480 Hz).
-inline RetraceRate retrace_rate(uint32_t refresh_num, uint32_t refresh_den, bool vsync, bool variable_refresh) {
+inline RetraceRate retrace_rate(uint32_t refresh_num, uint32_t refresh_den, bool vsync, bool variable_refresh, bool at50 = false) {
     RetraceRate r;
+    if (at50) r.num = 50, r.den = 1;
     if (!vsync || variable_refresh || refresh_num == 0 || refresh_den == 0) return r;
     const double hz = double(refresh_num) / double(refresh_den);
     for (uint32_t k = 1; k <= 8; ++k) {
-        const double each = hz / k;
-        if (each >= 59.94 - 0.3 && each <= 60.0 + 0.3) {
+        if (near_console(hz / k, at50)) {
             r.num = refresh_num, r.den = refresh_den * k, r.locked = true, r.every = k;
             return r;
         }
@@ -44,9 +47,9 @@ inline RetraceRate retrace_rate(uint32_t refresh_num, uint32_t refresh_den, bool
 
 // Whether a mode's refresh shows the console's frames evenly (fullscreen
 // picks such a mode where the desktop's isn't one).
-inline bool even_refresh(double hz) {
+inline bool even_refresh(double hz, bool at50 = false) {
     for (int k = 1; k <= 8; ++k)
-        if (hz / k >= 59.94 - 0.3 && hz / k <= 60.0 + 0.3) return true;
+        if (near_console(hz / k, at50)) return true;
     return false;
 }
 

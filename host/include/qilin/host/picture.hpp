@@ -32,6 +32,7 @@ struct Picture {
     // (75, 144, 165 Hz): switch to the highest mode at the same resolution
     // that is (120 Hz on a 144 Hz monitor), so every frame is shown alike.
     bool match_refresh = true;
+    bool at_50 = false;  // the game draws 50 frames a second (PAL): multiples of 50 Hz, then
     // A G-Sync, FreeSync or VRR display with it on in the driver: no mode
     // switch and no locking to the refresh; the display follows the game's
     // own rate. (No program can see the driver's setting, so it's a switch.)

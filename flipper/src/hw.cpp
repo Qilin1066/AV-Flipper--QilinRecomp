@@ -62,7 +62,7 @@ static void mi_write(Cpu& c, uint32_t a, uint32_t v, unsigned size) {
 static uint32_t vi_read(Cpu& c, uint32_t a, unsigned size) {
     if (size == 2 && a == 0xCC00206Eu) {
         const qilin::Build* b = qilin::running_build();
-        return (g_component_cable.load(std::memory_order_relaxed) ? 1u : 0u) | (b && b->japanese ? 2u : 0u);
+        return (g_component_cable.load(std::memory_order_relaxed) && !(b && b->video == qilin::Video::Pal) ? 1u : 0u) | (b && b->japanese ? 2u : 0u);
     }
     rt::fatal(&c, "load of %u bytes from the video interface's register %08X (VI is replaced)", size, a);
 }

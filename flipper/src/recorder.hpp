@@ -23,6 +23,7 @@ void record_primitive(const Registers& r, uint8_t opcode, const uint8_t* data, u
 // State changed (all of it, as far as the recorder knows, the CP's registers
 // too): the next draw snapshots it again.
 void state_changed();
+void check_decoding(bool on);  // AVF_CHECK_DECODE from now on, or not (tests)
 // A CP register changed (vertex descriptors, attribute tables, array bases
 // and strides, matrix indices): the next primitive reads its format again.
 void cp_changed();

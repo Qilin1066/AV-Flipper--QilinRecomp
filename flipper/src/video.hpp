@@ -2,6 +2,7 @@
 // retrace; the main thread shows the newest.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
@@ -33,13 +34,26 @@ uint32_t frame_count();
 // drive's state go to the log, from the game's own thread where they can be read.
 void request_stuck_report();
 
+// Whether the mode shown is PAL's, with 50 fields a second, and so the game's own rate: only a European
+// build's (vi.cpp sets it as the mode changes; EuRGB60 is 59.94, as NTSC). Any thread.
+inline std::atomic<bool> g_at_50{false};
+inline bool at_50() { return g_at_50.load(std::memory_order_relaxed); }
+inline double game_hz() { return at_50() ? 50.0 : 60000.0 / 1001.0; }
+inline double tick_ns() { return 1e9 / game_hz(); }
+// The rate as a player says it, 60 or 50, and one frame in whole milliseconds.
+inline unsigned game_rate() { return at_50() ? 50 : 60; }
+inline unsigned tick_ms() { return at_50() ? 20 : 17; }
+// Whether a refresh is faster than the game draws, so that pictures between its frames can be seen.
+inline bool faster_than_game(double hz) { return hz > double(game_rate()) + 0.5; }
+
 // From the main thread: the retrace rate, num/den Hz (the NTSC console's
 // 60000/1001 until set). Set to the display's own refresh when that is within
 // half a percent of 60 Hz (or of a multiple of it), the game's frames then
 // land one per refresh (or every second one...) instead of drifting against
 // it, which repeats or drops a frame every few seconds. 0 for either: back to
-// the console's own 59.94 Hz.
-void set_retrace_rate(uint32_t num, uint32_t den);
+// the console's own 59.94 Hz. With PAL's 50 the same, of 50 Hz. `at50`: which of the two it is for; one
+// for the other, the mode having changed meanwhile, is dropped.
+void set_retrace_rate(uint32_t num, uint32_t den, bool at50);
 // From the main thread: run the retraces this much faster (or slower, below 1;
 // held within 1%), on top of the rate: vblank steering nudges the phase with it.
 void set_retrace_speed(double speed);

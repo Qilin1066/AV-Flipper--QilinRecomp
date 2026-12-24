@@ -302,6 +302,8 @@ constexpr Place kGfzj8pPlaces[] = {
     // The page table's set-up at start-up (F-Zero GX has the same): with 24 MB it maps nothing, but it takes
     // 256 KB off the arena's top for the table and sets the variables at 80443A48-80443A5E.
     {"game_PageTableInit", 0x800863D0u, true},
+    {"game_PageTableWords", 0x80443A48u, false, "game_PageTableInit"},  // what the table is, word after word
+    {"game_MemoryFlags", 0x80444758u, false, "game_PageTableInit"},
     // dolphin/gx and dolphin/mtx
     {"GXLoadPosMtxImm", 0x801ACC44u, true},
     {"C_MTXLightPerspective", 0x8019229Cu, true},

@@ -3,6 +3,7 @@
 // Matrices are three rows of four (GX's Mtx), a point's rotation and scale in
 // the left 3x3 and its translation in the last column.
 #include "interp.hpp"
+#include "video.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1230,7 +1231,6 @@ namespace {
 std::atomic<uint8_t> g_rate{uint8_t(FrameRate::original)};
 std::atomic<double> g_display_hz{0.0};
 std::atomic<double> g_delay{1.0};  // set_delay
-constexpr double kTickNs = 1e9 * 1.001 / 60.0;  // the game's tick: NTSC's 59.94 a second
 }  // namespace
 
 // Offered wherever the tagged loader is in (mtxtag.cpp: the camera's view, 93-99% of a stage
@@ -1250,13 +1250,13 @@ bool unlimited() { return supported() && FrameRate(g_rate.load(std::memory_order
 bool custom() { return supported() && FrameRate(g_rate.load(std::memory_order_relaxed)) == FrameRate::custom; }
 void set_delay(double delay) { g_delay.store(std::clamp(delay, 0.0, 1.0), std::memory_order_relaxed); }
 double phase(uint64_t arrived_ns, uint64_t now_ns) {
-    double p = now_ns > arrived_ns ? double(now_ns - arrived_ns) / kTickNs : 0.0;
+    double p = now_ns > arrived_ns ? double(now_ns - arrived_ns) / tick_ns() : 0.0;
     if (p > 1.5) return 1.0;  // the next frame is late: the newest as it is, not carried on further
     const double delay = g_delay.load(std::memory_order_relaxed);
     p += 1.0 - delay;
     if (const FrameRate r = FrameRate(g_rate.load(std::memory_order_relaxed)); r == FrameRate::display || r == FrameRate::custom) {
         // Presents at n times the game's rate (within half a percent): n even steps.
-        const double per_tick = g_display_hz.load(std::memory_order_relaxed) * kTickNs / 1e9, n = std::round(per_tick);
+        const double per_tick = g_display_hz.load(std::memory_order_relaxed) * tick_ns() / 1e9, n = std::round(per_tick);
         if (n >= 1 && std::fabs(per_tick - n) < 0.005 * n) p = std::ceil(p * n - 0.5) / n;
     }
     return std::clamp(p, 1.0 / 64.0, 2.0 - delay);

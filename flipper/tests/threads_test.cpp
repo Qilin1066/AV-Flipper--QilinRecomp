@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <iterator>
 #include <string>
 #include <thread>
 #include <utility>
@@ -90,6 +91,8 @@ constexpr uint32_t kPageTableInit = 0x80005800u, kGetResetSwitchState = 0x800058
                    kDCInvalidateRange = 0x801D39A0u;
 constexpr qilin::Place kAdded[] = {
     {"game_PageTableInit", kPageTableInit, true},
+    {"game_PageTableWords", 0x801A6710u, false},
+    {"game_MemoryFlags", 0x801A6CE0u, false},
     {"game_MapPages", kMapPages, true},
     {"game_ProtectPages", kProtectPages, true},
     {"OSGetResetSwitchState", kGetResetSwitchState, true},
@@ -963,11 +966,34 @@ void test_sdk_facts(Cpu& c) {
            {"cleared", "in bounds", "handler", "drive", "device", "1", "0"});
 }
 
+// A build without a row: the same three facts, from the instructions that tell them.
+void test_sdk_of_code() {
+    const uint32_t create_at = avf::build::at("OSCreateThread"), handler_at = avf::build::at("OSSetErrorHandler"),
+                   init_at = avf::build::at("OSInit"), drive_at = avf::build::at("DVDInit");
+    constexpr uint32_t kBlr = 0x4E800020u, kNop = 0x60000000u;
+    const uint32_t at[] = {create_at, create_at + 4, handler_at, handler_at + 4, init_at, init_at + 4};
+    uint32_t was[std::size(at)];
+    for (size_t i = 0; i < std::size(at); ++i) was[i] = rt::peek32(at[i]), rt::poke32(at[i], i % 2 ? kBlr : kNop);
+    const auto say = [] {
+        const avf::SdkFacts f = avf::sdk_of_code();
+        note(std::to_string(f.thread_size) + " " + std::to_string(f.error_handlers) + (f.init_starts_drive ? " drive" : " none"));
+    };
+    say();
+    rt::poke32(create_at, 0x93DF0310u);   // stw r30, 0x310(r31)
+    rt::poke32(handler_at, 0x28060010u);  // cmplwi r6, 16
+    rt::poke32(init_at, 0x48000001u | ((drive_at - init_at) & 0x03FFFFFCu));  // bl DVDInit
+    say();
+    rt::poke32(create_at, 0x90010310u);  // (on the stack: a frame's, not the thread's)
+    say();
+    for (size_t i = 0; i < std::size(at); ++i) rt::poke32(at[i], was[i]);
+    expect("an SDK's facts are read from the program", {"784 16 none", "792 17 drive", "784 17 drive"});
+}
+
 // F-Zero's page table: taken off the arena's end, empty, and described in the game's own words.
 void test_page_table(Cpu& c) {
     const std::string_view id = avf::sdk().disc_id;
     if (id != "GFZE01" && id != "GFZJ8P") return;
-    const uint32_t words = id == "GFZE01" ? 0x801A6710u : 0x80443A48u, arena_hi = avf::build::at("__OSArenaHi");
+    const uint32_t words = avf::build::at("game_PageTableWords"), arena_hi = avf::build::at("__OSArenaHi");
     const uint32_t was = rt::peek32(arena_hi), table = (was - 0x40000u) & ~0x3FFFFu;
     rt::poke32(table, 1);
     os(c, kPageTableInit);
@@ -1195,6 +1221,7 @@ int main(int argc, char** argv) {
     test_semaphore(c);
     test_other_alarms(c);
     test_sdk_facts(c);
+    test_sdk_of_code();
     test_page_table(c);
     test_page_window(c);
     test_locked_cache(c);

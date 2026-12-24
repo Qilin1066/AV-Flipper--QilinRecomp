@@ -33,6 +33,10 @@ Every value that belongs to one build lives in its description, as a named **pla
 
 A build is chosen by its `main.dol`'s SHA-256, never by the disc ID alone. Another region or revision is refused by name. Each game keeps its saves, settings and log in its own folder. F-Zero AX looks for F-Zero GX's saves on a card in slot B, so its description takes GX's card codes as well.
 
+What a region changes in the runtime is set by the build's description (`video`, `japanese`, `languages`), not by a setting. A European build starts with PAL's 50 fields a second and may ask for EuRGB60 (59.94). Pacing, the display's refresh, the pictures between frames and the menu's texts follow the mode shown (`flipper/src/tv.hpp`). MPAL, the development boards' modes, PAL with progressive scan and the 3D scan mode stop with a message that names them. A save's comment is read as Shift JIS or Windows-1252 by its game code's last letter. The return addresses in `flipper/games` belong to the four known builds: in any other, the wider picture that depends on them and motion control are off.
+
+Only the arithmetic and the settings of this were tested (`flipper_region_test`). No European or Japanese home release has been run.
+
 A library routine the runtime replaces must be accounted for in every game: it has a place, or it is in the `not_linked` list because that game's program doesn't contain it. One in neither list stops the program at start-up with the full list of such names. CTest's `avf_places_test` checks this for the four tables without a disc.
 
 Before a build is lifted or run, `verify_build` checks the description against the code: the start-up code sets `r1`, `r2` and `r13` to the values given, `__start` calls what it should, every function place is the start of a function, and every datum is referred to by its witness. `qilin_build_test <main.dol>` runs the same checks.

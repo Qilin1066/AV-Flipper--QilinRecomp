@@ -156,7 +156,7 @@ void steer_to_vblank() {
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
     const double dt = g_vbl.last ? double(now - g_vbl.last) : 0;
     g_vbl.last = now;
-    if (dt <= 0 || dt > 4.0 * 1e9 / 59.0) {  // a long gap (loading, the menu): start the averages again
+    if (dt <= 0 || dt > 4.1 * avf::tick_ns()) {  // a long gap (loading, the menu): start the averages again
         g_vbl.frames = 0;
         return;
     }
@@ -202,13 +202,22 @@ void match_retrace_to_display(qilin::host::Display& display) {
         if (n == 0 || d == 0) n = static_cast<uint32_t>(std::lround(m->refresh_rate * 1000.0)), d = 1000;
     }
     const double display_hz = n && d ? double(n) / double(d) : 0;
-    const qilin::host::RetraceRate r = qilin::host::retrace_rate(n, d, display.picture().vsync, display.picture().variable_refresh);
+    const bool at50 = avf::at_50();
+    static bool was_50 = false;
+    if (std::exchange(was_50, at50) != at50) {  // PAL's 50 Hz, or its 60: another refresh is the even one
+        qilin::host::Picture p = display.picture();
+        p.at_50 = at50;
+        display.set_picture(p);
+        if (window && display.fullscreen() && p.match_refresh && p.vsync && !p.variable_refresh) display.set_fullscreen(true);
+        chosen = 0;
+    }
+    const qilin::host::RetraceRate r = qilin::host::retrace_rate(n, d, display.picture().vsync, display.picture().variable_refresh, at50);
     g_display_locked = r.locked;
     avf::g_display_hz.store(display_hz, std::memory_order_relaxed);
     const uint64_t key = uint64_t(r.num) << 32 | r.den;
     if (key == chosen) return;
     chosen = key;
-    avf::set_retrace_rate(r.num, r.den);
+    avf::set_retrace_rate(r.num, r.den, at50);
     if (r.locked)
         rt::log("retraces at %.3f Hz, matching the display's %.3f Hz refresh (a frame every %u)", r.hz(), display_hz, r.every);
     else
@@ -743,7 +752,10 @@ int main(int argc, char** argv) {
     rt::provide(avf::enhance::replacements());  // the cameras' aspect (a wider picture)
     rt::provide(avf::mtxtag::replacements());   // tagged matrix loads (pictures between frames)
     rt::provide(avf::music_ring::replacements());  // the streamed music, right again after a gap
-    if (avf::game().hooks) rt::provide(avf::game().hooks());  // the game's own (game.hpp)
+    if (avf::game().hooks) {  // the game's own (game.hpp)
+        if (avf::build::hand_described()) rt::provide(avf::game().hooks());
+        else rt::log("%s: its own code isn't described: no wider picture, and no motion control", std::string(avf::build::current().disc_id).c_str());
+    }
     if (avf::build::current().triforce()) {  // an arcade game: its cabinet's memories, controls and card reader
         rt::provide(avf::triforce_replacements());
         avf::triforce::start(data);
@@ -1163,7 +1175,7 @@ int main(int argc, char** argv) {
             display->set_input_thresholds(settings.stick_threshold, settings.trigger_threshold);
             display->set_rumble_strength(settings.rumble_strength);
             // (Not in the background: a phone's and a wireless controller's sensors would go on using their batteries.)
-            display->set_motion(settings.motion && avf::game().motion_steers && !display->in_background());
+            display->set_motion(settings.motion && avf::game().motion_steers && avf::build::hand_described() && !display->in_background());
         }
         if (audio) audio->set_volume(settings.volume, settings.mute_unfocused && display && display->sdl_window() && !display->focused());
         if (audio)  // a sound device unplugged: on to the default one
@@ -1415,7 +1427,7 @@ int main(int argc, char** argv) {
             }
             if (wait_control_release) reset = false;
             // Motion control and a wheel's axes, which are never at rest to be waited for: once the gate is open.
-            if (display && !wait_control_release && settings.motion && avf::game().motion_steers) {
+            if (display && !wait_control_release && settings.motion && avf::game().motion_steers && avf::build::hand_described()) {
                 const bool steers = avf::game().motion_steers();
                 for (unsigned p = 0; p < avf::kPlayers; ++p) {
                     // Set level: by a player's own controller, or by a key for everybody.
@@ -1511,13 +1523,15 @@ int main(int argc, char** argv) {
         // looked at (below), or the stand-in.
         // A frame rate of the player's own (custom) is the rate presents are made at instead.
         const double display_hz = present_hz_override > 0 ? present_hz_override : avf::g_display_hz.load(std::memory_order_relaxed);
-        const bool custom_rate = settings.frame_rate == avf::FrameRate::custom;
-        const double present_hz = custom_rate ? double(settings.frame_rate_hz) : display_hz;
-        if (avf::enhance::frame_rate_supported()) avf::enhance::set_frame_rate(settings.frame_rate, present_hz);
+        // (60 is each frame as it comes with the console's 60, and a rate of the player's own with PAL's 50.)
+        const bool sixty = settings.frame_rate == avf::FrameRate::sixty && avf::at_50();
+        const bool custom_rate = settings.frame_rate == avf::FrameRate::custom || sixty;
+        const double present_hz = sixty ? 60.0 : custom_rate ? double(settings.frame_rate_hz) : display_hz;
+        if (avf::enhance::frame_rate_supported()) avf::enhance::set_frame_rate(sixty ? avf::FrameRate::custom : settings.frame_rate, present_hz);
         avf::interp::set_delay(settings.interpolation_delay / 100.0);
         // (At the display's rate on a display no faster than the game there is nothing to put
         // between: the frames as they come, with no tick of latency added.)
-        const bool between = avf::interp::between_frames() && (avf::interp::unlimited() || avf::interp::custom() || present_hz > 60.5);
+        const bool between = avf::interp::between_frames() && (avf::interp::unlimited() || avf::interp::custom() || avf::faster_than_game(present_hz));
         if (between != was_between) {
             // (The frames held before are no history for the pictures to come, nor are their times.)
             renderer->discard_held();
@@ -1532,7 +1546,7 @@ int main(int argc, char** argv) {
             // enough for its mode (settings.hpp's fsr3_in_effect), in MSAA's place; frame generation
             // with a display of twice the game's rate or more.
             const avf::Fsr3 fsr3 = between ? avf::Fsr3::off : avf::fsr3_in_effect(settings, renderer->scale());
-            renderer->set_fsr3(avf::fsr3_ratio(fsr3), settings.fsr3_frame_generation && present_hz > 90.0, float(settings.sharpness) / 100.0f);
+            renderer->set_fsr3(avf::fsr3_ratio(fsr3), settings.fsr3_frame_generation && present_hz > 1.5 * double(avf::game_rate()), float(settings.sharpness) / 100.0f);
             renderer->set_msaa(fsr3 != avf::Fsr3::off ? 1 : settings.msaa);  // (applied between two frames, when changed)
         }
         if (avf::interp::unlimited() && display->picture().vsync) {  // unlimited presents without waiting for the retrace
@@ -1691,8 +1705,8 @@ int main(int argc, char** argv) {
                 if (avf::display_vblank(vblank, period)) seen = qilin::host::next_vblank(now, vblank, period);
             } else {
                 // No vsync, or no window, or a rate of the player's own: a clock at the display's rate
-                // (59.94 if that isn't known) or the player's.
-                const uint64_t period = static_cast<uint64_t>(1e9 / (present_hz > 0 ? present_hz : 59.94));
+                // (the game's own if that isn't known) or the player's.
+                const uint64_t period = static_cast<uint64_t>(1e9 / (present_hz > 0 ? present_hz : avf::game_hz()));
                 if (next_present_ns == 0 || now > next_present_ns + 4 * period) next_present_ns = now;  // the start, or after a stall
                 // Until the present: a frame that comes meanwhile is drawn at once (the pass again,
                 // the present still at its time), and the input is looked at before the retrace.

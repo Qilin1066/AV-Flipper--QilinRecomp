@@ -370,7 +370,7 @@ void fail_drive(Cpu& c, uint32_t length, uint32_t offset, const std::string& why
     std::replace(g_failure.begin(), g_failure.end(), '\n', ' ');
     // F-Zero AX has the same question in its loading, but nothing to show for the answer (80007160):
     // it would wait for ever on a still picture.
-    if (build::current().disc_id == "GFZJ8P") disc_lost(&c);
+    if (build::current().triforce()) disc_lost(&c);
     rt::log("DVD: %s. The game is told of a fatal disc error, as by the console's drive", g_failure.c_str());
     g_failed = true, g_failed_at = time_base();
     const std::lock_guard lock(g_problem_lock);
@@ -411,7 +411,7 @@ bool read_stream(uint64_t offset, uint8_t* out, size_t bytes) {
 // Whether the game has taken note, so its own message is up. Super Monkey Ball asks once and then
 // only shows it (800ACB10); the others ask again at each frame of it, and F-Zero GX's music library
 // asks now and then without looking at the answer.
-bool failure_shown() { return g_failed_heard >= (build::current().disc_id == "GMBE8P" ? 1u : 30u); }
+bool failure_shown() { return g_failed_heard >= (build::current().disc_id.starts_with("GMB") ? 1u : 30u); }
 
 void stop_cancelled(Cpu& c);
 void complete(Cpu& c, uint64_t serial) {  // as an interrupt
