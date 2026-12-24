@@ -12,6 +12,7 @@ Nothing has been released. All four games run and play in scripted tests on Wind
 
 ### Added
 
+- The mouse cursor hides after three seconds without the mouse over the game's window, and comes back when it moves, clicks or scrolls, or leaves the window.
 - European and Japanese versions and other revisions of the four games are no longer refused: the build describes such a disc by its likeness to the known one, or stops and lists what it didn't find. **Not tried by the project**, which has none of these discs.
 - Many more kinds of disc file: `.7z`, `.gz`, `.xz`, `.zst` and `.bz2` archives, every common way of packing a `.zip`, images and archives in parts, NKit's first format, and `.tgc`. A file is told by its contents, not its name. RAR, CHD and other files that can't be used are named, with what to do.
 - `qilin-disc unpack` and `qilin-disc unpacked`: the image in an archive, and the list of what was unpacked (`--delete` removes it).

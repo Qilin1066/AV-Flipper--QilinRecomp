@@ -97,6 +97,8 @@ public:
     void wheel_force_end();  // stopped and let go of: before the program ends
     bool wheel_takes_force(const std::string& device) const;
     bool focused() const;
+    // The mouse cursor hidden after three idle seconds over this window; the mouse brings it back.
+    bool cursor_hidden() const;
     // iPadOS and iOS: the app isn't in front (the system's "will enter the
     // background" until "did enter the foreground", as of the last poll).
     // Nothing is presented meanwhile (the system allows no GPU work there);
