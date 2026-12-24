@@ -29,6 +29,9 @@ bool take_memory_unsaved();
 // Whether the player's licence card couldn't be saved since this was last asked: it is kept and tried
 // again (the card button, flush). Any thread.
 bool take_card_unsaved();
+// Whether the card button found a licence-card.bin that isn't a card (damaged, or another file) since
+// this was last asked: it is left as it is. Any thread.
+bool take_card_refused();
 
 // Who answers for the player: called on the game's thread, once a frame. None: nothing is held.
 void set_input_source(Inputs (*source)());

@@ -127,6 +127,8 @@ public:
     // The display keeps the handles for present_again and capture: the image
     // must stay alive, in that layout, until the next present or present_image.
     bool present_image(VkImage image, VkImageView view, uint32_t width, uint32_t height, float aspect, uint32_t lines);
+    // How long the last present_image waited for the GPU to finish the picture before.
+    uint64_t waited_ns() const;
     // Show the last picture again (for a menu over a paused game). Not
     // counted in frame_times().
     void present_again();

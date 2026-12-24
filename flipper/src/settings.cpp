@@ -5,8 +5,10 @@
 #include <cctype>
 #include <cerrno>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <initializer_list>
 #include <locale>
 #include <set>
@@ -1090,6 +1092,7 @@ std::string settings_text(const Settings& s) {
 
 namespace {
 std::string g_settings_name = "avf.ini";
+constexpr std::uintmax_t kLargestSettings = 256u << 10;  // (this program's own is some 20 KB)
 }  // namespace
 void set_settings_name(const char* exe) { g_settings_name = std::string(exe) + ".ini"; }
 const std::string& settings_name() { return g_settings_name; }
@@ -1146,6 +1149,26 @@ std::string settings_text_from_file(const std::string& bytes) {
 
 Settings load_settings(const std::filesystem::path& folder, std::vector<std::string>* problems) {
     const std::filesystem::path file = settings_file(folder);
+    // Far larger than any settings file, so another file under its name, or a damaged one: read, each of
+    // its lines would be kept, and refused by name, in memory and in the log. Moved aside, the defaults used.
+    std::error_code size_ec;
+    if (const auto size = std::filesystem::file_size(file, size_ec); !size_ec && size > kLargestSettings) {
+        std::filesystem::path bad = file;
+        bad += ".bad";
+        std::error_code move_ec;
+        qilin::rt::rename_file(file, bad, move_ec);
+        const Settings s = default_settings();
+        const bool kept = !move_ec && save_settings(folder, s);
+        qilin::rt::log("settings: %s is %llu bytes, too large for a settings file: playing with the defaults%s", qilin::utf8_path(file).c_str(),
+                       static_cast<unsigned long long>(size), move_ec ? "" : (" (it is now " + settings_name() + ".bad)").c_str());
+        if (problems) {
+            problems->push_back(move_ec ? settings_name() + " is too large to be a settings file: the defaults are used."
+                                        : settings_name() + " is too large to be a settings file: the defaults are used (the old file is " +
+                                              settings_name() + ".bad).");
+            if (!kept) problems->push_back("  The settings file could not be repaired on disk.");
+        }
+        return s;
+    }
     std::string raw;  // (the file's bytes; `text` below, as the text they hold)
     errno = 0;
     const bool read = qilin::rt::read_file(file, raw);
@@ -1166,7 +1189,10 @@ Settings load_settings(const std::filesystem::path& folder, std::vector<std::str
         std::filesystem::path bad = file;
         bad += ".bad";
         const bool backed_up = qilin::rt::write_file_atomically(bad, raw);  // (as it was, in its own encoding)
-        for (const std::string& e : errors) qilin::rt::log("settings: %s, %s: left at its default", qilin::utf8_path(file).c_str(), e.c_str());
+        constexpr size_t kLogged = 100;
+        for (size_t i = 0; i < std::min(errors.size(), kLogged); ++i)
+            qilin::rt::log("settings: %s, %s: left at its default", qilin::utf8_path(file).c_str(), errors[i].c_str());
+        if (errors.size() > kLogged) qilin::rt::log("settings: and %zu more lines", errors.size() - kLogged);
         const bool kept = backed_up && save_settings(folder, s);
         qilin::rt::log("settings: %zu line%s of %s didn't read%s", errors.size(), errors.size() == 1 ? "" : "s", qilin::utf8_path(file).c_str(),
                        kept ? (" (the file as it was is " + settings_name() + ".bad; the rest is kept)").c_str() : "");

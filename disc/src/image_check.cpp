@@ -194,6 +194,7 @@ struct Checker {
                 const uint8_t* const r = &(*raw)[size_t{i} * 24];
                 const uint64_t start = be64(r) / 0x8000 * 0x8000, end = be64(r) + be64(r + 8);
                 const uint32_t first = be32(r + 16);
+                if (end <= start) continue;  // (it holds nothing: the image's reader hasn't looked at its chunks either)
                 for (uint32_t k = 0; k < be32(r + 20) && uint64_t{first} + k < n_groups; ++k) {
                     const uint8_t* const g = &(*groups)[(size_t{first} + k) * 8];
                     const uint32_t stored = be32(g + 4);

@@ -38,6 +38,7 @@ void frame_handed(uint64_t number);
 // Main thread: a frame taken and drawn; a picture presented, `newest` the
 // number of the newest frame in it (blended or whole).
 void frame_drawn(uint64_t number);
+void waited_for_gpu(uint64_t ns);  // of that time, how long for the GPU (AVF_SLOW_FRAMES)
 void presented(uint64_t newest);
 // The dumps' pictures (AVF_DUMP), to check which picture first shows a press.
 uint64_t pictures();

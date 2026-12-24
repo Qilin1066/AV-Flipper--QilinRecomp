@@ -30,6 +30,9 @@ constexpr size_t kOpenFiles = 48;     // a folder's files kept open at once
 // A path from the root, in bytes. Each entry keeps its whole path: without a bound, a table of
 // long names in deep directories (a damaged or made-up image) took gigabytes to open.
 constexpr size_t kMaxPathBytes = 4096;
+// And of all of them together: many entries can share one long name. (A disc's come to a megabyte or so.)
+constexpr size_t kMaxPathsBytes = 64u << 20;
+constexpr uint64_t kMaxImageDisc = 16ull << 30;  // the largest disc there is, a Wii's of two layers, is 8.5 GB
 
 void zero(std::span<uint8_t> out) { std::ranges::fill(out, uint8_t{0}); }
 
@@ -360,6 +363,7 @@ Result<std::vector<Entry>> parse_fst(std::span<const uint8_t> fst) {
     entries[0].directory = true;
     entries[0].end = count;
     std::vector<uint32_t> within{0};  // the directories entry i lies in, outermost first
+    size_t paths = 0;                 // the bytes of all paths so far
     for (uint32_t i = 1; i < count; ++i) {
         // A directory's end is within its parent's, and the root's is the count: never empties.
         while (entries[within.back()].end == i) within.pop_back();
@@ -384,6 +388,10 @@ Result<std::vector<Entry>> parse_fst(std::span<const uint8_t> fst) {
         if (parent.path.size() + 1 + e.name.size() > kMaxPathBytes)
             return fail(which + ": its path from the root is longer than " + std::to_string(kMaxPathBytes) + " bytes");
         e.path = parent.path.empty() ? e.name : parent.path + "/" + e.name;
+        paths += e.path.size();
+        if (paths > kMaxPathsBytes)
+            return fail("the file system table's paths come to more than " + std::to_string(kMaxPathsBytes) +
+                        " bytes together: it is damaged");
         e.directory = raw[0] == 1;
         if (!e.directory) {
             e.offset = be32(raw + 4);
@@ -517,6 +525,9 @@ Result<Disc> Opener::image(const fs::path& path) {
             source->stored.resize(block + 1, kAbsent);
             source->stored[block] = present++;
         }
+        if (source->extent() > kMaxImageDisc)
+            return bad("a CISO image of a disc of " + std::to_string(source->extent()) +
+                       " bytes, more than any disc holds: its header is damaged");
         const uint64_t needed = kCisoHeaderSize + uint64_t{present} * source->block_size;
         if (length < needed)
             return bad("a CISO image cut short: its map lists " + std::to_string(present) + " blocks of " +

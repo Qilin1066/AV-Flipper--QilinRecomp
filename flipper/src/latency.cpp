@@ -250,13 +250,15 @@ Timed::~Timed() {
     if (outer_) outer_->within_ += ns;
     g_timed = outer_;
 }
+static uint64_t g_waited = 0;
+void waited_for_gpu(uint64_t ns) { g_waited = ns; }
 void showing() {
     if (following_slow()) g_showing = now_ns();
 }
 static void slow_presented() {
     const uint64_t t = now_ns();
     if (g_showing) g_part_ns[size_t(Part::kPresent)] += t - g_showing, ++g_part_times[size_t(Part::kPresent)];
-    const uint64_t showing_from = std::exchange(g_showing, 0);
+    const uint64_t showing_from = std::exchange(g_showing, 0), waited = std::exchange(g_waited, 0);
     const gx::RecorderStats& s = gx::recorder_stats();
     const uint64_t decoder[4] = {s.record_ns.load(std::memory_order_relaxed), s.decode_ns.load(std::memory_order_relaxed),
                                  s.texture_bytes.load(std::memory_order_relaxed), s.images_made.load(std::memory_order_relaxed)};
@@ -277,9 +279,9 @@ static void slow_presented() {
             line += part;
         }
         rt::log("slow frame: %.1f ms between two pictures; the main thread, in ms (times): %sthe rest %.1f; %llu images made; meanwhile the GPU thread worked %.1f, "
-                "%.1f of it decoding %llu KB of textures; ended at %.1f ms, presenting since %.1f",
+                "%.1f of it decoding %llu KB of textures; ended at %.1f ms, presenting since %.1f, of it %.1f waiting for the GPU to finish the picture before",
                 double(gap) / 1e6, line.c_str(), double(gap - std::min(gap, in_all)) / 1e6, static_cast<unsigned long long>(decoder[3] - before[3]),
-                double(decoder[0] - before[0]) / 1e6, double(decoder[1] - before[1]) / 1e6, static_cast<unsigned long long>((decoder[2] - before[2]) >> 10), run_ms(t), run_ms(showing_from ? showing_from : t));
+                double(decoder[0] - before[0]) / 1e6, double(decoder[1] - before[1]) / 1e6, static_cast<unsigned long long>((decoder[2] - before[2]) >> 10), run_ms(t), run_ms(showing_from ? showing_from : t), double(waited) / 1e6);
     }
     std::copy(std::begin(decoder), std::end(decoder), before);
     std::fill(std::begin(g_part_ns), std::end(g_part_ns), uint64_t{0});

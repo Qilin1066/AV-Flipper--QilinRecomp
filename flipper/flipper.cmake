@@ -332,6 +332,12 @@ if(BUILD_TESTING)
     target_link_libraries(qilin_devices_test PRIVATE qilin_host SDL3::SDL3-static qilin_warnings)
     add_test(NAME qilin_devices_test COMMAND qilin_devices_test)
     set_tests_properties(qilin_devices_test PROPERTIES SKIP_RETURN_CODE 77)
+    # A texture pack's PNGs, cut short or with a damaged header (runtime/tests/fuzz.hpp). No window, no GPU.
+    add_executable(qilin_png_fuzz_test host/tests/png_fuzz_test.cpp)
+    target_include_directories(qilin_png_fuzz_test PRIVATE runtime/tests)
+    target_link_libraries(qilin_png_fuzz_test PRIVATE qilin_host SDL3::SDL3-static qilin_warnings)
+    add_test(NAME qilin_png_fuzz_test COMMAND qilin_png_fuzz_test)
+    set_tests_properties(qilin_png_fuzz_test PROPERTIES TIMEOUT 300)
     # Frame times, the retrace rate a display is followed at, the next vblank, the surround decoder;
     # and a stick's dead zone and the press thresholds (no window, no GPU).
     add_executable(qilin_frame_times_test host/tests/frame_times_test.cpp)
@@ -386,6 +392,13 @@ if(BUILD_TESTING)
     target_include_directories(flipper_card_test PRIVATE ${avf_src} host/include)
     target_link_libraries(flipper_card_test PRIVATE qilin_dol qilin_rt qilin_warnings)
     add_test(NAME flipper_card_test COMMAND flipper_card_test)
+    # The player's own files, damaged or made up (runtime/tests/fuzz.hpp): saves, licence cards, settings, the sealed cache.
+    add_executable(flipper_files_fuzz_test flipper/tests/files_fuzz_test.cpp ${avf_src}/card.cpp ${avf_src}/later.cpp
+                   ${avf_src}/save_history.cpp ${avf_src}/settings.cpp ${avf_src}/triforce/card_reader.cpp host/src/cache_file.cpp)
+    target_include_directories(flipper_files_fuzz_test PRIVATE ${avf_src} host/include runtime/tests)
+    target_link_libraries(flipper_files_fuzz_test PRIVATE qilin_dol qilin_rt qilin_warnings)
+    add_test(NAME flipper_files_fuzz_test COMMAND flipper_files_fuzz_test)
+    set_tests_properties(flipper_files_fuzz_test PROPERTIES TIMEOUT 300)
 
     add_test(NAME flipper_threads_test_shutdown COMMAND flipper_threads_test)
     set_tests_properties(flipper_threads_test_shutdown PROPERTIES TIMEOUT 300 ENVIRONMENT THREADS_TEST_LEAVE=shutdown

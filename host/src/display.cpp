@@ -244,6 +244,7 @@ struct Display::Impl {
     Buffer staging;
     Image frame;      // the uploaded frame
     Image target;     // headless: what's presented
+    uint64_t waited_ns = 0;  // Display::waited_ns
     bool need_rebuild = false;
     bool fullscreen_changed = false;  // (take_fullscreen_changed)
     bool vsync_built = true;  // the present mode the swapchain has: vsync's (FIFO) or not
@@ -860,7 +861,13 @@ VkPresentModeKHR present_mode(const std::vector<VkPresentModeKHR>& modes, bool v
 bool use_controller_db(const char* folder) {
     if (!folder) return false;
     const std::string path = std::string(folder) + "gamecontrollerdb.txt";
-    if (!SDL_GetPathInfo(path.c_str(), nullptr)) return false;
+    SDL_PathInfo info{};
+    if (!SDL_GetPathInfo(path.c_str(), &info)) return false;
+    // (SDL reads it whole; the community's list of every controller is under 1 MB.)
+    if (info.type != SDL_PATHTYPE_FILE || info.size > (16u << 20)) {
+        say("controllers: %s isn't a list of controllers (a folder, or far too large): left alone", path.c_str());
+        return false;
+    }
     if (SDL_getenv("SDL_GAMECONTROLLERCONFIG_FILE")) return true;  // (the environment's, which SDL reads itself)
     SDL_SetHint(SDL_HINT_GAMECONTROLLERCONFIG_FILE, path.c_str());
     say("controllers: layouts from %s too", path.c_str());
@@ -1496,7 +1503,9 @@ bool Display::present(uint32_t width, uint32_t height, const uint8_t* rgba, floa
 
 bool Display::present_image(VkImage image, VkImageView view, uint32_t width, uint32_t height, float aspect, uint32_t lines) {
     Impl& d = *impl_;
+    const auto t0 = std::chrono::steady_clock::now();
     check(vkWaitForFences(d.gpu.device, 1, &d.done, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+    d.waited_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
     const bool shown = d.show(image, view, width, height, aspect, lines);
     d.counted(shown);
     return shown;
@@ -1508,6 +1517,8 @@ Display::PresentStats Display::take_present_stats() {
     return s;
 }
 const FrameTimes& Display::frame_times() const { return impl_->times; }
+
+uint64_t Display::waited_ns() const { return impl_->waited_ns; }
 
 void Display::present_again() {
     Impl& d = *impl_;

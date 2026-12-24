@@ -58,6 +58,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -2050,7 +2051,8 @@ struct Renderer::Impl {
         std::vector<uint8_t> file;
         if (FILE* f = rt::open_file(keys_path, "rb")) {
             uint8_t buf[65536];
-            for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) file.insert(file.end(), buf, buf + n);
+            // (Up to 64 MB, half a million pipelines: a longer file is something else.)
+            for (size_t n; file.size() < (64u << 20) && (n = std::fread(buf, 1, sizeof buf, f)) > 0;) file.insert(file.end(), buf, buf + n);
             std::fclose(f);
         }
         if (keys_header_ok(file.data(), file.size())) {
@@ -2465,7 +2467,7 @@ struct Renderer::Impl {
             std::vector<char> data;
             if (!host::pipeline_cache_bytes(data, [&](size_t* size, void* bytes) { return vkGetPipelineCacheData(gpu.device, cache, size, bytes); }))
                 return false;
-            return data.empty() || host::cache_file::write(path, {data.data(), data.size()});  // (nothing in it yet: the file there is kept)
+            return data.empty() || host::cache_file::write_sealed(path, {data.data(), data.size()});  // (nothing in it yet: the file there is kept)
         };
         const bool own = save(own_cache, own_cache_path);
         return {keys_written, save(pipeline_cache, cache_path) && own};
@@ -2475,16 +2477,19 @@ struct Renderer::Impl {
         std::vector<char> data;
         if (FILE* f = path.empty() ? nullptr : rt::open_file(path, "rb")) {
             char buf[65536];
-            for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) data.insert(data.end(), buf, buf + n);
+            // (Up to 1 GB: a longer file is no cache of this game's, and cut there fails its hash or the driver's own look.)
+            for (size_t n; data.size() < (1u << 30) && (n = std::fread(buf, 1, sizeof buf, f)) > 0;) data.insert(data.end(), buf, buf + n);
             std::fclose(f);
         }
-        if (!data.empty() && !gpu.pipeline_cache_fits(data.data(), data.size())) {
+        // (Its hash first: a driver looks at the header alone, and one given damaged data may crash, at every start.)
+        std::string_view saved = host::cache_file::unsealed({data.data(), data.size()}).value_or(std::string_view{});
+        if (!data.empty() && !gpu.pipeline_cache_fits(saved.data(), saved.size())) {
             rt::log("render: the saved pipelines (%s) are another GPU's or driver's, or damaged: starting without them", qilin::utf8_path(path.filename()).c_str());
-            data.clear();
+            saved = {};
         }
         VkPipelineCacheCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-        ci.initialDataSize = data.size();
-        ci.pInitialData = data.empty() ? nullptr : data.data();
+        ci.initialDataSize = saved.size();
+        ci.pInitialData = saved.empty() ? nullptr : saved.data();
         VkPipelineCache cache = VK_NULL_HANDLE;
         if (vkCreatePipelineCache(gpu.device, &ci, nullptr, &cache) != VK_SUCCESS) {
             ci.initialDataSize = 0;  // a damaged file: start empty

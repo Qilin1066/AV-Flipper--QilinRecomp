@@ -251,10 +251,12 @@ std::string host_name(const Entry& f) {
     raw += '-';
     for (size_t i = 0; i < kNameLength && f.e[kName + i]; ++i) raw += static_cast<char>(f.e[kName + i]);
     std::string out;
-    for (const char ch : raw) {
+    for (size_t i = 0; i < raw.size(); ++i) {
+        const char ch = raw[i];
         const auto u = static_cast<unsigned char>(ch);
-        const bool plain = (u >= '0' && u <= '9') || (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') ||
-                           std::strchr(" !#$&'()+,-.;=@[]^_`{}~", ch) != nullptr;
+        // (No dot among the codes, which no game has: "CON.AB-..." is the console on some versions of Windows.)
+        const bool plain = (i >= 6 || ch != '.') && ((u >= '0' && u <= '9') || (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') ||
+                           std::strchr(" !#$&'()+,-.;=@[]^_`{}~", ch) != nullptr);
         if (plain && ch != 0) {
             out += ch;
         } else {

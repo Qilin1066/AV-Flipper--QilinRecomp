@@ -1251,6 +1251,8 @@ int main(int argc, char** argv) {
                 menu->notify("The licence card couldn't be saved (a full disk?). It is kept while the game runs, and tried again as it closes.");
             if (arcade && avf::triforce::take_memory_unsaved())
                 menu->notify("F-Zero AX's rankings or machine settings couldn't be saved (a full disk?). They are kept while the game runs, and tried again as it closes.");
+            if (arcade && avf::triforce::take_card_refused())
+                menu->notify("licence-card.bin in the data folder isn't a licence card (damaged, or another file). It is left as it is: move it away to play with a new card.");
             // The disc image couldn't be read (dvd.cpp): which, and how to check it. The game's own message
             // stays until the program is closed, so this does too, near enough.
             // (Music that couldn't be read is said for a while only: the game goes on.)
@@ -1724,6 +1726,7 @@ int main(int argc, char** argv) {
             renderer->set_shown(x);  // (kept for the menu and a capture: renderer.hpp)
             if (!display->present_image(x->image, x->view, x->width, x->height, avf::enhance::shown_aspect(),
                                         vi_h ? vi_h : x->height / renderer->scale())) continue;
+            avf::latency::waited_for_gpu(display->waited_ns());
             avf::latency::presented(taken);  // (blended or whole, the newest frame is in it)
             if ((avf::latency::checking() || avf::latency::hashing()) && !display->sdl_window()) {
                 const std::vector<uint8_t> px = display->read_back();

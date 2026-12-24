@@ -57,8 +57,9 @@ void rename_file(const std::filesystem::path& from, const std::filesystem::path&
 // (Windows: a virus scanner reading the save just written). False, with ec, if it couldn't be; a
 // file already gone is an error too (no_such_file_or_directory).
 bool remove_file(const std::filesystem::path& path, std::error_code& ec);
-// Read a complete file, changing bytes only on success.
-bool read_file(const std::filesystem::path& path, std::string& bytes);
+// Read a complete file, changing bytes only on success. One of more than `most` bytes fails, read no
+// further than that: a file somebody put in the place of a small one can be of any size.
+bool read_file(const std::filesystem::path& path, std::string& bytes, std::size_t most = static_cast<std::size_t>(-1));
 // Read an environment variable as a native filesystem path.
 std::filesystem::path environment_path(const char* name);
 // Write a centered crop of a complete RGBA readback as PPM.

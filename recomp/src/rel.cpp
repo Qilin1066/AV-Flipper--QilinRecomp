@@ -53,9 +53,13 @@ std::expected<uint32_t, std::string> rel_extent(std::span<const uint8_t> bytes) 
         if (!fits(offset, size, bytes.size())) return std::unexpected(say("REL section %llu is outside the file", (s - section_table) / 8));
         end = std::max(end, offset + size);
     }
+    // The streams lie apart, so they come to no more than the file: a table with more to walk (damaged,
+    // many imports naming one stream) took minutes.
+    std::size_t left = bytes.size() / 8;
     for (uint32_t i = imports; i < imports + imports_size; i += 8) {
         std::size_t r = word(i + 4);
-        while (fits(r, 8, bytes.size()) && bytes[r + 2] != end_stream) r += 8;
+        for (; fits(r, 8, bytes.size()) && bytes[r + 2] != end_stream; r += 8)
+            if (!left--) return std::unexpected(say("REL relocation streams overlap (module %llu)", word(i)));
         if (!fits(r, 8, bytes.size())) return std::unexpected(say("REL relocation stream is missing its end marker (module %llu)", word(i)));
         end = std::max(end, static_cast<uint32_t>(r + 8));
     }

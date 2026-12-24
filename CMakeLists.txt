@@ -433,6 +433,17 @@ if(BUILD_TESTING)
     add_executable(qilin_disc_tests disc/tests/tests.cpp)
     target_link_libraries(qilin_disc_tests PRIVATE qilin_disc qilin_compressed qilin_bzip2 qilin_warnings Threads::Threads)
     add_test(NAME qilin_disc_tests COMMAND qilin_disc_tests)
+    # Damaged and made-up files, a few thousand of each format from a fixed seed (runtime/tests/fuzz.hpp);
+    # the time limit is for a reader that never ends. The programs' (main.dol, the .rel modules) next.
+    add_executable(qilin_disc_fuzz_test disc/tests/fuzz_test.cpp)
+    target_include_directories(qilin_disc_fuzz_test PRIVATE runtime/tests)
+    target_link_libraries(qilin_disc_fuzz_test PRIVATE qilin_disc qilin_compressed qilin_bzip2 qilin_warnings Threads::Threads)
+    add_test(NAME qilin_disc_fuzz_test COMMAND qilin_disc_fuzz_test)
+    add_executable(qilin_program_fuzz_test recomp/tests/fuzz_test.cpp)
+    target_include_directories(qilin_program_fuzz_test PRIVATE runtime/tests)
+    target_link_libraries(qilin_program_fuzz_test PRIVATE qilin_core qilin_dol qilin_warnings)
+    add_test(NAME qilin_program_fuzz_test COMMAND qilin_program_fuzz_test)
+    set_tests_properties(qilin_disc_fuzz_test qilin_program_fuzz_test PROPERTIES TIMEOUT 300)
 
     add_executable(qilin_identify_test recomp/tests/identify_test.cpp)
     target_link_libraries(qilin_identify_test PRIVATE qilin_identify qilin_compressed qilin_bzip2 qilin_warnings)

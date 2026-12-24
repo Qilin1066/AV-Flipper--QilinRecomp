@@ -1,6 +1,7 @@
 #include "triforce/host_ram.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <string_view>
 #include <system_error>
@@ -30,9 +31,10 @@ std::string HostRam::open(const std::filesystem::path& file, std::size_t size, s
     std::string found;
     const bool there = std::filesystem::exists(file, ec);
     if (ec) return "it can't be looked up: " + ec.message();
-    if (there && !qilin::rt::read_file(file, found)) return "it can't be read";
-    if (there && found.size() != size)
-        return "it holds " + std::to_string(found.size()) + " bytes, not " + std::to_string(size) + "; move it away to start afresh";
+    const std::uintmax_t holds = there ? std::filesystem::file_size(file, ec) : size;
+    if (!ec && holds != size)
+        return "it holds " + std::to_string(holds) + " bytes, not " + std::to_string(size) + "; move it away to start afresh";
+    if (there && (!qilin::rt::read_file(file, found, size) || found.size() != size)) return "it can't be read";
     file_ = file;
     before_first_write_ = std::move(before_first_write);
     bytes_.assign(size, 0);

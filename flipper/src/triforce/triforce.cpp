@@ -49,6 +49,7 @@ struct Cabinet {
     };
     std::optional<Unsaved> unsaved;
     bool tell_unsaved = false;  // (take_card_unsaved)
+    bool tell_not_a_card = false;  // (take_card_refused)
     bool busy = false;  // an exchange whose end the game hasn't been told (its thread only)
 };
 Cabinet& cabinet() {
@@ -122,10 +123,17 @@ void use_card(Cabinet& cab) {
     }
     if (!try_unsaved(cab)) return;  // (the file is an older card than the player's, or another)
     std::string bytes;
-    if (!rt::read_file(cab.card_file, bytes)) return;  // (the player has none yet)
+    std::error_code ec;
+    constexpr std::size_t kMostBytes = 4096;  // (a card's file is far smaller)
+    const bool too_large = std::filesystem::file_size(cab.card_file, ec) > kMostBytes && !ec;
+    if (!too_large && !rt::read_file(cab.card_file, bytes, kMostBytes)) return;  // (the player has none yet)
     const auto card = card_from_bytes({reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()});
-    if (card) reader.insert(*card);
-    else rt::log("arcade card: licence-card.bin isn't a card; it is left alone");
+    if (card) {
+        reader.insert(*card);
+        return;
+    }
+    rt::log("arcade card: licence-card.bin isn't a card; it is left alone");
+    cab.tell_not_a_card = true;
 }
 
 // (channel, out, out bytes, in, in bytes, callback, delay) -> BOOL.
@@ -334,6 +342,12 @@ bool take_card_unsaved() {
     Cabinet& cab = cabinet();
     const std::scoped_lock lock(cab.mutex);
     return std::exchange(cab.tell_unsaved, false);
+}
+
+bool take_card_refused() {
+    Cabinet& cab = cabinet();
+    const std::scoped_lock lock(cab.mutex);
+    return std::exchange(cab.tell_not_a_card, false);
 }
 
 void set_input_source(Inputs (*source)()) { cabinet().source = source; }

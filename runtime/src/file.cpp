@@ -134,7 +134,7 @@ bool remove_file(const std::filesystem::path& path, std::error_code& ec) {
 #endif
 }
 
-bool read_file(const std::filesystem::path& path, std::string& bytes) {
+bool read_file(const std::filesystem::path& path, std::string& bytes, std::size_t most) {
     // A deleter of our own: decltype(&std::fclose) drops glibc's attributes (GCC's -Wignored-attributes).
     struct Close {
         void operator()(std::FILE* file) const { std::fclose(file); }
@@ -146,6 +146,7 @@ bool read_file(const std::filesystem::path& path, std::string& bytes) {
     std::size_t count = 0;
     do {
         count = std::fread(buffer, 1, sizeof buffer, in.get());
+        if (count > most - text.size()) return false;
         text.append(buffer, count);
     } while (count == sizeof buffer);
     if (std::ferror(in.get()) || !std::feof(in.get())) return false;
