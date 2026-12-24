@@ -845,6 +845,47 @@ void indirect(Target& t, Gx& g) {
                                            " without, " + std::to_string(utc) + " with; want not 255, then 255)");
 }
 
+// Range fog (GXSetFogRangeAdj, GXInitFogAdjTable): the eye's depth is multiplied by the table's
+// factor for the pixel's distance from the centre column; entry i (4.8 fixed point, 256 = 1, the
+// SDK's 256 * sqrt(1 + (x / z)^2)) is the factor 32 * (i + 1) pixels out. A black quad under white
+// linear fog, orthographic (ze = A * z), drawn without and then with the adjustment.
+void range_fog(Target& t, Gx& g) {
+    const auto fog_bits = [](float v) { return f2u(v) >> 12; };
+    const float c = 0.25f;
+    g.BP(0xEE, fog_bits(1.0f));                         // A = 1
+    g.BP(0xF1, fog_bits(c) | (1u << 20) | (2u << 21));  // C, orthographic, linear
+    g.BP(0xF2, 0xFFFFFF);                               // white
+    uint32_t entry[10];
+    for (uint32_t i = 0; i < 10; ++i) entry[i] = 256 + 13 * (i + 1);  // 1.05 at 32 pixels ... 1.51 at 320
+    for (uint32_t k = 0; k < 5; ++k) g.BP(0xE9 + k, entry[2 * k] | (entry[2 * k + 1] << 12));
+    g.BP(0xE8, 320u + 342u);  // centre 320, off
+    quad(g, 0, 0, 640, 528, -0.5f, 0, 0, 0);
+    const auto off = t.finish(g);
+    g.BP(0xE8, (320u + 342u) | (1u << 10));  // on
+    quad(g, 0, 0, 640, 528, -0.5f, 0, 0, 0);
+    const auto on = t.finish(g);
+    g.BP(0xE8, 0), g.BP(0xF1, 0);
+    const int base = at(off, 320, 264)[0];
+    check(base > 20 && base < 200 && near(at(off, 0, 264), base, base, base, 1),
+          "fog without range adjustment is the same across the screen (" + rgb(at(off, 320, 264)) + " and " + rgb(at(off, 0, 264)) + ")");
+    const float ze = float(base) / 256.0f + c;
+    const auto want = [&](float factor) { return int(std::lround(std::clamp(ze * factor - c, 0.0f, 1.0f) * 256.0f)); };
+    const float edge = (float(entry[8]) + (float(entry[9]) - float(entry[8])) * (319.5f / 32.0f - 9.0f)) / 256.0f;
+    struct Where {
+        int x, want;
+        const char* name;
+    } wheres[] = {
+        {320, want(1.0f), "at the centre column: unchanged"},
+        {480, want(float(entry[4]) / 256.0f), "160 pixels right: entry 4's factor"},
+        {159, want(float(entry[4]) / 256.0f), "160 pixels left: the same"},
+        {0, want(edge), "at the left edge: the last entries' factor"},
+    };
+    for (const Where& w : wheres) {
+        const uint8_t* p = at(on, w.x, 264);
+        check(std::abs(p[0] - w.want) <= 3, std::string("range fog ") + w.name + " (" + rgb(p) + ", want " + std::to_string(w.want) + ")");
+    }
+}
+
 // ---- through the command decoder (gpu.cpp): commands as bytes, as the game's
 // GX and J3D write them to the pipe.
 struct Stream {
@@ -2285,45 +2326,6 @@ void konst_and_swap(Target& t, Stream& st) {
     check(near(texture, 49, 198, 101, 1), "a texture through a swap table (49,198,101): " + rgb(texture));
 }
 
-// Fog, and its range adjustment: the depth is stretched by sqrt(x^2 + k^2) / k, x the distance
-// from the centre in half viewports and k from the ten-entry table (the edge's first), as the
-// shader has it after Dolphin; the expected values are worked out here from the registers' meaning.
-void fog_ranges(Target& t, Stream& st) {
-    const auto draw = [&](bool range, uint32_t kind) {
-        stream_begin(st);
-        const auto top20 = [](float v) { return f2u(v) >> 12; };
-        st.bp(0xEE, top20(1.0f)), st.bp(0xEF, 0), st.bp(0xF0, 0);
-        st.bp(0xF1, top20(0.125f) | (1u << 20) | (kind << 21));             // orthographic, from depth 0.125
-        st.bp(0xF2, 0x0000FFu);                                             // blue
-        for (uint32_t i = 0; i < 5; ++i) st.bp(0xE9 + i, 64u | (64u << 12));  // k = 1 all along
-        st.bp(0xE8, (342u + 320u) | (range ? 1u << 10 : 0u));
-        stream_quad(st, 0, 0, 640, 528, -0.5f, 0xFF0000FFu);
-        st.bp(0xF1, 0), st.bp(0xE8, 0);
-        st.end_frame();
-        st.send();
-        return t.shown();
-    };
-    const auto expect = [](double depth, uint32_t kind) {
-        double f = std::clamp(depth - 0.125, 0.0, 1.0);
-        if (kind == 4) f = 1 - std::exp2(-8 * f);
-        return f;
-    };
-    const auto is = [](const uint8_t* p, double f) { return near(p, int(255 * (1 - f)), 0, int(255 * f), 2); };
-    for (const uint32_t kind : {2u, 4u}) {
-        const char* const name = kind == 2 ? "linear" : "exponential";
-        const auto flat = draw(false, kind), ranged = draw(true, kind);
-        check(is(at(flat, 320, 264), expect(0.5, kind)) && is(at(flat, 2, 264), expect(0.5, kind)),
-              std::string(name) + " fog is the same across the picture: " + rgb(at(flat, 320, 264)) + " | " + rgb(at(flat, 2, 264)));
-        bool ok = true;
-        for (int x : {2, 100, 320, 500, 637}) {
-            const double off = 2 * (x + 0.5) / 640 - 1;
-            ok &= is(at(ranged, x, 264), expect(0.5 * std::sqrt(off * off + 1), kind));
-        }
-        check(ok, std::string("... and with the range adjusted, thicker to the sides: ") + rgb(at(ranged, 2, 264)) + " | " + rgb(at(ranged, 100, 264)) + " | " +
-                      rgb(at(ranged, 320, 264)));
-    }
-}
-
 // ---- the graphics chip's arithmetic, case by case
 //
 // Many small tiles a picture, each one flat colour whose value is worked out by hand from the chip's
@@ -3594,21 +3596,22 @@ void pixel_centre(Target& t, Stream& st) {
               std::string("... and in one with a negative ") + mirrored[m]);
 }
 
-// The fog's range adjustment about a centre that isn't the viewport's middle, and its ten entries each of its own. As gx.frag's
-// range_adjustment has it: x is the distance from the centre in half viewports, k goes along the entries from the last at
-// x = 0 to the first at x = 1, and the depth is stretched by sqrt(x^2 + k^2) / k. Entry i is 8 + 8 i, in 64ths (1 + i) / 8, so
-// k = (1 + 9 - 9 x) / 8 anywhere. (A wrong centre shows, and entries 2 to 7 swapped in their registers; near the centre k hardly matters.)
+// The fog's range adjustment about a centre that isn't the viewport's middle, and its ten entries each of its own (US 6,580,430,
+// libogc's GX_InitFogAdjTable): the depth, a half, times a factor that is one at the centre column and entry i, 1 + (i + 1) / 16
+// here, 32 (i + 1) columns out, with straight lines between: 1 + columns / 512 anywhere, and 1.625 from 320 columns on. A
+// viewport of half the width makes no difference, nor does a scissor box moved by 40 with everything drawn moved as well.
 void fog_centre(Target& t, Stream& st) {
-    struct View { int width, centre; int columns[6]; };
-    static constexpr View kViews[] = {{640, 160, {53, 160, 302, 339, 373, 416}}, {320, 240, {112, 133, 150, 169, 240, 293}}};
+    struct View { int width, centre; uint32_t box; int columns[6]; };
+    static constexpr View kViews[] = {{640, 160, 0, {0, 53, 160, 302, 416, 600}}, {320, 240, 0, {3, 112, 169, 200, 240, 293}}, {640, 160, 40, {0, 53, 160, 302, 416, 600}}};
     for (const View& v : kViews) {
         stream_begin(st);
-        st.port(0, 0, float(v.width), 528);
         const auto top20 = [](float f) { return f2u(f) >> 12; };
         st.bp(0xEE, top20(1.0f)), st.bp(0xEF, 0), st.bp(0xF0, 0), st.bp(0xF1, top20(0.125f) | 1u << 20 | 2u << 21);  // orthographic, linear from 0.125
         st.bp(0xF2, 0x0000FF);
-        for (uint32_t j = 0; j < 5; ++j) st.bp(0xE9 + j, (8 + 16 * j) | (16 + 16 * j) << 12);  // entries 2j and 2j + 1
-        st.bp(0xE8, uint32_t(342 + v.centre) | 1u << 10);
+        for (uint32_t j = 0; j < 5; ++j) st.bp(0xE9 + j, (272 + 32 * j) | (288 + 32 * j) << 12);  // entries 2j and 2j + 1
+        st.bp(0xE8, (uint32_t(342 + v.centre) + v.box) | 1u << 10);
+        st.port(float(v.box), 0, float(v.width), 528);
+        st.bp(0x59, ((342u + v.box) >> 1) | ((342u >> 1) << 10));  // (last: the centre follows it)
         stream_quad(st, 0, 0, float(v.width), 528, -0.5f, 0xFF0000FFu);
         st.bp(0xF1, 0), st.bp(0xE8, 0);
         st.end_frame();
@@ -3617,12 +3620,12 @@ void fog_centre(Target& t, Stream& st) {
         bool ok = true;
         std::string got;
         for (const int column : v.columns) {
-            const double x = std::fabs(column + 0.5 - v.centre) / (v.width / 2.0), k = (10 - 9 * std::min(x, 1.0)) / 8;
-            const double f = std::clamp(0.5 * std::sqrt(x * x + k * k) / k - 0.125, 0.0, 1.0);
+            const double out = std::min(std::fabs(column + 0.5 - v.centre), 320.0), f = 0.5 * (1 + out / 512) - 0.125;
             ok = ok && near(at(px, column, 264), int(255 * (1 - f)), 0, int(255 * f), 2);
             got += " | " + rgb(at(px, column, 264));
         }
-        check(ok, "the fog's range adjusted about column " + std::to_string(v.centre) + " of " + std::to_string(v.width) + ", by ten entries" + got);
+        check(ok, "the fog's range adjusted about column " + std::to_string(v.centre) + " of " + std::to_string(v.width) +
+                      (v.box ? ", the scissor box moved" : "") + ", by ten entries" + got);
     }
 }
 
@@ -5855,6 +5858,7 @@ int main(int argc, char** argv) {
         copy_memory_rewritten(t, g);
         rg8_gb8(t, g);
         indirect(t, g);
+        range_fog(t, g);
         t.finish(g, false);  // everything this renderer's textures are in, drawn by it
         Stream st;
         joined_primitives(t, st);
@@ -5874,7 +5878,6 @@ int main(int argc, char** argv) {
         copy_palettes(t, st);
         indirect_texture(t, st);
         konst_and_swap(t, st);
-        fog_ranges(t, st);
         lighting(t, st);
         tev_sums(t, st);
         tev_compares(t, st);

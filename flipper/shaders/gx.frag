@@ -466,25 +466,20 @@ int textured_depth(int depth) {
     return (z + int(ztexture_bias() & 0xFFFFFFu) + (how == 1u ? depth : 0)) & 0xFFFFFF;
 }
 
-// What the fog's range adjustment multiplies the eye's depth by.
-//
-// THE SOURCES DISAGREE WITH THIS. US 6,580,430, YAGCD and libogc's GX_InitFogAdjTable all have the
-// ten registers hold the multiplier itself, sqrt(x^2 + k^2) / k in 4.8 fixed point, at 32, 64 .. 320
-// console pixels from the centre. This renderer has always read them as ten values of k (in 64ths),
-// the first for the viewport's edge and the last for its centre, and put those into the formula. It
-// is kept so that no picture changes; this function is all there is to replace. (Theirs would be:
-// d = abs(x - centre) / 32; the entry before the first is 1; an entry is fog_range()'s value / 4.)
-float range_adjustment(float centre, float width) {
-    float x = abs(2.0 * gl_FragCoord.x / (draw.scale_x * width) - 1.0 - centre);  // 0 at the centre, 1 at the edge
-    float place = clamp(9.0 - 9.0 * x, 0.0, 9.0);
-    uint i = min(uint(place), 8u);
-    float k = max(mix(fog_range(i >> 2u)[i & 3u], fog_range((i + 1u) >> 2u)[(i + 1u) & 3u], place - float(i)), 1e-6);
-    return sqrt(x * x + k * k) / k;
+// What the fog's range adjustment multiplies the eye's depth by (US 6,580,430; libogc's
+// GX_InitFogAdjTable and GX_SetFogRangeAdj): ten factors, for a pixel 32, 64 .. 320 console pixels to
+// either side of the centre column, where it is one; straight lines between them, and the last beyond.
+// (The console works it out for two by two pixels at a time: libogc. Here it is each pixel's.)
+float range_factor(uint i) { return i == 0u ? 1.0 : fog_range((i - 1u) >> 2u)[(i - 1u) & 3u]; }
+float range_adjustment(float centre) {
+    float place = min(abs(gl_FragCoord.x / draw.scale_x - centre) / 32.0, 10.0);
+    uint i = min(uint(place), 9u);
+    return mix(range_factor(i), range_factor(i + 1u), place - float(i));
 }
 
 // How much of the fog's colour a pixel at this depth has, in 256ths.
 int fog_density(uint word, int depth) {
-    vec4 terms = fog_terms();  // A, C, and the range adjustment's centre and width
+    vec4 terms = fog_terms();  // A, C, and the range adjustment's centre
     float eye;
     if ((word & 1u) != 0u) {
         eye = terms.x * float(depth) / DEPTHS;
@@ -494,7 +489,7 @@ int fog_density(uint word, int depth) {
         // (Nothing below the line: as far as can be. No source has it.)
         eye = below != 0 ? terms.x * DEPTHS / float(below) : sign(terms.x) * 1e30;
     }
-    if ((word & 0x10u) != 0u) eye *= range_adjustment(terms.z, terms.w);
+    if ((word & 0x10u) != 0u) eye *= range_adjustment(terms.z);
     float f = clamp(eye - terms.y, 0.0, 1.0);
     uint curve = (word >> 1u) & 7u;
     if (curve >= 4u) {

@@ -16,6 +16,7 @@ Nothing has been released. All four games run and play in scripted tests on Wind
   - a Z texture is the last active stage's, not the last one sampled anywhere;
   - gamma applies to copies to the frame buffer only;
   - a copy of the frame buffer in RGB565 or RGB5A3 has exactly the colours of a texture with the same bits: the top bits repeated below, no longer the nearest fraction of 31 or 63 (one step of 255 in some values).
+- Fog that a game thickens towards the sides of the picture (the range adjustment) follows the patent and the console's library: ten factors at every 32 pixels from its centre. It was another curve before, so every picture that uses it changes. Two captured race frames of F-Zero GX and one of Super Monkey Ball 2 have it switched off and are unchanged. With a wide picture the factors still go by the game's own 640 columns.
 - The earlier register-level boot probe is kept as a side tool behind `-DAVF_PROBE=ON` (`docs/probe.md`).
 - `main.dol` is recognised by its SHA-256, and disc images and extracted folders are read without DolphinTool.
 
