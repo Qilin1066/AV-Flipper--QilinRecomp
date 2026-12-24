@@ -1161,6 +1161,34 @@ void z_on_time(Target& t, Stream& st, bool late) {
     check(gx::await_cpu_copy(kZTile), "... and a read with nothing on its way doesn't wait");
 }
 
+// With no renderer, as main.cpp has it after a lost device: a frame dropped undrawn leaves no read of
+// its copies waiting, and the renderer isn't gone before a thread waiting on its semaphore has left it.
+void no_renderer_waits() {
+    constexpr uint32_t kTo = 0x00993000u;
+    gx::Frame f;
+    gx::Copy c{};
+    c.dest = kTo, c.to_memory = true;
+    f.copies.push_back(c);
+    static std::atomic<int> inside{0};
+    static const gx::TicketWait slow = [](void*, uint64_t, uint64_t) {
+        inside.store(1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        inside.store(2);
+        return false;
+    };
+    gx::set_ticket_wait(slow, nullptr);
+    gx::cpu_copies_queued(f);
+    gx::frame_dropped(f);
+    check(gx::await_cpu_copy(kTo) && inside.load() == 0, "a read of a copy whose frame was dropped undrawn doesn't wait");
+    gx::cpu_copies_queued(f);
+    gx::cpu_copy_submitted(kTo, 1, nullptr, 0, 0);
+    std::thread game([] { gx::await_cpu_copy(kTo); });
+    while (inside.load() == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    gx::set_ticket_wait(nullptr, nullptr);
+    check(inside.load() == 2, "the renderer is let go only once no thread waits on its semaphore");
+    game.join();
+}
+
 // A copy for the CPU that half scale leaves without a pixel (1x1 halved): nothing to copy back
 // (Vulkan takes no copy of no regions), nothing written, and a read of it doesn't wait.
 void empty_cpu_copy(Target& t, Stream& st) {
@@ -5442,6 +5470,7 @@ int blend_states(host::Gpu& gpu) {
         scene(g, 24);
         check(t.finish(g, false) == beside, "a renderer made after a lost device draws the same, the blending set the device's own way");
     }
+    no_renderer_waits();
     // States known before (games/blend_states.hpp): built from the start, without a draw's asking. Each of
     // the lists' rows is a state Vulkan has.
     for (const char* exe : {"supermonkeyball", "supermonkeyball2", "fzerogx", "fzeroax"}) {

@@ -510,6 +510,8 @@ int main() {
         const std::string problem = avf::take_dvd_problem(), name = path.filename().string();
         check(problem.contains("The disc image " + name) && problem.contains("qilin-disc verify \"" + name) && avf::take_dvd_problem().empty(),
               "the player is told once which image, and how to check it");
+        check(!avf::g_stream_reader(uint64_t{1} << 40, streamed, sizeof streamed) && avf::take_dvd_problem().empty(),
+              "music that can't be read after it takes nothing of that off the screen");
         check(avf::g_bytes_kept.load() >= 0x20, "what is read is offered to the modules' keeper");
         advance(cpu, ms(1));
         check(callbacks.size() == 2 && callbacks[1].fn == cb + 4 && callbacks[1].a0 == 0xFFFFFFFFu && dvd("DVDReadPrio", file1, buffer, 0x20, 0, 2) == 0xFFFFFFFFu,

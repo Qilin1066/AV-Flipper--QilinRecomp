@@ -99,7 +99,7 @@ struct Checker {
     // GCZ: 32 bytes of header, a pointer per block, an Adler-32 per block of its stored bytes, the blocks.
     void gcz(const uint8_t* header) {
         constexpr uint64_t kStored = 1ull << 63;
-        const uint64_t size = le64(header + 8), disc = le64(header + 16);
+        const uint64_t size = le64(header + 8);
         const uint32_t block_size = le32(header + 24), count = le32(header + 28);
         // (Disc::open has checked these against the file's size, and each block's place.)
         std::vector<uint8_t> tables(size_t{count} * 12), block;
@@ -111,8 +111,8 @@ struct Checker {
         uint32_t wrong = 0, first = 0;
         for (uint32_t i = 0; i < count; ++i) {
             const uint64_t pointer = le64(&tables[size_t{i} * 8]), start = pointer & ~kStored;
-            uint64_t end = i + 1 < count ? le64(&tables[size_t{i + 1} * 8]) & ~kStored : size;
-            if (pointer & kStored) end = start + std::min<uint64_t>(block_size, disc - uint64_t{i} * block_size);
+            // (Up to the next block's place, as the reader takes it: a last block may be stored padded to a whole one.)
+            const uint64_t end = i + 1 < count ? le64(&tables[size_t{i + 1} * 8]) & ~kStored : size;
             bool right = end >= start && end - start <= 2 * uint64_t{block_size} + 1024;
             if (right) {
                 block.resize(static_cast<size_t>(end - start));

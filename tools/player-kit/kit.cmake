@@ -192,7 +192,7 @@ endforeach()
 # What the lifted code includes (qilin lift's output, and qilin-dsp's the DSP core's), and no other
 # header of the runtime's: every one here is part of each compiled file's key in the player's cache, so
 # an update that changed any of them compiled every game again. (package-android.py and
-# package-ios-kit.sh have the same list.)
+# package-ios-kit.sh have the same list; check-kit-includes.py stops a packaging that lacks one.)
 set(kit_headers)
 foreach(header IN ITEMS cpu native_memory system)
     list(APPEND kit_headers ${CMAKE_SOURCE_DIR}/runtime/include/qilin/rt/${header}.hpp)

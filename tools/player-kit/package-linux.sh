@@ -83,6 +83,7 @@ for f in kit/qilin kit/qilin-disc kit/qilin-dsp kit/lib/libavf_kit.a kit/build-f
          kit/include/dsp_core.hpp kit/include/qilin/rt/system.hpp; do
     [ -f "$pkg/$f" ] || { echo "package-linux.sh: $f is missing from the kit" >&2; exit 1; }
 done
+python3 "$here/check-kit-includes.py" "$pkg/kit/include"
 
 cp "$build/qilin_launcher" "$pkg/Play $TITLE"
 cp "$root/recomplauncher.json" "$pkg/recomplauncher.json"

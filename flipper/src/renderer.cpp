@@ -598,10 +598,10 @@ struct Renderer::Impl {
         if (fsr3_ready < 0) {
             std::string why;
             qilin::gfx::Fsr3UpscaleDevice dev;
-            dev.gpu = gpu.physical, dev.device = gpu.device, dev.cache = pipeline_cache, dev.storage_without_format = gpu.storage_without_format;
+            dev.gpu = gpu.physical, dev.device = gpu.device, dev.cache = own_cache, dev.storage_without_format = gpu.storage_without_format;
             qilin::gfx::fsr3_upscale_init(dev);
             if (!qilin::gfx::fsr3_upscale_available()) why = "no FSR 3 upscaler (its formats or features)";
-            fsr3_ready = why.empty() && fsr3_inputs.init(gpu.physical, gpu.device, pipeline_cache, kMaxSlots, &why) ? 1 : 0;
+            fsr3_ready = why.empty() && fsr3_inputs.init(gpu.physical, gpu.device, own_cache, kMaxSlots, &why) ? 1 : 0;
             if (!fsr3_ready) {
                 rt::log("render: FSR 3 is off: this device has %s", why.c_str());
                 fsr3_inputs.destroy();
@@ -841,7 +841,7 @@ struct Renderer::Impl {
         fg_due = false;
         if (fg_ready < 0) {
             std::string why;
-            fg_ready = qilin::gfx::fsr3_fg_init(gpu.physical, gpu.device, pipeline_cache, kMaxSlots, &why) ? 1 : 0;
+            fg_ready = qilin::gfx::fsr3_fg_init(gpu.physical, gpu.device, own_cache, kMaxSlots, &why) ? 1 : 0;
             if (!fg_ready) rt::log("render: FSR 3 frame generation is off: %s", why.c_str());
         }
         if (fg_ready != 1 || !fg_hudless.image) return;
@@ -1035,7 +1035,7 @@ struct Renderer::Impl {
     double stall_ms = 0;
     VkPipelineCache pipeline_cache = VK_NULL_HANDLE;
     std::filesystem::path cache_path;
-    // What the drawing thread and blend_worker build while the workers are busy (clears, copies,
+    // What the drawing thread and blend_worker build while the workers are busy (clears, copies, FSR 3's,
     // a new blend state's) has a cache of its own, in its own file: a driver may hold a lock inside
     // a cache while it builds into it, or hands its bytes to the saver, and there too the workers'
     // low priority would be the drawing thread's wait.

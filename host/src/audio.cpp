@@ -143,7 +143,13 @@ bool AudioOut::open(bool fallback) {
             // calls feed (which reads the queue under the stream's lock) from the moment it is.
             set_target();
             exclusive_->set_paused(paused_);
+            // (Its own thread fades at a pause, and set_paused leaves feed's fade alone: at full here, or a
+            // device opened while paused stayed silent once playing again.)
+            pause_ramp_.jump(1.0f);
+            pause_faded_.store(false, std::memory_order_relaxed);
             if (SDL_SetAudioStreamGetCallback(stream_, feed_it, this)) return true;
+            pause_ramp_.jump(paused_ ? 0.0f : 1.0f);
+            pause_faded_.store(paused_, std::memory_order_relaxed);
             // Not a reason to stop the game: the device is shared through SDL instead, as for any
             // other refusal of exclusive mode (this ended the game before).
             why = std::string("its stream can't be fed: ") + SDL_GetError();
@@ -264,6 +270,7 @@ std::string AudioOut::keep_playing() {
     retry_ns_ = now;
     const std::string was = device_name_;
     const std::lock_guard l(device_lock_);
+    if (stream_ && !lost && !on_fallback_ && !options_.device.empty()) chosen_.stopped(now);
     close();
     silent_ = 0;
     lost_.store(false, std::memory_order_release);  // (the old stream is gone: nothing more of it)
@@ -287,10 +294,10 @@ std::string AudioOut::keep_playing() {
 
 // The settings' device while the default stands in for it: plugged in again (SDL lists it), the
 // stream goes back to it. Looked for every 3 s; if it's listed but won't open (another program
-// has it exclusively, say), the default is opened again and the next look is 30 s on.
+// has it exclusively, say), the default is opened again and the next try is 30 s on; one that
+// stops again soon after is left alone for longer (DeviceReturn).
 std::string AudioOut::return_to_chosen(uint64_t now) {
-    if (!on_fallback_ || options_.device.empty() || now - chosen_look_ns_ < chosen_wait_ns_) return {};
-    chosen_look_ns_ = now;
+    if (!on_fallback_ || options_.device.empty() || !chosen_.look_due(now)) return {};
     bool listed = false;
     int n = 0;
     if (SDL_AudioDeviceID* ids = SDL_GetAudioPlaybackDevices(&n)) {
@@ -298,18 +305,18 @@ std::string AudioOut::return_to_chosen(uint64_t now) {
             if (const char* name = SDL_GetAudioDeviceName(ids[i])) listed = options_.device == name;
         SDL_free(ids);
     }
-    if (!listed) return {};
+    if (!chosen_.go_back(now, listed)) return {};
     const std::string was = device_name_;
     const std::lock_guard l(device_lock_);
     close(true);  // (the default is playing: faded out, not cut off)
     silent_ = 0;
     if (open(false)) {
         if (on_fallback_) return {};  // (gone again between the look and the open: on the default as before)
-        chosen_wait_ns_ = 3'000'000'000;
+        chosen_.returned(now);
         return "sound: " + options_.device + " is connected again: now on " + device_name_ + (surround() ? ", 5.1" : ", stereo");
     }
     const std::string why = SDL_GetError();
-    chosen_wait_ns_ = 30'000'000'000;
+    chosen_.refused(now);
     if (!open(true)) {
         device_name_ = "none";
         return "sound: " + options_.device + " is connected but won't open (" + why + "), nor will " + was + ": silent until a device does";

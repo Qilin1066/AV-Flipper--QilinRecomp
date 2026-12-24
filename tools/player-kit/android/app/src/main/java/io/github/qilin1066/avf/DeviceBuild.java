@@ -154,7 +154,24 @@ final class DeviceBuild {
     static void run(Context context, Path directory, String stage, List<String> args)
             throws IOException, InterruptedException {
         int code = start(context, directory, stage, args, null);
-        if (code != 0) throw new IOException(stage + " failed (" + code + "). See the build log.");
+        if (code != 0) throw toolFailed(context, stage, code);
+    }
+
+    private static IOException toolFailed(Context context, String what, int code) {
+        return new IOException(ImportCopy.toolProblem(what, code, root(context).toFile().getUsableSpace()));
+    }
+
+    // One file compiled; false if Android ended the compiler for want of memory.
+    private static boolean compileOne(Context context, Path stage, String name, List<String> command)
+            throws IOException, InterruptedException {
+        // Each compiler's words in a file of its own, then in the build log: several write at once.
+        Path output = stage.resolve(name + ".txt");
+        int code = start(context, stage, "Compiling " + name, command, output.toFile());
+        String said = readText(output);
+        if (!said.isEmpty()) appendLog(context, name + ": " + said + "\n");
+        if (ImportCopy.killed(code)) return false;
+        if (code != 0) throw toolFailed(context, "Compiling " + name, code);
+        return true;
     }
 
     static synchronized void appendLog(Context context, String text) throws IOException {
@@ -303,7 +320,10 @@ final class DeviceBuild {
         progress.accept("Compiling " + kept + " of " + sources.size() + " files…");
         ExecutorService pool = Executors.newFixedThreadPool(jobs);
         try {
-            ExecutorCompletionService<Void> compiles = new ExecutorCompletionService<>(pool);
+            // (Each says -1, or which file it was that Android ended the compiler of.)
+            ExecutorCompletionService<Integer> compiles = new ExecutorCompletionService<>(pool);
+            List<Integer> again = new ArrayList<>();
+            List<List<String>> commands = new ArrayList<>(java.util.Collections.nCopies(sources.size(), null));
             for (int i : order) {
                 String object = stage.resolve("chunk-" + i + ".o").toString();
                 objects[i] = object;
@@ -315,25 +335,34 @@ final class DeviceBuild {
                     "-I", kit.resolve("include").toString(), "-I", generated.toString()));
                 compile.addAll(List.of("-c", sources.get(i).toString(), "-o", object));
                 String name = sources.get(i).getFileName().toString();
-                // Each compiler's words in a file of its own, then in the build log: several write at once.
-                File output = stage.resolve("chunk-" + i + ".txt").toFile();
+                commands.set(i, compile);
                 compiles.submit(() -> {
-                    int code = start(context, stage, "Compiling " + name, compile, output);
-                    String said = readText(output.toPath());
-                    if (!said.isEmpty()) appendLog(context, name + ": " + said + "\n");
-                    if (code != 0) throw new IOException("Compiling " + name + " failed (" + code + "). See the build log.");
+                    if (!compileOne(context, stage, name, compile)) return i;
                     if (cache != null) objects[i] = cache.keep(keys[i], Path.of(object)).toString();
-                    return null;
+                    return -1;
                 });
             }
-            for (int done = kept + 1; done <= sources.size(); ++done) {
+            int done = kept;
+            for (int ended = 0; ended < order.size(); ++ended) {
                 try {
-                    compiles.take().get();
+                    int stopped = compiles.take().get();
+                    if (stopped >= 0) {
+                        again.add(stopped);
+                        continue;
+                    }
                 } catch (ExecutionException e) {
                     if (e.getCause() instanceof IOException) throw (IOException) e.getCause();
                     throw new IOException("Compiling the game failed: " + e.getCause(), e);
                 }
-                progress.accept("Compiling " + done + " of " + sources.size() + " files…");
+                progress.accept("Compiling " + ++done + " of " + sources.size() + " files…");
+            }
+            // Those whose compiler Android ended, beside the others, for want of memory: one at a time.
+            for (int i : again) {
+                String name = sources.get(i).getFileName().toString();
+                appendLog(context, "\n" + name + ": its compiler was ended for want of memory; again on its own\n");
+                if (!compileOne(context, stage, name, commands.get(i))) throw toolFailed(context, "Compiling " + name, 128 + 9);
+                if (cache != null) objects[i] = cache.keep(keys[i], Path.of(objects[i])).toString();
+                progress.accept("Compiling " + ++done + " of " + sources.size() + " files…");
             }
         } finally {
             // (After a failure: the compilers still running are ended, start's InterruptedException,
@@ -420,10 +449,23 @@ final class DeviceBuild {
             progress.accept("Recompiling your game image…");
             DeviceRecipe.generate(context, game, disc, kit, stage, generated);
             ObjectCache cache = new ObjectCache(work.resolve("objects"));
-            Path output = compileAndLink(context, kit, stage, generated, game, cache, progress);
+            Path output;
+            try {
+                output = compileAndLink(context, kit, stage, generated, game, cache, progress);
+            } catch (IOException e) {
+                // The compiler's files are unpacked again for the next try: some may be damaged (a phone that
+                // went off just after they were written), and nothing else would ever replace them.
+                Files.deleteIfExists(kit.resolve("apk-version"));
+                throw e;
+            }
             if (!input.equals(inputId(context, game))) throw new IOException("The game image changed during compilation.");
             if (Files.size(output) == 0 || !output.toFile().setReadOnly())
                 throw new IOException("Could not make the game runtime read-only.");
+            // On the storage before the receipt that vouches for it: a phone that went off just after the
+            // build could keep the receipt and a cut library, "Ready" and never starting.
+            try (FileChannel written = FileChannel.open(output, StandardOpenOption.READ)) {
+                written.force(true);
+            }
             // The receipt goes first: a library without one is built again, never taken for the new one.
             Files.deleteIfExists(done);
             Files.move(output, library(context, game).toPath(), StandardCopyOption.REPLACE_EXISTING,

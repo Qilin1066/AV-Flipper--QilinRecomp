@@ -54,6 +54,8 @@ for f in kit/qilin.exe kit/qilin-disc.exe kit/qilin-dsp.exe kit/lib/libavf_kit.a
     [ -f "$pkg/$f" ] || { echo "package.sh: $f is missing from the kit" >&2; exit 1; }
 done
 
+python3 "$here/check-kit-includes.py" "$pkg/kit/include"
+
 "$here/trim-toolchain.sh" "$LLVM_MINGW_WINDOWS" "$pkg/kit/toolchain"
 cp "$build/qilin_launcher.exe" "$pkg/Play $TITLE.exe"
 cp "$root/recomplauncher.json" "$pkg/recomplauncher.json"

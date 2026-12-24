@@ -30,6 +30,11 @@ public final class ImportCopyTest {
         byte[] image = new byte[20 << 20];
         for (int i = 0; i < image.length; ++i) image[i] = (byte) (i * 31 + (i >> 11));
 
+        // A build's tool that failed: a full storage, Android ending it for memory, its own error.
+        check(ImportCopy.buildProblem(new IOException(ImportCopy.toolProblem("Compiling a", 1, 5 << 20))).contains("ran out of space"), "a tool on a full storage");
+        check(ImportCopy.killed(137) && !ImportCopy.killed(1) && ImportCopy.toolProblem("Compiling a", 137, 1L << 30).contains("memory"), "a tool Android ended");
+        check(ImportCopy.toolProblem("Compiling a", 1, -1).equals("Compiling a failed (1). See the build log."), "a tool's own error");
+
         // A whole copy: every byte, progress each 8 MB and at the start.
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         AtomicLong last = new AtomicLong(-1);

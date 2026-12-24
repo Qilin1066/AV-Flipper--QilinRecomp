@@ -404,7 +404,7 @@ bool read_stream(uint64_t offset, uint8_t* out, size_t bytes) {
     rt::log("streamed music: %zu bytes at %08llX of %s can't be read (%s): silence in their place", bytes,
             static_cast<unsigned long long>(offset), image.c_str(), read.error().c_str());
     const std::lock_guard lock(g_problem_lock);
-    if (g_problem.empty())  // (a failed read's word is the weightier one)
+    if (g_problem.empty() && !g_problem_stays)  // (a failed read's word is the weightier one, and stays on the screen once taken)
         g_problem_stays = false, g_problem = "A part of the music can't be read from the disc image " + image + ":\nit is silent there, and the game goes on.\n" + how_to_check(image);
     return false;
 }

@@ -177,6 +177,35 @@ int main() {
         }
         std::printf("a lost device: %s; then %u callbacks in 300 ms or more\n", note.c_str(), stats.callbacks);
     }
+    // The device named in the settings stops while SDL still lists it: the default takes over, it is
+    // gone back to 3 s later, and once it stops again it is left alone.
+    if (const auto names = [] { const AudioOut any; return AudioOut::playback_devices(); }(); !names.empty()) {
+        AudioOut::Options options;
+        options.device = names.front();
+        AudioOut out(options);
+        std::atomic<bool> stop{false};
+        std::thread producer([&] { play(out, stop); });
+        const auto note_within = [&](unsigned ms) {
+            std::string note;
+            for (const uint64_t end = SDL_GetTicks() + ms; note.empty() && SDL_GetTicks() < end; SDL_Delay(10)) note = out.keep_playing();
+            return note;
+        };
+        out.stop_device_for_test();
+        const std::string away = note_within(5000), back = note_within(8000);
+        out.stop_device_for_test();
+        const std::string again = note_within(5000), then = note_within(5000);
+        stop.store(true);
+        producer.join();
+        if (away.find("stopped") == std::string::npos || back.find("connected again") == std::string::npos ||
+            again.find("stopped") == std::string::npos || !then.empty()) {
+            std::printf("FAIL a device that hangs: \"%s\", \"%s\", \"%s\", \"%s\"\n", away.c_str(), back.c_str(), again.c_str(), then.c_str());
+            return 1;
+        }
+        std::printf("a named device that hangs: %s; %s; then left alone\n", away.c_str(), back.c_str());
+    } else {
+        std::puts("FAIL the dummy driver lists no device");
+        return 1;
+    }
     // SDL moves a stream on the default device to the new default when the system's changes, and
     // that device takes its sound in pieces of its own size: the queue's target follows the period
     // keep_playing reads again. Here the limits are set as for a device of 1024 frames at 48 kHz, and

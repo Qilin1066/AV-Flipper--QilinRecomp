@@ -1686,8 +1686,12 @@ std::unordered_map<uint32_t, uint32_t> g_cpu_outstanding;  // by destination: ha
 std::deque<CpuCopy> g_cpu_submitted;                       // in the order submitted
 TicketWait g_ticket_wait = nullptr;
 void* g_ticket_context = nullptr;
+unsigned g_ticket_waits = 0;  // threads in g_ticket_wait, which run without the lock
 uint64_t g_cpu_waits = 0, g_cpu_wait_ns = 0;
 
+void one_less(uint32_t dest) {  // (under g_cpu_lock)
+    if (auto it = g_cpu_outstanding.find(cpu_key(dest)); it != g_cpu_outstanding.end() && --it->second == 0) g_cpu_outstanding.erase(it);
+}
 // As the console writes a copy in RGBA8's layout (Z24X8's too: X, Z high | Z middle, low):
 // a 4x4 tile, alpha and red of each pixel, then green and blue. (Under g_cpu_lock.)
 void write_tile(const CpuCopy& c) {
@@ -1699,7 +1703,7 @@ void write_tile(const CpuCopy& c) {
             tile[2 * i] = px[3], tile[2 * i + 1] = px[0];
             tile[32 + 2 * i] = px[1], tile[32 + 2 * i + 1] = px[2];
         }
-    if (auto it = g_cpu_outstanding.find(cpu_key(c.dest)); it != g_cpu_outstanding.end() && --it->second == 0) g_cpu_outstanding.erase(it);
+    one_less(c.dest);
 }
 void reach(uint64_t ticket) {  // (under g_cpu_lock)
     const size_t before = g_cpu_submitted.size();
@@ -1727,12 +1731,13 @@ void cpu_copies_reached(uint64_t ticket) {
     reach(ticket);
 }
 void set_ticket_wait(TicketWait wait, void* context) {
-    std::lock_guard l(g_cpu_lock);
+    std::unique_lock l(g_cpu_lock);
     g_ticket_wait = wait, g_ticket_context = context;
     if (!wait) {  // the renderer is gone: what it never drew won't come
         g_cpu_submitted.clear();
         g_cpu_outstanding.clear();
         g_cpu_cv.notify_all();
+        g_cpu_cv.wait(l, [] { return g_ticket_waits == 0; });  // (its semaphore is destroyed next; a wait is a quarter of a second at most)
     }
 }
 bool await_cpu_copy(uint32_t dest) {
@@ -1759,10 +1764,13 @@ bool await_cpu_copy(uint32_t dest) {
         }
         const TicketWait wait = g_ticket_wait;
         void* context = g_ticket_context;
+        ++g_ticket_waits;
         l.unlock();
         const bool passed = wait(context, ticket, deadline - now);
         l.lock();
+        if (--g_ticket_waits == 0 && !g_ticket_wait) g_cpu_cv.notify_all();  // (set_ticket_wait)
         if (passed) reach(ticket);
+        else if (g_ticket_wait) g_cpu_cv.wait_for(l, std::chrono::milliseconds(1));  // (a lost device answers at once, every time)
     }
     ++g_cpu_waits, g_cpu_wait_ns += now_ns() - t0;
     if (!ok) {
@@ -1862,6 +1870,15 @@ void copy_fetched(const CopyFetch& fetch, const uint8_t* rgba) {
     if (it == g_sent.end()) return;  // (written over since)
     if (rgba) encode_copy(it->format, rgba, it->width, it->height, it->kept);
     g_sent.erase(it);
+}
+void frame_dropped(const Frame& frame) {
+    {
+        std::lock_guard l(g_cpu_lock);
+        for (const Copy& c : frame.copies)
+            if (c.to_memory && !c.to_xfb) one_less(c.dest);
+        g_cpu_cv.notify_all();
+    }
+    for (const CopyFetch& each : frame.fetches) copy_fetched(each, nullptr);
 }
 void encode_copy(uint32_t format, const uint8_t* rgba, uint32_t width, uint32_t height, uint8_t* out) {
     const uint32_t bits = copy_bits(format);

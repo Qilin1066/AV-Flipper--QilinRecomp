@@ -66,6 +66,7 @@ for f in qilin qilin-disc qilin-dsp lib/libavf_kit.a build-flags.txt include/dsp
          $(kit_game_files .); do
     [ -f "$kit/$f" ] || { echo "package-macos.sh: kit/$f is missing" >&2; exit 1; }
 done
+python3 "$here/check-kit-includes.py" "$kit/include"
 # The iOS kit: built for iPadOS and iOS (a CMake build of its own), as it is.
 ios_kit=${IOS_KIT:-}
 if [ -z "$ios_kit" ]; then

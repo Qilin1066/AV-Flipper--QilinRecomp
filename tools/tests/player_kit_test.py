@@ -96,6 +96,23 @@ class PlayerKit(unittest.TestCase):
             r = subprocess.run([shutil.which(shell), "-n", script.as_posix()], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, f"{script.name}: {r.stderr}")
 
+    def test_kit_has_what_lifted_code_includes(self):
+        # kit.cmake's headers are all the recompiler's output needs, and one that is missing is named.
+        listed = re.search(r"foreach\(header IN ITEMS ([\w ]+)\)", (KIT / "kit.cmake").read_text(encoding="utf-8"))[1].split()
+        check = [sys.executable, KIT / "check-kit-includes.py"]
+        with tempfile.TemporaryDirectory(prefix="kit é ") as tmp:
+            include = pathlib.Path(tmp)
+            (include / "qilin/rt").mkdir(parents=True)
+            for header in listed:
+                shutil.copy(ROOT / f"runtime/include/qilin/rt/{header}.hpp", include / "qilin/rt")
+            shutil.copy(ROOT / "host/src/dsp_core.hpp", include)
+            r = subprocess.run([*check, include], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            (include / "qilin/rt/native_memory.hpp").unlink()
+            r = subprocess.run([*check, include], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("qilin/rt/native_memory.hpp", r.stderr)
+
     def test_source_builds_name_the_same_games(self):
         shell, power = (ROOT / "avf.sh").read_text(encoding="utf-8"), (ROOT / "tools/build-avf.ps1").read_text(encoding="utf-8")
         for game, (title, build, disc, option) in GAMES.items():

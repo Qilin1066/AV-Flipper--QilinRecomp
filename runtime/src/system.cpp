@@ -18,6 +18,9 @@
 #include <vector>
 
 #include "qilin/rt/memory.hpp"
+#if defined(__APPLE__)
+#include <pthread.h>  // pthread_main_np
+#endif
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -475,7 +478,7 @@ void on_fatal(void (*show)(const char* message)) { g_show_fatal.store(show, std:
 // One fatal error's report at a time: two threads faulting together (the GPU thread's error and
 // the game's, on the same bad data) mixed their lines in the log, each showed a message, and the
 // first one closed ended the program under the other.
-static std::mutex g_fatal_report;
+static std::timed_mutex g_fatal_report;
 
 void fatal(Cpu* c, const char* format, ...) {
     thread_local bool in_fatal = false;
@@ -495,7 +498,15 @@ void fatal(Cpu* c, const char* format, ...) {
         va_end(again);
     }
     // Held until the program ends: a second thread's error waits here, and writes no second report.
-    const std::unique_lock hold(g_fatal_report);
+    std::unique_lock hold(g_fatal_report, std::defer_lock);
+#if defined(__APPLE__)
+    // (But for the main thread: there every message is shown through it, so waiting for another thread's
+    // to be closed it waited for itself, and the game hung without a word.)
+    if (pthread_main_np()) (void)hold.try_lock_for(std::chrono::seconds(2));
+    else hold.lock();
+#else
+    hold.lock();
+#endif
     vreport(c, format, args);
     va_end(args);
     if (!c && tl_role) emit("  (on %s)\n", tl_role);

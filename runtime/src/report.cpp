@@ -91,7 +91,7 @@ void name_guest_address(char* what, size_t size, const void* address) {
     uint32_t guest = 0;
     if (!address || !guest_address_of(address, guest)) return;
     const size_t used = std::strlen(what);
-    if (used + 1 < size) std::snprintf(what + used, size - used, ": guest address %08X, where nothing is mapped", guest);
+    if (used + 1 < size) std::snprintf(what + used, size - used, ": guest address %08X, not mapped or not to be written", guest);
 }
 
 [[noreturn]] void on_terminate() {

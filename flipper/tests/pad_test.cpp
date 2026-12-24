@@ -7,6 +7,7 @@
 
 #include "boot.hpp"
 #include "input.hpp"
+#include "recorder.hpp"
 #include "device_harness.hpp"
 #include "builds.hpp"
 
@@ -21,6 +22,11 @@ namespace avf {
 GcPad gc_pad(int port) { return pads[port]; }
 GcPad consume_gc_pad(int port) { return pads[port]; }
 void gc_rumble(int port, bool on) { rumble[port] = on; }
+// (latency.cpp's report of slow frames reads them; the recorder isn't in this test)
+gx::RecorderStats& gx::recorder_stats() {
+    static RecorderStats stats;
+    return stats;
+}
 }
 
 int main() {

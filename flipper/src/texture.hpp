@@ -74,8 +74,12 @@ void cpu_copies_queued(const Frame& frame);
 void cpu_copy_submitted(uint32_t dest, uint64_t ticket, const uint8_t* rgba, uint32_t width, uint32_t height);
 // The renderer: the GPU has passed `ticket`: those copies go to guest memory now.
 void cpu_copies_reached(uint64_t ticket);
+// The main thread: a frame taken from the recorder goes back without being drawn (after a lost
+// device): its copies for the CPU and for the audio RAM won't come, and nothing waits for them.
+void frame_dropped(const Frame& frame);
 // How a waiting thread waits for the GPU to pass a ticket (the renderer's timeline
-// semaphore; true if it did within the time); null: no renderer.
+// semaphore; true if it did within the time); null: no renderer, and no thread is in the one
+// before any more on return.
 using TicketWait = bool (*)(void* context, uint64_t ticket, uint64_t timeout_ns);
 void set_ticket_wait(TicketWait wait, void* context);
 // The game's thread: every copy to `dest` handed to the renderer is in guest memory on

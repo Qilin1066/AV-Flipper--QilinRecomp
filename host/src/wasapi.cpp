@@ -389,8 +389,9 @@ void serve(Exclusive::State* st, const std::string& wanted, const SDL_AudioSpec&
     const int bytes = int(frames * block);
     // Held on the system's default, Windows' default changed (a headset chosen, speakers plugged
     // in): this one is let go so that AudioOut opens the new one, as SDL moves a shared stream; and
-    // the device held unplugged: let go at once. Told by Windows (Watch); where it won't tell, the
-    // default is looked at once a second as before.
+    // the device held unplugged: let go at once. Told by Windows (Watch), from here on: the default is
+    // looked at once, as it may have changed while this device was being opened (a headset plugged in
+    // changes it more than once). Where Windows won't tell, once a second.
     const HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     Watch* watch = wake && !id.empty() ? new Watch(id, on_default, wake) : nullptr;
     if (watch && FAILED(enumerator->RegisterEndpointNotificationCallback(watch))) watch->Release(), watch = nullptr;
@@ -404,6 +405,7 @@ void serve(Exclusive::State* st, const std::string& wanted, const SDL_AudioSpec&
     gain.set_length(std::max(1u, chosen->rate / 100));
     gain.jump(st->paused.load(std::memory_order_relaxed) ? 0.0f : system_gain);
     bool stopping = false;
+    bool look = true;
     ULONGLONG looked = GetTickCount64(), volume_looked = looked, stop_asked = 0;
     for (;;) {
         DWORD woke;
@@ -423,8 +425,8 @@ void serve(Exclusive::State* st, const std::string& wanted, const SDL_AudioSpec&
             st->gone = watch->why();
             break;
         }
-        if (!watch && on_default && !id.empty() && GetTickCount64() - looked >= 1000) {
-            looked = GetTickCount64();
+        if (on_default && !id.empty() && (look || (!watch && GetTickCount64() - looked >= 1000))) {
+            look = false, looked = GetTickCount64();
             Com<IMMDevice> now;
             if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, now.out())) && endpoint_id(now.p) != id) {
                 st->gone = "Windows' default device changed";

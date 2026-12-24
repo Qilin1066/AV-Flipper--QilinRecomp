@@ -156,7 +156,10 @@ jobs:
             -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \
             "-DQILIN_GRAPHICS_TEST_ENV=LD_PRELOAD=$(gcc-14 -print-file-name=libasan.so):$lvp"
       - name: Build
-        run: cmake --build build --parallel 1
+        # Two at once: one at a time took 47 of the job's 70 minutes, a third of them for two files (the
+        # lifted test cases, ten and eight minutes). Should their compilers not fit in the runner's memory
+        # together, what is left is built one at a time.
+        run: cmake --build build --parallel 2 || cmake --build build --parallel 1
       - name: Test
         env:
           # Whole stacks through code built without frame pointers (the driver's), symbolised by LLVM's.
@@ -164,8 +167,12 @@ jobs:
           ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
           LSAN_OPTIONS: suppressions=${{ github.workspace }}/tools/check/lsan.supp:print_suppressions=0
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
-        run: xvfb-run -a env QILIN_REQUIRE_GRAPHICS=1 ctest --test-dir build --output-on-failure --timeout 600 -E '^flipper_render_test$'
-      # The render test apart, without the leak check: with whole stacks kept for every allocation,
+        run: xvfb-run -a env QILIN_REQUIRE_GRAPHICS=1 ctest --test-dir build --output-on-failure --timeout 600 -E '^flipper_(render|blend_states|no_threads)_test$'
+      # The tests that draw most apart, without the leak check (flipper_scaled_copy_test keeps it, for
+      # what a renderer leaks). It made blend_states_test 14 times as slow as without the sanitizers
+      # (423 s against 31) and no_threads_test 15 times, where the render test here takes twice as long.
+      # One after another: side by side they would only share the runner's four processors, which
+      # lavapipe fills by itself. The render test: with whole stacks kept for every allocation,
       # lavapipe took seven minutes to compile the ubershader's 90 pipelines, which the test does four
       # times (each renderer it makes, and again for multisampling), and passed 25 minutes unfinished.
       # Its memory errors and undefined behaviour are still the first report's; what the renderer
@@ -175,7 +182,7 @@ jobs:
           ASAN_OPTIONS: detect_leaks=0
           ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
-        run: xvfb-run -a env QILIN_REQUIRE_GRAPHICS=1 ctest --test-dir build --output-on-failure -R '^flipper_render_test$'
+        run: xvfb-run -a env QILIN_REQUIRE_GRAPHICS=1 ctest --test-dir build --output-on-failure --no-tests=error -R '^flipper_(render|blend_states|no_threads)_test$'
   # Clang 19's AddressSanitizer and UndefinedBehaviorSanitizer (its checks aren't all GCC's) on what
   # needs no window or Vulkan: the disc reader, the lifter, its differential tests and the runtime.
   sanitize-clang:

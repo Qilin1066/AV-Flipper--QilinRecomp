@@ -85,6 +85,19 @@ final class ImportCopy {
         return e;
     }
 
+    // Whether a tool's exit code is Android ending it (SIGKILL): memory ran short.
+    static boolean killed(int code) { return code == 128 + 9; }
+
+    // What to say of a build's tool that failed. `free`: the bytes left where it writes. (Its own
+    // "No space left on device" is in the log only, and a tool Android ended says nothing at all.)
+    static String toolProblem(String what, int code, long free) {
+        if (free >= 0 && free < (32L << 20)) return what + " failed: No space left on device";  // (buildProblem's words then)
+        if (killed(code))
+            return what + " was stopped by Android: the phone ran out of memory. Close other apps, then tap Build again: "
+                + "what is already compiled is kept.";
+        return what + " failed (" + code + "). See the build log.";
+    }
+
     // The same for the build (unpacking the compiler, writing the game's code): what to do about it.
     static String buildProblem(Exception e) {
         if (outOfSpace(e))

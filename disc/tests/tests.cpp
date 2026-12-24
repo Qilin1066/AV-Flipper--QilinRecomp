@@ -1071,6 +1071,12 @@ int main() {
                 Bytes gcz = t::write_gcz(padded, 0x4000);
                 for (int i = 0; i < 8; ++i) gcz[16 + i] = static_cast<uint8_t>(uint64_t{image.size()} >> (8 * i));
                 write(dir / "padded.gcz", gcz);
+                // Stored as it is, padding and all: whole as well, and the check says so.
+                Bytes plain = t::write_gcz(padded, 0x4000, true);
+                for (int i = 0; i < 8; ++i) plain[16 + i] = static_cast<uint8_t>(uint64_t{image.size()} >> (8 * i));
+                write(dir / "padded-stored.gcz", plain);
+                const auto whole = check_image(dir / "padded-stored.gcz");
+                CHECK(whole && whole->problems.empty());
                 const auto disc = Disc::open(dir / "padded.gcz");
                 if (!disc) std::println(stderr, "cannot open padded.gcz: {}", disc.error());
                 CHECK(disc && disc->format() == Format::gcz);

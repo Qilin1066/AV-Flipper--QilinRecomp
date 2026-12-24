@@ -13,6 +13,8 @@ import hashlib
 from pathlib import Path
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import zipfile
 
@@ -121,6 +123,7 @@ def main():
         for header in ("cpu", "native_memory", "system"):
             shutil.copy2(root / f"runtime/include/qilin/rt/{header}.hpp", kit / "include/qilin/rt")
         shutil.copy2(root / "host/src/dsp_core.hpp", kit / "include")
+        subprocess.run([sys.executable, root / "tools/player-kit/check-kit-includes.py", kit / "include"], check=True)
         shutil.copy2(a.games / "game.txt", kit)
         shutil.copytree(a.games / "games", kit / "games")
         # Each game's library and plan (plans/<disc ID>/plan.tsv, as `qilin lift --plans` takes it).

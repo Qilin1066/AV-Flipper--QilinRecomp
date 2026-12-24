@@ -1011,7 +1011,7 @@ int main(int argc, char** argv) {
         qilin::host::throw_lost(false);  // (no second one is caught while what is left of the first is cleared)
         avf::gx::set_rendering(false);   // the game's frames are dropped, so nothing of it waits here
         waiting_frame.reset(), first_held = false;
-        const auto drop_frames = [] { while (auto f = avf::gx::next_frame(0)) avf::gx::recycle_frame(std::move(f)); };
+        const auto drop_frames = [] { while (auto f = avf::gx::next_frame(0)) avf::gx::frame_dropped(*f), avf::gx::recycle_frame(std::move(f)); };
         if (menu && menu->is_open()) menu->close_now();
         const auto pass_until = [&](std::chrono::seconds most, const auto& done) {
             const auto end = std::chrono::steady_clock::now() + most;
@@ -1414,6 +1414,7 @@ int main(int argc, char** argv) {
                     return input_due > now && input_due - now < 4'000'000 ? (input_due - now) / 1000 : 4000;
                 }() : 0, vi_ahead)) {
                 if (f->textures_age != avf::gx::textures_age()) {  // (recorded before the device was lost, with its textures)
+                    avf::gx::frame_dropped(*f);  // (else the game waits a quarter of a second at each read of its copies, ever after)
                     avf::gx::recycle_frame(std::move(f));
                     continue;
                 }

@@ -368,6 +368,36 @@ private:
     Biquad high_pass_, low_pass_;
 };
 
+// When to go back to the settings' device while the system's default stands in for it. One plugged
+// in again: at the next look (every 3 s). One that won't open: 30 s later. One that is listed but
+// takes no sound (a driver that hangs) was gone back to every 3 s, a second and more of silence
+// each time, for as long as the game ran: where it stops again within a minute of the return, the
+// next is 30 s later, then twice as long each time, to ten minutes. Times in nanoseconds.
+class DeviceReturn {
+public:
+    static constexpr uint64_t kSecond = 1'000'000'000, kLook = 3 * kSecond;
+    bool look_due(uint64_t now) {  // whether to see if it is listed now
+        if (looked_ && now - looked_ < kLook) return false;
+        looked_ = now;
+        return true;
+    }
+    bool go_back(uint64_t now, bool listed) {  // after that look
+        if (!listed) not_before_ = wait_ = returned_ = 0;  // (unplugged: as new when it is there again)
+        return listed && now >= not_before_;
+    }
+    void returned(uint64_t now) { returned_ = now; }
+    void refused(uint64_t now) { not_before_ = now + 30 * kSecond; }
+    // It stopped asking for sound, and the default takes over.
+    void stopped(uint64_t now) {
+        looked_ = now;
+        wait_ = returned_ && now - returned_ < 60 * kSecond ? std::clamp(wait_ * 2, 30 * kSecond, 600 * kSecond) : 0;
+        not_before_ = now + wait_;
+    }
+
+private:
+    uint64_t looked_ = 0, not_before_ = 0, wait_ = 0, returned_ = 0;
+};
+
 class AudioOut {
 public:
     // The sound queued ahead of the device, the latency it adds (settings: [sound] latency): 40 ms
@@ -474,7 +504,7 @@ private:
     // The system's default plays while the settings name a device (not connected at open, or
     // unplugged since): keep_playing looks for it every few seconds and goes back to it.
     bool on_fallback_ = false;
-    uint64_t chosen_look_ns_ = 0, chosen_wait_ns_ = 3'000'000'000;
+    DeviceReturn chosen_;
     unsigned silent_ = 0;
     bool paused_ = false;  // set_paused's (the main thread's, as keep_playing)
     unsigned rate_ = 0, channels_ = 2;
