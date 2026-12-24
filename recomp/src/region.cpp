@@ -1,7 +1,9 @@
 #include "region.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <cstdio>
+#include <iterator>
 #include <system_error>
 
 namespace qilin {
@@ -41,6 +43,8 @@ std::string_view region_word(char letter) {
     }
 }
 
+constexpr std::string_view kThen[] = {"stops", "before_save", "lifted"};  // (Unfound::Then's)
+
 std::string& added_text() {
     static std::string text;  // (made at the first call: before main)
     return text;
@@ -51,6 +55,7 @@ std::string& added_text() {
 void FoundRegion::finish() {
     build.places = places;
     build.not_linked = not_linked;
+    build.unfound = unfound;
     build.modules = modules;
     build.sites = sites;
 }
@@ -93,6 +98,17 @@ void describe_header(FoundRegion& found, const Build& known, std::string_view di
     b.card_game_codes = found.keep(codes);
 }
 
+std::vector<std::string> unfound_lines(const Build& build) {
+    std::string by[std::size(kThen)];
+    for (const Unfound& u : build.unfound) by[static_cast<size_t>(u.then)] += " " + std::string(u.name);
+    std::vector<std::string> out;
+    if (!by[0].empty()) out.push_back("not found in this release; the program stops, by name, if the game calls one of them:" + by[0]);
+    if (!by[1].empty())
+        out.push_back("not found in this release, of the memory card's; the program stops before the game changes a card, so NOTHING CAN BE SAVED:" + by[1]);
+    if (!by[2].empty()) out.push_back("not found in this release; not needed, the game's own code does it:" + by[2]);
+    return out;
+}
+
 std::string write_region(const FoundRegion& found, std::string_view report) {
     const Build& b = found.build;
     std::string t(kFirstLine);
@@ -105,6 +121,7 @@ std::string write_region(const FoundRegion& found, std::string_view report) {
         t += "place\t" + std::string(p.name) + "\t" + hex8(p.address) + "\t" + (p.code ? "code" : "data") + "\t" + std::string(p.witness) + "\n";
     for (const std::string_view n : found.not_linked)
         if (!n.empty()) t += "without\t" + std::string(n) + "\n";
+    for (const Unfound& u : found.unfound) t += "unfound\t" + std::string(u.name) + "\t" + std::string(kThen[static_cast<size_t>(u.then)]) + "\n";
     for (const auto& [known, here] : found.sites) t += "site\t" + hex8(known) + "\t" + hex8(here) + "\n";
     return t + "end\n";
 }
@@ -141,6 +158,9 @@ std::string read_region(std::string_view text, FoundRegion& found, std::string& 
             found.places.push_back({found.keep(c[1]), a, c[3] == "code", found.keep(c[4])});
         } else if (c[0] == "without" && c.size() == 2) {
             found.not_linked.push_back(found.keep(c[1]));
+        } else if (const auto then = std::find(std::begin(kThen), std::end(kThen), c.back());
+                   c[0] == "unfound" && c.size() == 3 && then != std::end(kThen)) {
+            found.unfound.push_back({found.keep(c[1]), static_cast<Unfound::Then>(then - std::begin(kThen))});
         } else if (c[0] == "site" && c.size() == 3 && number(c[1], 16, a) && number(c[2], 16, b)) {
             found.sites.emplace_back(a, b);
         } else if (c[0] == "end" && c.size() == 1) {

@@ -326,6 +326,7 @@ public final class LauncherActivity extends Activity {
         File log = logFile();
         new Thread(() -> {
             File temporary = incoming(app);
+            String[] untried = {null};
             try {
                 if (request == IMPORT) {
                     Files.createDirectories(temporary.getParentFile().toPath());
@@ -349,7 +350,7 @@ public final class LauncherActivity extends Activity {
                     // Which game it is, as the desktop launcher tells; it then replaces that game's
                     // earlier disc only. A personal APK's disc is its own game's.
                     progress("Checking which game it is…");
-                    String game = DeviceBuild.installed(app) ? DeviceBuild.gameOf(app, temporary, stopImport) : DeviceRecipe.games(app).get(0);
+                    String game = DeviceBuild.installed(app) ? DeviceBuild.gameOf(app, temporary, stopImport, said -> untried[0] = said) : DeviceRecipe.games(app).get(0);
                     // Cancel pressed during the check: the old image stays, as for one during the copy.
                     if (stopImport.get()) throw new ImportCopy.Cancelled();
                     Files.createDirectories(discFile(app, game).getParentFile().toPath());
@@ -365,7 +366,7 @@ public final class LauncherActivity extends Activity {
                     }
                 }
                 if (request == IMPORT) importing.set(false);
-                finished(null, null);
+                finished(untried[0] == null ? null : "An untried release", untried[0]);
             } catch (Exception e) {
                 if (request == IMPORT) clearIncoming(app);
                 if (request == IMPORT) importing.set(false);

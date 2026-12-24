@@ -123,8 +123,10 @@
     <string name="p_i_folder">This extracted disc can\'t be read: %1$s.</string>
     <string name="p_i_dol">This disc\'s main.dol can\'t be read: %1$s.</string>
     <string name="p_i_header_says">The disc header says %1$s revision %2$s, but main.dol belongs to %3$s.</string>
-    <string name="p_i_region">This is %1$s for %2$s (%3$s revision %4$s), main.dol SHA-256 %5$s: a release this port doesn\'t know.</string>
-    <string name="p_i_report">Please report it with its SHA-256.</string>
+    <string name="p_i_region">This is %1$s for %2$s (%3$s revision %4$s), a release the project hasn\'t tried.</string>
+    <string name="p_i_likeness">It is built by its likeness to %1$s: that may stop, saying what is missing, and the game may show errors.</string>
+    <string name="p_i_sha">Its main.dol\'s SHA-256 is %1$s.</string>
+    <string name="p_i_untried">An untried release</string>
     <string name="p_i_exact">This is %1$s.</string>
     <string name="p_r_na">North America</string>
     <string name="p_r_eu_au">Europe and Australia</string>
@@ -254,7 +256,9 @@
         <item>@string/p_i_dol</item>
         <item>@string/p_i_header_says</item>
         <item>@string/p_i_region</item>
-        <item>@string/p_i_report</item>
+        <item>@string/p_i_likeness</item>
+        <item>@string/p_i_sha</item>
+        <item>@string/p_i_untried</item>
         <item>@string/p_i_exact</item>
         <item>@string/p_r_na</item>
         <item>@string/p_r_eu_au</item>

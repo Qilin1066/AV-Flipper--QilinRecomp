@@ -67,6 +67,18 @@ enum class Console { GameCube, Triforce };
 // shows Japanese by its font (OSGetFontEncode: Shift JIS).
 inline constexpr unsigned kLanguageCount = 6;
 
+// A library routine the known build has, or the runtime replaces, and that wasn't found for certain in one
+// described by its likeness (region_needs.hpp), though the build goes on without it.
+struct Unfound {
+    enum class Then : uint8_t {
+        stops,        // the functions it can be stop the program, by its name, if they are called
+        before_save,  // so too, and the program stops before it changes a memory card at all (card.cpp)
+        lifted,       // its own code runs, as the rest of the game's
+    };
+    std::string_view name;
+    Then then;
+};
+
 struct Build {
     std::string_view disc_id;  // "GEZE8P"
     unsigned revision;
@@ -95,6 +107,8 @@ struct Build {
     // Of such a build: the addresses in the known one's code that the runtime names itself (flipper/games:
     // calls' return addresses), each with where it is here. By the known build's.
     std::span<const std::pair<uint32_t, uint32_t>> sites = {};
+    // And the library places it does without, as they weren't found. In neither `places` nor `not_linked`.
+    std::span<const Unfound> unfound = {};
 
     bool triforce() const { return console == Console::Triforce; }
     bool checked() const { return !sha256.empty() && like.empty(); }
@@ -105,6 +119,7 @@ struct Build {
     // The address of a place; 0 when the description has none.
     uint32_t address(std::string_view name) const;
     bool lacks(std::string_view name) const;  // in not_linked
+    bool not_found(std::string_view name) const;  // in unfound
     // Why the game can't be built or started yet: a module (modules) whose code isn't lifted,
     // named; "" when there is none. The lifter and the runtime stop with it.
     std::string missing_module() const;

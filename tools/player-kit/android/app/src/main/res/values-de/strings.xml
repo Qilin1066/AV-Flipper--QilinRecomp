@@ -117,8 +117,10 @@
     <string name="p_i_folder">Diese entpackte Disc ist nicht lesbar: %1$s.</string>
     <string name="p_i_dol">Die main.dol dieser Disc ist nicht lesbar: %1$s.</string>
     <string name="p_i_header_says">Der Kopf der Disc nennt %1$s Revision %2$s, aber main.dol gehört zu %3$s.</string>
-    <string name="p_i_region">Das ist %1$s für %2$s (%3$s Revision %4$s), main.dol SHA-256 %5$s: eine Ausgabe, die diese Portierung nicht kennt.</string>
-    <string name="p_i_report">Bitte mit der SHA-256 melden.</string>
+    <string name="p_i_region">Das ist %1$s für %2$s (%3$s Revision %4$s), eine Ausgabe, die das Projekt nicht ausprobiert hat.</string>
+    <string name="p_i_likeness">Sie wird nach ihrer Ähnlichkeit mit %1$s gebaut: Das kann abbrechen und sagt dann, was fehlt, und das Spiel kann Fehler zeigen.</string>
+    <string name="p_i_sha">Die SHA-256 ihrer main.dol ist %1$s.</string>
+    <string name="p_i_untried">Eine nicht ausprobierte Ausgabe</string>
     <string name="p_i_exact">Das ist %1$s.</string>
     <string name="p_r_na">Nordamerika</string>
     <string name="p_r_eu_au">Europa und Australien</string>

@@ -114,7 +114,7 @@ The older probe ([docs/probe.md](docs/probe.md)): `-DAVF_PROBE=ON`, target `avf_
 3. Watch for the renderer's one-time log lines (zfreeze, palettes over frame-buffer copies, copies used at another size): each names a feature a game needs that isn't written.
 4. Listen to the sound. Nobody has yet.
 5. When a game plays, change its state in `tools/player-kit/games.sh`, `recomplauncher.json`, `README.md` and here.
-6. Before any release: settle the licence question in [docs/provenance.md](docs/provenance.md), try the downloads on each system, and add the release jobs back ([docs/design.md](docs/design.md), "Releases").
+6. Before any release: read the open points in [docs/provenance.md](docs/provenance.md) (the owner decided on 24 December 2026: no licence, all rights reserved), try the downloads on each system, and add the release jobs back ([docs/design.md](docs/design.md), "Releases").
 
 ## Not verified
 

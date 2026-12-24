@@ -14,6 +14,7 @@ Nothing has been released. All four games run and play in scripted tests on Wind
 
 - The mouse cursor hides after three seconds without the mouse over the game's window, and comes back when it moves, clicks or scrolls, or leaves the window.
 - European and Japanese versions and other revisions of the four games are no longer refused: the build describes such a disc by its likeness to the known one, or stops and lists what it didn't find. **Not tried by the project**, which has none of these discs.
+- European and Japanese versions and other revisions of the four games are no longer refused: the build describes such a disc by its likeness to the known one, or stops and lists what it didn't find. A library routine the game may never call doesn't stop the build: it is named, and the game stops if it calls it. The app and the game say in five languages that the release is untried. **Not tried by the project**, which has none of these discs.
 - Many more kinds of disc file: `.7z`, `.gz`, `.xz`, `.zst` and `.bz2` archives, every common way of packing a `.zip`, images and archives in parts, NKit's first format, and `.tgc`. A file is told by its contents, not its name. RAR, CHD and other files that can't be used are named, with what to do.
 - `qilin-disc unpack` and `qilin-disc unpacked`: the image in an archive, and the list of what was unpacked (`--delete` removes it).
 - The Android app compiles several files at once, as many as the phone's cores and free memory allow, and says once what a disc it can't use is.

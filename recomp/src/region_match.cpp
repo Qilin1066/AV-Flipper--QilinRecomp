@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "region.hpp"
+#include "region_needs.hpp"
 #include "sdk_match.hpp"
 #include "sha256.hpp"
 
@@ -637,7 +638,8 @@ std::map<std::string_view, Where> find_places(const Shapes& known, const std::ve
 }
 
 Found describe(const Build& known, const Shapes& shapes, const std::vector<PlanRow>& known_plan, const Dol& dol, const Program& program,
-               const Match& m, std::string_view disc_id, unsigned revision, std::vector<RelModule> modules) {
+               const Match& m, const std::map<std::string_view, Where>& found, std::string_view disc_id, unsigned revision,
+               std::vector<RelModule> modules) {
     Found out;
     FoundRegion& r = out.region;
     describe_header(r, known, disc_id, revision, dol.sha256);
@@ -647,7 +649,6 @@ Found describe(const Build& known, const Shapes& shapes, const std::vector<PlanR
     // ---- the places ----
     std::map<std::string_view, uint32_t> at;  // 0: not found
     std::vector<std::string> off, left_out, alike, by_others, by_calls;
-    const auto found = find_places(shapes, known_plan, dol, program, m);
     for (const auto& [name, where] : found) {
         at[name] = where.address;
         if (where.how == How::alike) alike.emplace_back(name);
@@ -695,6 +696,53 @@ Found describe(const Build& known, const Shapes& shapes, const std::vector<PlanR
         return before && after &&
                m.to[size_t(before - shapes.functions.data())] + 1 == m.to[size_t(after - shapes.functions.data())];
     };
+    // One that wasn't found and can be done without (region_needs.hpp), but for what is lifted anyway: every function
+    // that can be it is made to stop the program by its name. Those are what a function that is the same code calls
+    // where that one called it, and the unknown ones beside its nearest neighbours that are known. If there are
+    // none, a call of it couldn't be told, and it is needed.
+    std::map<uint32_t, std::vector<std::string_view>> can_be;
+    const auto could_be = [&](uint32_t address, std::string_view name) {
+        const int n = program.at(address);
+        if (n < 0 || address >= kModuleBase || m.from[size_t(n)] >= 0) return false;
+        for (const auto& [other, where] : found)
+            if (where.address == address) return false;
+        auto& names = can_be[address];
+        if (std::ranges::find(names, name) == names.end()) names.push_back(name);
+        return true;
+    };
+    const auto goes_without = [&](const Place& p) {
+        const MayMiss* may = may_miss(p.name, known.disc_id);
+        if (!may) return false;
+        bool any = may->then == Unfound::Then::lifted;
+        if (const Shape* s = p.code && !any ? shape_at(shapes, p.address) : nullptr) {
+            for (size_t c = 0; c < shapes.functions.size(); ++c) {
+                if (m.to[c] < 0 || !m.strict[c]) continue;
+                const auto calls = shapes.addresses.subspan(shapes.functions[c].calls, shapes.functions[c].call_count);
+                const auto& here = program.functions[size_t(m.to[c])].calls;
+                for (size_t k = 0; k < calls.size() && calls.size() == here.size(); ++k)
+                    if (calls[k] == p.address && could_be(here[k], p.name)) any = true;
+            }
+            constexpr int kMost = 64;  // functions of its own between two known ones: more is another program there
+            const int at_known = static_cast<int>(s - shapes.functions.data());
+            for (const int step : {-1, 1}) {
+                int k = at_known + step;
+                const auto next_to = [&] {  // (a function between isn't in the list)
+                    return k >= 0 && size_t(k) < shapes.functions.size() && shapes.functions[size_t(k)].order == s->order + static_cast<uint32_t>(k - at_known);
+                };
+                while (next_to() && m.to[size_t(k)] < 0) k += step;
+                if (!next_to()) continue;
+                const int from = m.to[size_t(k)];
+                int to = from - step;
+                const auto own = [&](int n) { return n >= 0 && size_t(n) < program.functions.size() && m.from[size_t(n)] < 0; };
+                while (own(to) && std::abs(to - from) <= kMost) to -= step;
+                if (std::abs(to - from) > kMost) continue;
+                for (int n = from - step; n != to; n -= step)
+                    if (could_be(program.functions[size_t(n)].address, p.name)) any = true;
+            }
+        }
+        if (any) r.unfound.push_back({r.keep(p.name), may->then});
+        return any;
+    };
     std::set<std::string_view> without(known.not_linked.begin(), known.not_linked.end());
     for (const Place& p : known.places) {
         const uint32_t address = at[p.name];
@@ -711,7 +759,7 @@ Found describe(const Build& known, const Shapes& shapes, const std::vector<PlanR
             off.emplace_back(p.name);
         } else if (linker_left_out(p)) {
             without.insert(p.name), left_out.emplace_back(p.name);
-        } else {
+        } else if (!goes_without(p)) {
             out.needed.emplace_back(p.name);
         }
     }
@@ -777,6 +825,14 @@ Found describe(const Build& known, const Shapes& shapes, const std::vector<PlanR
         }
         if (here.empty()) continue;
         if (here.size() > 1 || added.contains(*here.begin())) {
+            if (const MayMiss* may = may_miss(name, known.disc_id); may && may->then != Unfound::Then::lifted) {
+                bool all = true;
+                for (const uint32_t address : here) all = could_be(address, name) && all;
+                if (all) {
+                    without.erase(name), r.unfound.push_back({r.keep(name), may->then});
+                    continue;
+                }
+            }
             out.needed.push_back(std::string(name) + " (the known build hasn't it, and here it could be more than one function)");
             continue;
         }
@@ -826,7 +882,13 @@ Found describe(const Build& known, const Shapes& shapes, const std::vector<PlanR
         for (size_t n = 0; n < fns.size(); ++n)
             if ((rows[n] && rows[n]->plan == "replace") == replaced && (replaced || m.from[n] >= 0 || fns[n].address >= kModuleBase))
                 for (const uint32_t a : fns[n].refs) replaced ? void(replaced_data.insert(a)) : void(replaced_data.erase(a));
-    std::map<uint32_t, const PlanRow*> stops;
+    std::map<uint32_t, std::string> stops;  // a function's library, and why there is nothing for it
+    for (const auto& [address, names] : can_be) {
+        if (added.contains(address)) continue;
+        std::string text;
+        for (const std::string_view name : names) text += (text.empty() ? "" : " or ") + std::string(name);
+        stops[address] = "perhaps " + text + ", which was not found for certain in this release";
+    }
     for (size_t n = 1; n + 1 < fns.size(); ++n) {
         if (m.from[n] >= 0 || fns[n].address >= kModuleBase || added.contains(fns[n].address)) continue;
         size_t before = n, after = n;
@@ -834,14 +896,15 @@ Found describe(const Build& known, const Shapes& shapes, const std::vector<PlanR
         while (after + 1 < fns.size() && m.from[after] < 0) ++after;
         if (!rows[before] || rows[before] != rows[after] || rows[before]->plan != "replace" || rows[n]) continue;
         ++own_code;
-        if (std::ranges::any_of(fns[n].refs, [&](uint32_t a) { return replaced_data.contains(a); })) stops[fns[n].address] = rows[before];
+        if (std::ranges::any_of(fns[n].refs, [&](uint32_t a) { return replaced_data.contains(a); }))
+            stops.try_emplace(fns[n].address, rows[before]->library + ": not in the known build; nothing stands in for it");
     }
     for (size_t n = 0; n < fns.size(); ++n) {
         const uint32_t start = fns[n].address, end = start + 4 * fns[n].words;
         if (const auto it = added.find(start); it != added.end()) {
             out.plan.push_back({start, end, "replace", "a library's: " + std::string(it->second)});
         } else if (const auto stop = stops.find(start); stop != stops.end()) {
-            out.plan.push_back({start, end, "replace", stop->second->library + ": not in the known build; nothing stands in for it"});
+            out.plan.push_back({start, end, "replace", stop->second});
         } else if (rows[n]) {
             const bool on = rows[n]->plan != "wrap" && n > 0 && rows[n - 1] == rows[n] && !added.contains(fns[n - 1].address) && !stops.contains(fns[n - 1].address) && out.plan.size() > 1;
             if (on) out.plan.back().end = end;
@@ -852,14 +915,15 @@ Found describe(const Build& known, const Shapes& shapes, const std::vector<PlanR
 
     size_t matched_functions = 0, same_code = 0;
     for (size_t f = 0; f < shapes.functions.size(); ++f) matched_functions += m.to[f] >= 0, same_code += m.strict[f];
-    std::vector<std::string> new_names;
+    std::vector<std::string> new_names, unfound;
+    for (const Unfound& u : r.unfound) unfound.emplace_back(u.name);
     for (const auto& [address, name] : added) new_names.emplace_back(name);
     out.report = std::format("AV-Flipper: disc {} revision {}, main.dol {}, {} modules, {} functions; like {}: {} of {} places, {} of {} functions "
-                             "({} the same code); needed and not found: {}; off: {}; not in this program: {}; only in this one: {}; not the same code: {}; "
+                             "({} the same code); needed and not found: {}; not found and done without: {}; off: {}; not in this program: {}; only in this one: {}; not the same code: {}; "
                              "by another game's code: {}; by what calls them: {}; the modes' numbers: {}; {} functions of its own in replaced libraries, {} of them "
                              "stop the program if called",
                              disc_id, revision, dol.sha256, r.modules.size(), fns.size(), known.disc_id, out.places_right, known.places.size(), matched_functions,
-                             shapes.functions.size(), same_code, joined(out.needed), joined(off), joined(left_out), joined(new_names), joined(alike), joined(by_others), joined(by_calls), numbers ? "as known" : "not certain", own_code, stops.size());
+                             shapes.functions.size(), same_code, joined(out.needed), joined(unfound), joined(off), joined(left_out), joined(new_names), joined(alike), joined(by_others), joined(by_calls), numbers ? "as known" : "not certain", own_code, stops.size());
     return out;
 }
 

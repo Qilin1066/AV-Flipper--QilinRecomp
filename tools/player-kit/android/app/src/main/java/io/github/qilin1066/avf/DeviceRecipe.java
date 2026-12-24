@@ -96,8 +96,9 @@ final class DeviceRecipe {
     }
 
     // What `qilin identify` says of a disc asked whether it is this game: null if it is, else why not.
-    private static String refusal(Context context, String game, Path work, File disc,
-                                  java.util.concurrent.atomic.AtomicBoolean cancel) throws IOException, InterruptedException {
+    // `untried` is given what to tell the player of a release the project hasn't tried.
+    private static String refusal(Context context, String game, Path work, File disc, java.util.concurrent.atomic.AtomicBoolean cancel,
+                                  java.util.function.Consumer<String> untried) throws IOException, InterruptedException {
         Map<String, String> description = description(context, game);
         Path answer = work.resolve("identify.json");
         int code = DeviceBuild.start(context, work, "Disc check: " + game,
@@ -105,18 +106,22 @@ final class DeviceRecipe {
         String text = new String(Files.readAllBytes(answer), StandardCharsets.UTF_8);
         Files.deleteIfExists(answer);
         DeviceBuild.appendLog(context, text);
-        if (code == 0) return null;
+        if (code == 0) {
+            String notice = DiscCheck.untried(text);
+            if (notice != null) untried.accept(notice);
+            return null;
+        }
         String said = DiscCheck.message(text);
         return said != null ? said : "The disc check failed (" + code + "). See the troubleshooting log.";
     }
 
     // Which game the disc is, as the desktop launcher tells (each game's identify, the first that
     // takes it): an IOException with what the disc check says when it is none of them.
-    static String gameOf(Context context, Path work, File disc,
-                         java.util.concurrent.atomic.AtomicBoolean cancel) throws IOException, InterruptedException {
+    static String gameOf(Context context, Path work, File disc, java.util.concurrent.atomic.AtomicBoolean cancel,
+                         java.util.function.Consumer<String> untried) throws IOException, InterruptedException {
         LinkedHashSet<String> reasons = new LinkedHashSet<>();
         for (String game : games(context)) {
-            String reason = refusal(context, game, work, disc, cancel);
+            String reason = refusal(context, game, work, disc, cancel, untried);
             if (reason == null) return game;
             reasons.add(reason);
         }
@@ -125,7 +130,7 @@ final class DeviceRecipe {
 
     // The game's own check of its disc copy, again at each build.
     static void checkDisc(Context context, String game, Path work, File disc) throws IOException, InterruptedException {
-        String reason = refusal(context, game, work, disc, null);
+        String reason = refusal(context, game, work, disc, null, notice -> {});  // (said when it was chosen)
         if (reason != null) throw new IOException(reason);
     }
 

@@ -6,7 +6,7 @@ For players of Super Monkey Ball, Super Monkey Ball 2, F-Zero GX and F-Zero AX. 
 
 ## Starting a game
 
-You need your own copy of the game in the release this project knows: see [Your disc](../README.md#your-disc) for the four discs and the kinds of file. Another region or revision is not tried by the project: it may build and it may run, and the build stops with a list if it doesn't find what it needs.
+You need your own copy of the game in the release this project knows: see [Your disc](../README.md#your-disc) for the four discs and the kinds of file. Another region or revision is not tried by the project: it may build and it may run, and the build stops with a list if it doesn't find what it needs. The game says at its start that its release is untried, and whether something it can do without wasn't found; if that is a part of the memory card's code, it can't save.
 
 | With | Do this |
 |---|---|

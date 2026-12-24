@@ -29,6 +29,7 @@
 #include "region.hpp"
 #include "region_disc.hpp"
 #include "region_match.hpp"
+#include "region_needs.hpp"
 
 using namespace qilin;
 
@@ -99,6 +100,7 @@ void description() {
     made.places = {{"OSInit", 0x80001234u, true}, {"BootInfo", 0x80005678u, false, "OSInit"}};
     made.modules = {{"a.rel", 3, known.sha256, 77, 0x81900000u, 0x82800000u}, {"b.bin", 1, known.sha256, 78, 0x81901000u, 0x82800100u, "a.rel"}};
     made.not_linked = {"", "VIInit"};
+    made.unfound = {{"LCDisable", Unfound::Then::stops}, {"CARDRename", Unfound::Then::before_save}, {"memcpy", Unfound::Then::lifted}};
     made.sites = {{0x80000001u, 0x80000002u}};
     made.finish();
     const std::string text = write_region(made, "a report");
@@ -109,6 +111,8 @@ void description() {
     check(b.disc_id == "GFZP01" && b.video == Video::Pal && !b.checked() && b.known_id() == "GFZE01" && b.address("OSInit") == 0x80001234u && b.lacks("VIInit") &&
               b.modules[1].loader == "a.rel" && b.title == "F-Zero GX (Europe)",
           "what it says");
+    check(b.unfound.size() == 3 && b.not_found("CARDRename") && !b.lacks("CARDRename") && b.unfound[1].then == Unfound::Then::before_save && unfound_lines(b).size() == 3,
+          "what it does without");
     const auto file = [](const char* id) { return reinterpret_cast<const uint8_t*>(id); };
     check(b.shares_card_file(file("GFZP01"), "01") && !b.shares_card_file(file("GFZE01"), "01") && !known.shares_card_file(file("GFZP01"), "01"),
           "each region's saves are its own");
@@ -339,6 +343,72 @@ void change_module(std::vector<uint8_t>& rel, const Changed& to, std::mt19937& r
     }
 }
 
+// Each library place not found in turn: the build goes on without those of region_needs.hpp, its functions made to
+// stop the program by their name (or lifted), and refuses without any other. And what that list says nobody calls.
+void without_each(const Build& own, const region::Shapes& shapes, const std::vector<region::PlanRow>& plan, const Dol& dol, const region::Program& program,
+                  const region::Match& match, const std::vector<RelModule>& modules) {
+    const std::string game(own.disc_id);
+    const auto row = [](const std::vector<region::PlanRow>& rows, uint32_t a) {
+        const region::PlanRow* best = nullptr;
+        for (const auto& r : rows)
+            if (a >= r.start && a < r.end && (!best || r.end - r.start < best->end - best->start)) best = &r;
+        return best;
+    };
+    const auto places = region::find_places(shapes, plan, dol, program, match);
+    unsigned stops = 0, before_save = 0, lifted = 0, needed = 0;
+    for (const Place& p : own.places) {
+        if (p.name.starts_with("game_") || p.name == "GXLoadPosMtxImm" || p.name == "C_MTXLightPerspective") continue;  // (enhancements')
+        region::Match m = match;
+        auto found = places;
+        found[p.name] = {};
+        const int n = p.code ? program.at(p.address) : -1;
+        if (n >= 0 && m.from[size_t(n)] >= 0) {
+            const auto f = size_t(m.from[size_t(n)]);
+            m.to[f] = -1, m.strict[f] = false, m.from[size_t(n)] = -1;
+        }
+        const region::Found f = region::describe(own, shapes, plan, dol, program, m, found, own.disc_id, own.revision, modules);
+        const region::MayMiss* may = region::may_miss(p.name, own.disc_id);
+        const std::string what = game + " without " + std::string(p.name);
+        if (!may) {
+            ++needed;
+            // (A few of F-Zero AX's are also among the addresses the runtime names itself.)
+            check(std::ranges::count(f.needed, p.name) == 1 && std::ranges::all_of(f.needed, [&](const std::string& s) { return s == p.name || s.starts_with("the known build's"); }),
+                  what + ": it should refuse, for that alone");
+            continue;
+        }
+        check(f.needed.empty() && f.region.unfound.size() == 1 && f.region.build.not_found(p.name) && !f.region.build.address(p.name), what + ": it should go on, naming it");
+        const region::PlanRow* now = p.code ? row(f.plan, p.address) : nullptr;
+        if (may->then == Unfound::Then::lifted) {
+            ++lifted;
+            check(!now || now->plan == "lift", what + ": it should be lifted");
+        } else {
+            ++(may->then == Unfound::Then::stops ? stops : before_save);
+            check(now && now->plan == "replace" && now->library.find(p.name) != std::string::npos, what + ": a call of it should stop the program by its name");
+        }
+    }
+    std::printf("%s without each library place in turn: %u stop, %u before a save, %u lifted, %u refuse\n", game.c_str(), stops, before_save, lifted, needed);
+    // What runs lifted: from what is called by nothing known (threads, tables of pointers) and what those call. A
+    // function no other calls or forms the address of, and no data points to, is dead code.
+    std::set<uint32_t> held;
+    for (const DolSection& s : dol.sections)
+        for (uint32_t a = s.address; !s.text && a + 4 <= s.end(); a += 4) held.insert(dol.u32(a));
+    std::set<uint32_t> live, called;
+    for (const auto& f : program.functions) {
+        if (f.address >= kModuleBase || held.contains(f.address)) live.insert(f.address);
+        for (const uint32_t a : f.refs) live.insert(a);
+        for (const uint32_t a : f.calls)
+            if (a != f.address) live.insert(a);
+    }
+    for (const auto& f : program.functions) {
+        const region::PlanRow* r = row(plan, f.address);
+        if (!live.contains(f.address) || (r && (r->plan == "replace" || r->plan == "drop"))) continue;
+        called.insert(f.calls.begin(), f.calls.end()), called.insert(f.refs.begin(), f.refs.end());
+    }
+    for (const Place& p : own.places)
+        if (const region::MayMiss* may = region::may_miss(p.name, own.disc_id); may && may->uncalled)
+            check(!called.contains(p.address), game + ": the game's own code calls " + std::string(p.name));
+}
+
 void with_discs(const std::string& data, const std::vector<std::string>& discs) {
     for (const std::string& path : discs) {
         const auto disc = disc::Disc::open(native_path(path));
@@ -392,7 +462,7 @@ void with_discs(const std::string& data, const std::vector<std::string>& discs) 
         {  // And the whole description, as for a disc nobody knows: the same places and nothing added.
             const region::Shapes& shapes = *region::shapes_of(own->disc_id);
             const region::Match m = region::match(shapes, linked.program, region::by_file(*own, list));
-            const region::Found f = region::describe(*own, shapes, plan, *dol, linked.program, m, own->disc_id, own->revision, list);
+            const region::Found f = region::describe(*own, shapes, plan, *dol, linked.program, m, region::find_places(shapes, plan, *dol, linked.program, m), own->disc_id, own->revision, list);
             unsigned differ = 0;
             for (const Place& p : f.region.places) differ += own->address(p.name) != p.address;
             check(!differ && f.region.places.size() <= own->places.size(), name + ": described from its own shapes, with another place or one too many");
@@ -409,7 +479,8 @@ void with_discs(const std::string& data, const std::vector<std::string>& discs) 
                     std::printf("  plan: %08X is %s, not %s\n", fn.address, kind(f.plan).c_str(), kind(plan).c_str());
             }
             std::printf("%s described from its own shapes: %u functions planned otherwise. %s\n", name.c_str(), otherwise, f.report.c_str());
-            check(!otherwise, name + ": its plan");
+            check(!otherwise && f.region.unfound.empty(), name + ": its plan");
+            without_each(*own, shapes, plan, *dol, linked.program, m, list);
         }
         // A made-up other region: the same code elsewhere, then with other constants in some functions too.
         for (const bool constants : {false, true}) {
@@ -422,7 +493,9 @@ void with_discs(const std::string& data, const std::vector<std::string>& discs) 
             compare(*own, data, *made, there.program, same, {}, [&](const Place& p) { return std::optional(p.address >= kModuleBase ? p.address : other.moved(p.address)); },
                     (name + (constants ? " taken apart, with other constants" : " taken apart") + " (a made-up other region)").c_str());
             const region::Shapes& shapes = *region::shapes_of(own->disc_id);
-            const region::Found f = region::describe(*own, shapes, plan, *made, there.program, region::match(shapes, there.program, same), own->disc_id, own->revision, list);
+            const region::Match m = region::match(shapes, there.program, same);
+            const region::Found f = region::describe(*own, shapes, plan, *made, there.program, m, region::find_places(shapes, plan, *made, there.program, m), own->disc_id,
+                                                     own->revision, list);
             const std::string problems = verify_build(f.region.build, *there.dol, [&](uint32_t a) { return there.cfg->functions().contains(a); });
             std::printf("  %u of its functions had other constants. %s\n", static_cast<unsigned>(other.altered.size()), f.report.c_str());
             if (f.needed.empty()) std::printf("%s", problems.c_str());

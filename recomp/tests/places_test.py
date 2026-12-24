@@ -56,6 +56,22 @@ def main():
             plan = min(covering)[1] if covering else "nothing"
             if plan not in ("replace", "wrap"):
                 failures.append(f"{game}: {name} ({file}) at {places[name]:08X}: the plan says {plan}, not replace or wrap")
+    # What a build described by its likeness may do without (region_needs.hpp): places a game has, each once for a
+    # game, and none the runtime can't start without.
+    needs = (root / "recomp/src/region_needs.hpp").read_text(encoding="utf-8")
+    rows = re.findall(r'^    \{"(\w+)", (kStops|kSave|kLifted), (?:true|false), ("[^"]*"|k\w+), "[^"]+"\},$', needs, re.M)
+    may_miss = {name: kind for name, kind, _ in rows}
+    if len(rows) < 100 or len(may_miss) != len(rows):
+        failures.append(f"region_needs.hpp: {len(rows)} rows of {len(may_miss)} places are read: one is there twice, or isn't written as the others")
+    tables = "".join(path.read_text(encoding="utf-8") for path in (root / "recomp/src").glob("builds_g*.inc"))
+    failures += [f"region_needs.hpp: no game has {name}" for name in may_miss if f'"{name}"' not in tables]
+    for path in sorted((root / "flipper").glob("**/*.cpp")):
+        if path.parent.name == "tests":
+            continue
+        for name in re.findall(r'build::(?:at|Data)\b[^"()]*\(\s*"(\w+)"|build::Data \w+\{"(\w+)"', path.read_text(encoding="utf-8")):
+            if (name[0] or name[1]) in may_miss:
+                failures.append(f"region_needs.hpp: {path.name} can't do without {name[0] or name[1]}")
+    failures += [f"region_needs.hpp: {name} is the card's and isn't stopped" for name, kind in may_miss.items() if "CARD" in name and kind == "kLifted"]
     for failure in failures:
         print("FAIL", failure)
     if not failures:

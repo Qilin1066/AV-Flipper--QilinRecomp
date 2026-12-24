@@ -266,10 +266,10 @@ final class DeviceBuild {
     }
 
     // Which game a disc image is (LauncherActivity's import, before it takes its game's place).
-    // The player's Cancel stops it.
-    static String gameOf(Context context, File disc, java.util.concurrent.atomic.AtomicBoolean cancel)
+    // The player's Cancel stops it; `untried` is given what to say of a release the project hasn't tried.
+    static String gameOf(Context context, File disc, java.util.concurrent.atomic.AtomicBoolean cancel, Consumer<String> untried)
             throws IOException, InterruptedException {
-        return DeviceRecipe.gameOf(context, root(context), disc, cancel);
+        return DeviceRecipe.gameOf(context, root(context), disc, cancel, untried);
     }
 
     // A disc image in an archive that can't be read in place (.7z, .xz, ...) is unpacked once, here:
