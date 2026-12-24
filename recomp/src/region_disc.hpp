@@ -132,7 +132,8 @@ inline Found find(const Dol& dol, const std::string& path, const DiscId& id, con
         interim.modules = modules;
         interim.finish();
         const Linked l = link(dol, Modules(interim.build, dol, path));
-        return describe(known, *shapes, known_plan, dol, l.program, match(*shapes, l.program, by_file(known, modules)), id.id, id.revision, modules);
+        const Match m = match(*shapes, l.program, by_file(known, modules));
+        return describe(known, *shapes, known_plan, dol, l.program, m, find_places(*shapes, known_plan, dol, l.program, m), id.id, id.revision, modules);
     };
     const auto placed = [&] {
         std::vector<RelModule> list = sizes;

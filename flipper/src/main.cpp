@@ -837,8 +837,18 @@ int main(int argc, char** argv) {
         renderer_scale = scale;
         if (menu) {
             menu->set_running_scale(scale);
+            // Another region's or revision's release, described by its likeness (region.hpp): said at the start.
+            std::string report, problem, untried;
+            if (const qilin::Build* b = again ? nullptr : qilin::added_region(report, problem)) {
+                using Then = qilin::Unfound::Then;
+                const auto lacks = [&](Then then) { return std::any_of(b->unfound.begin(), b->unfound.end(), [&](const qilin::Unfound& u) { return u.then == then; }); };
+                untried = "This release hasn't been tried by the project: the game may show errors, or stop.";
+                if (lacks(Then::before_save)) untried += "\nParts of the memory card's code weren't found in it: the game can't save, and stops if it tries.";
+                if (lacks(Then::stops)) untried += "\nSome of its library code wasn't found: the game stops if it needs that. The log names what is missing.";
+                menu->notify(untried, 20'000);
+            }
             if (!settings_problems.empty()) {
-                std::string text;
+                std::string text = untried;
                 for (const std::string& line : settings_problems) text += (text.empty() ? "" : "\n") + line;
                 menu->notify(text);
             }

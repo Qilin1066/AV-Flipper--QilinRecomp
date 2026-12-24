@@ -96,6 +96,19 @@ constexpr uint32_t kInfoChan = 0, kInfoFile = 4, kInfoOffset = 8, kInfoLength = 
 uint64_t ms(uint64_t n) { return ticks_from_us(n * 1000); }
 uint64_t read_ticks(uint32_t bytes) { return ms(1) + ticks_from_us(uint64_t{bytes} * 5000 / kCardSectorSize); }
 uint64_t write_ticks(uint32_t sectors) { return ms(150) * sectors; }
+// Called before every change to a card. A save is several of the library's calls, and a build described by its
+// likeness to a known one may lack one of them that wasn't found (recomp/src/region_needs.hpp): the program would
+// stop at that call with the save half made. It stops here instead, with the card as it was.
+void stop_before_half_a_save() {
+    const qilin::Build* b = qilin::running_build();
+    if (!b) return;
+    std::string names;
+    for (const qilin::Unfound& u : b->unfound)
+        if (u.then == qilin::Unfound::Then::before_save) names += " " + std::string(u.name);
+    if (!names.empty())
+        rt::fatal(nullptr, "the game wants to change the memory card, and nothing was written: this release's own routines for it weren't all "
+                  "found, and a save could be left half made. Not found:%s", names.c_str());
+}
 uint64_t mount_ticks() { return ms(300); }
 
 struct Entry {
@@ -913,6 +926,7 @@ Outcome do_format(uint32_t slot) {
     if (k.mounted && !card_present(slot)) detach(slot);
     if (!k.mounted) return refuse_early(kNoCard);
     if (k.busy) return refuse_early(kBusy);
+    stop_before_half_a_save();
     return moving(5 * kCardSectorSize, 0, after(write_ticks(5), [slot] {
         int32_t result = kReady;
         for (auto& f : g_cards[slot].dir) {
@@ -1027,6 +1041,7 @@ Outcome do_create(Cpu& c, uint32_t slot, const std::string& name, uint32_t size,
     f.kept = true;  // nothing before it to keep
     const auto no = static_cast<uint32_t>(free - k->dir.begin());
     fill_info(info, slot, no, f);
+    stop_before_half_a_save();
     return moving(2 * kCardSectorSize, 0, after(write_ticks(2), [slot, no, size, f = std::move(f)]() mutable {  // the block map, then the directory
         if (!g_cards[slot].mounted) return kNoCard;
         // The name is looked at again: a file dropped into the folder under it while the card worked
@@ -1086,6 +1101,7 @@ Outcome do_write(Cpu& c, uint32_t info, uint32_t buffer, uint32_t length, uint32
     std::vector<uint8_t> data(rt::guest_ptr(buffer), rt::guest_ptr(buffer) + length);
     rt::poke32(info + kInfoOffset, offset + length);
     if (g_pull_at && ++g_writes == g_pull_at) run_after(ticks / 2, [slot](Cpu&) { pull_card(slot); });
+    stop_before_half_a_save();
     return moving(length + kCardSectorSize, info, after(ticks, [slot, no, offset, time, data = std::move(data)] {
         Entry* entry = entry_at(slot, no);
         if (!entry) return kNoCard;
@@ -1098,6 +1114,7 @@ Outcome do_write(Cpu& c, uint32_t info, uint32_t buffer, uint32_t length, uint32
 Outcome do_delete(Card& k, uint32_t no) {
     if (const int32_t r = writable(*k.dir[no], slot_of(k)); r < 0) return refuse(r);
     const auto slot = static_cast<uint32_t>(&k - g_cards.data());
+    stop_before_half_a_save();
     return moving(2 * kCardSectorSize, 0, after(write_ticks(2), [slot, no] {  // the directory, then the block map
         Entry* f = entry_at(slot, no);
         if (!f) return kNoCard;
@@ -1189,6 +1206,7 @@ Outcome do_get_status(uint32_t slot, uint32_t no, uint32_t stat) {
 }
 // The file's entry replaced: one of the card's sectors written.
 Outcome set_entry(uint32_t slot, uint32_t no, const Entry& next) {
+    stop_before_half_a_save();
     return moving(kCardSectorSize, 0, after(write_ticks(1), [slot, no, e = next.e] {
         Entry* entry = entry_at(slot, no);
         if (!entry) return kNoCard;
@@ -1247,6 +1265,7 @@ Outcome do_rename(Cpu& c, uint32_t slot, uint32_t old_at, uint32_t new_at) {
     std::memset(next.e.data() + kName, 0, kNameLength);
     std::memcpy(next.e.data() + kName, new_name.data(), new_name.size());
     put32(next, kTime, now_seconds(c));
+    stop_before_half_a_save();
     return moving(kCardSectorSize, 0, after(write_ticks(1), [slot, no = static_cast<uint32_t>(no), e = next.e] {
         Entry* entry = entry_at(slot, no);
         if (!entry) return kNoCard;

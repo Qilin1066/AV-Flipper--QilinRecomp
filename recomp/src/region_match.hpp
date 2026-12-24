@@ -137,13 +137,16 @@ std::map<std::string_view, Where> find_places(const Shapes& known, const std::ve
 struct Found {
     FoundRegion region;             // for the lifter, and for the runtime (builds.hpp)
     std::vector<PlanRow> plan;
-    std::vector<std::string> needed;  // what the game can't run without and wasn't found, or not surely
+    // What the game can't run without and wasn't found, or not surely. What it can do without is in
+    // region.unfound (region_needs.hpp).
+    std::vector<std::string> needed;
     std::string report;             // one line, for a player to send
     size_t places_right = 0;            // of the known build's, found
 };
-// The description of `program` from the known build's table, plan and shapes; `modules` is its own list.
+// The description of `program` from the known build's table, plan and shapes, with its places as find_places
+// has them; `modules` is its own list.
 Found describe(const Build& known, const Shapes& shapes, const std::vector<PlanRow>& known_plan, const Dol& dol, const Program& program,
-               const Match& match, std::string_view disc_id, unsigned revision, std::vector<RelModule> modules);
+               const Match& match, const std::map<std::string_view, Where>& found, std::string_view disc_id, unsigned revision, std::vector<RelModule> modules);
 
 // ---- shapes_<id>.inc ----
 

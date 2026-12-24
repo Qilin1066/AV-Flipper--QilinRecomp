@@ -34,6 +34,13 @@ final class DiscCheck {
         return "This archive can't be used: " + found + ".";
     }
 
+    // What the player is told of a disc the app takes though the project hasn't tried its release (another
+    // region's or revision's): identify's message, or null for a disc it knows.
+    static String untried(String output) {
+        String said = message(output);
+        return said != null && said.contains(", a release the project hasn't tried.") ? said : null;
+    }
+
     // The message of the last identify answer in `output` (the program's lines, other text
     // around them), or null if there is none.
     static String message(String output) {

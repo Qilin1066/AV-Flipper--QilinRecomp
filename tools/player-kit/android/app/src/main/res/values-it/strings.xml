@@ -117,8 +117,10 @@
     <string name="p_i_folder">Questo disco estratto non si può leggere: %1$s.</string>
     <string name="p_i_dol">Il main.dol di questo disco non si può leggere: %1$s.</string>
     <string name="p_i_header_says">L\'intestazione del disco indica %1$s revisione %2$s, ma main.dol appartiene a %3$s.</string>
-    <string name="p_i_region">È %1$s per %2$s (%3$s revisione %4$s), main.dol SHA-256 %5$s: un\'edizione che questa versione non conosce.</string>
-    <string name="p_i_report">Segnalala con il suo SHA-256, per favore.</string>
+    <string name="p_i_region">È %1$s per %2$s (%3$s revisione %4$s), un\'edizione che il progetto non ha provato.</string>
+    <string name="p_i_likeness">Viene costruita per la sua somiglianza con %1$s: può fermarsi, dicendo che cosa manca, e il gioco può mostrare errori.</string>
+    <string name="p_i_sha">Lo SHA-256 del suo main.dol è %1$s.</string>
+    <string name="p_i_untried">Un\'edizione non provata</string>
     <string name="p_i_exact">È %1$s.</string>
     <string name="p_r_na">il Nord America</string>
     <string name="p_r_eu_au">l\'Europa e l\'Australia</string>

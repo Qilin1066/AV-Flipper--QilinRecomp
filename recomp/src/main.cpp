@@ -539,6 +539,7 @@ const Build* describe(const Dol& dol, const std::string& input, const std::optio
         region_found = region::find(dol, *a.rel_disc, *disc, *known, plan);
         const region::Found& f = *region_found;
         std::println(stderr, "qilin: {} ({} revision {}) hasn't been tried by the project. {}", f.region.build.title, disc->id, disc->revision, f.report);
+        for (const std::string& line : unfound_lines(f.region.build)) std::println(stderr, "qilin: WARNING: {}", line);
         if (f.needed.empty()) return &f.region.build;
         std::string names;
         for (const std::string& n : f.needed) names += " " + n;

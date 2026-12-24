@@ -407,6 +407,12 @@ std::string Build::missing_module() const {
     return "";
 }
 
+bool Build::not_found(std::string_view name) const {
+    for (const Unfound& u : unfound)
+        if (u.name == name) return true;
+    return false;
+}
+
 bool Build::lacks(std::string_view name) const {
     if (name.empty()) return false;
     for (const std::string_view n : not_linked)

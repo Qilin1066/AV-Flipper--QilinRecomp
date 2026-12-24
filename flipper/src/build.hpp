@@ -9,6 +9,8 @@
 //    contain is written out in the build's not_linked list
 //    (recomp/src/not_linked_<id>.inc) and skipped, said in the log. One in
 //    neither list stops the program (check_described), with every such name.
+//    A build described by its likeness has a third (Build::unfound): what wasn't
+//    found in it and it does without, said loudly at the start (boot.cpp).
 //  - A place of the game's own code (game_*), and any other place only an
 //    enhancement needs (resolve_hooks), may simply be absent: that enhancement
 //    is off in that game, said in the log.
@@ -49,12 +51,13 @@ inline bool hand_described() {
     return false;
 }
 
-// The address of a place in the running build; 0 if its program doesn't contain it (not_linked);
+// The address of a place in the running build; 0 if its program doesn't contain it (not_linked) or it wasn't
+// found and isn't needed (unfound);
 // stops if its description says nothing of it.
 inline uint32_t find(std::string_view place) {
     const qilin::Build& b = current();
     const uint32_t a = b.address(place);
-    if (!a && !b.lacks(place)) {
+    if (!a && !b.lacks(place) && !b.not_found(place)) {
         const std::string name(place);
         qilin::rt::fatal(nullptr, "%s's description has no place %s, nor says its program doesn't contain it",
                          std::string(b.disc_id).c_str(), name.c_str());
@@ -66,8 +69,9 @@ inline uint32_t at(std::string_view place) {
     const uint32_t a = find(place);
     if (!a) {
         const std::string name(place);
-        qilin::rt::fatal(nullptr, "%s's program doesn't contain %s, which was needed", std::string(current().disc_id).c_str(),
-                         name.c_str());
+        qilin::rt::fatal(nullptr, current().not_found(place) ? "in %s's program %s wasn't found, which was needed"
+                                                             : "%s's program doesn't contain %s, which was needed",
+                         std::string(current().disc_id).c_str(), name.c_str());
     }
     return a;
 }
@@ -137,6 +141,7 @@ inline std::span<const qilin::rt::Provided> resolve(std::span<const Native> nati
     for (const Native& n : natives) {
         const std::string_view place = n.place;
         if (const uint32_t a = b.address(place)) out.push_back({a, n.label ? n.label : n.place, n.fn});
+        else if (b.not_found(place)) continue;  // (named by boot.cpp)
         else if (b.lacks(place)) skipped += " " + std::string(place);
         else if (hooks || n.one_region || place.starts_with("game_")) off += " " + std::string(place);
         else undescribed().emplace_back(place);

@@ -23,6 +23,7 @@ struct FoundRegion {
     std::deque<std::string> text;  // what its names are kept in
     std::vector<Place> places;
     std::vector<std::string_view> not_linked;
+    std::vector<Unfound> unfound;
     std::vector<RelModule> modules;
     std::vector<std::pair<uint32_t, uint32_t>> sites;  // by the known build's address
 
@@ -45,6 +46,9 @@ const Build* known_like(std::string_view disc_id, unsigned revision, bool same_h
 // What the disc ID says of the build, and what is the known build's: everything but its places,
 // modules and sites.
 void describe_header(FoundRegion& found, const Build& known, std::string_view disc_id, unsigned revision, std::string_view sha256);
+
+// What happens for each place that wasn't found, in words, a line each: said as it is built and as it starts.
+std::vector<std::string> unfound_lines(const Build& build);
 
 std::string write_region(const FoundRegion& found, std::string_view report);
 // An error in words if it isn't one.

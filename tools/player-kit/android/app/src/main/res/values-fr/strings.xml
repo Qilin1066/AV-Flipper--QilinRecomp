@@ -117,8 +117,10 @@
     <string name="p_i_folder">Ce disque extrait est illisible : %1$s.</string>
     <string name="p_i_dol">Le main.dol de ce disque est illisible : %1$s.</string>
     <string name="p_i_header_says">L\'en-tête du disque indique %1$s révision %2$s, mais main.dol appartient à %3$s.</string>
-    <string name="p_i_region">C\'est %1$s pour %2$s (%3$s révision %4$s), main.dol SHA-256 %5$s : une édition que ce portage ne connaît pas.</string>
-    <string name="p_i_report">Merci de la signaler avec son SHA-256.</string>
+    <string name="p_i_region">C\'est %1$s pour %2$s (%3$s révision %4$s), une édition que le projet n\'a pas essayée.</string>
+    <string name="p_i_likeness">Elle est construite d\'après sa ressemblance avec %1$s : cela peut s\'arrêter, en disant ce qui manque, et le jeu peut montrer des erreurs.</string>
+    <string name="p_i_sha">Le SHA-256 de son main.dol est %1$s.</string>
+    <string name="p_i_untried">Une édition non essayée</string>
     <string name="p_i_exact">C\'est %1$s.</string>
     <string name="p_r_na">l\'Amérique du Nord</string>
     <string name="p_r_eu_au">l\'Europe et l\'Australie</string>

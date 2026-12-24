@@ -188,6 +188,7 @@ void load_game(const std::filesystem::path& path, const std::function<void()>& w
         rt::log("%s (%s revision %u) hasn't been tried by the project: this program was made for it by its likeness to %s", std::string(found->title).c_str(),
                 std::string(found->disc_id).c_str(), found->revision, std::string(found->like).c_str());
         rt::log("to send to the project if something is wrong: %s", report.c_str());
+        for (const std::string& line : qilin::unfound_lines(*found)) rt::log("WARNING: %s", line.c_str());
     }
     qilin::set_running_build(*expected);
     // The image covers every section and the BSS; bytes outside the sections are zero.
