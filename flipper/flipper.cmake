@@ -282,7 +282,7 @@ if(BUILD_TESTING)
     endif()
     # Blend states new to a run on such a device, their pipelines built beside the drawing.
     add_test(NAME flipper_blend_states_test COMMAND flipper_render_test --blend-states-test)
-    set_tests_properties(flipper_blend_states_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+    set_tests_properties(flipper_blend_states_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500)  # (GCC with ASan: 300 s)
     list(APPEND avf_drawing_tests flipper_blend_states_test)
     add_test(NAME flipper_scaled_copy_test COMMAND flipper_render_test --scaled-copy-test)  # (the deflicker filter at 2x)
     set_tests_properties(flipper_scaled_copy_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500)
