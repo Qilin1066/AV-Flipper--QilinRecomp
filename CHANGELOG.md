@@ -7,6 +7,16 @@ Nothing has been released. All four games run and play in scripted tests on Wind
 ### Changed
 
 - The project now stands on the runtime of the Qilin GameCube recompilations, taken from Billy Hatcher QilinRecomp 0.5.4: one runtime for Super Monkey Ball, Super Monkey Ball 2, F-Zero GX and F-Zero AX, and one program for each.
+- The picture is nearer the console's documentation in eight points, carried over from Billy Hatcher QilinRecomp. In two captured race frames of F-Zero GX about 0.1% of the pixels change, by at most 5 of 255; a captured frame of Super Monkey Ball 2 is identical; Super Monkey Ball and F-Zero AX were not compared:
+  - at the console's colour depth, the dither comes after the fog, so fogged surfaces are dithered too;
+  - a mirrored viewport (a negative width or height) lands exactly where the plain one does, no longer a sixth of a console pixel off;
+  - 16-bit depth copied as the console's library asks for it puts its two bytes where a texture reads them;
+  - an indirect texture's matrix has its scale's sixth bit, so scales from 2^15 on work;
+  - an indirect texture can take the level of detail from the unmoved coordinate, where the game asks for it;
+  - a Z texture is the last active stage's, not the last one sampled anywhere;
+  - gamma applies to copies to the frame buffer only;
+  - a copy of the frame buffer in RGB565 or RGB5A3 has exactly the colours of a texture with the same bits: the top bits repeated below, no longer the nearest fraction of 31 or 63 (one step of 255 in some values).
+- Fog that a game thickens towards the sides of the picture (the range adjustment) follows the patent and the console's library: ten factors at every 32 pixels from its centre. It was another curve before, so every picture that uses it changes. Two captured race frames of F-Zero GX and one of Super Monkey Ball 2 have it switched off and are unchanged. With a wide picture the factors still go by the game's own 640 columns.
 - The earlier register-level boot probe is kept as a side tool behind `-DAVF_PROBE=ON` (`docs/probe.md`).
 - `main.dol` is recognised by its SHA-256, and disc images and extracted folders are read without DolphinTool.
 

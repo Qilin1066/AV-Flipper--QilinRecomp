@@ -200,76 +200,96 @@ void Core::hw_write(uint16_t a, uint16_t v) {
     }
 }
 
-// The AX mixer firmware entries operate on 32-sample batches. Use the
-// core's own product, accumulator, and address-register rules so the
-// native routines return both the mixed data and the guest register state.
-bool Core::run_rom_mixer(uint16_t address) {
-    if (address != 0x81F9 && address != 0x845D && address != 0x80E7 && address != 0x8282)
-        return false;
+// The four mixers in the DSP's ROM that the AX microcodes call. The ROM isn't here: what they do is
+// taken from what the calling microcodes hand them and use afterwards, and from the tests.
+//   81F9 one bus, 845D one bus with a ramp, 80E7 two buses, 8282 two buses with ramps
+//   ar0 the samples (32); ar1 the volume and its step, the second bus's two words on; ar2 the bus
+//   (32 values of two words, the high one first); ar3 the results' place, or with a ramp 32 words of
+//   work area; ix0 and ix1 the second samples and the second bus.
+// Back come axl0 and, for two buses, axh1: the high word of each bus's last product (AX's click
+// remover keeps it). A ramp leaves the volume it has reached. No other register changes: one caller
+// uses ix0 again without setting it.
+namespace {
 
-    const auto read_next = [&](uint16_t& pointer, uint16_t wrap) {
-        const auto value = rd(pointer);
-        pointer = ar_inc(pointer, wrap);
-        return value;
-    };
-    const auto write_next = [&](uint16_t& pointer, uint16_t wrap, uint16_t value) {
-        wr(pointer, value);
-        pointer = ar_inc(pointer, wrap);
-    };
-    const bool ramp = address == 0x845D || address == 0x8282;
-    const auto mix = [&] {
-        if (ramp) {
-            const auto gain = rd(r.ar1);
-            const auto step = rd(ar_inc(r.ar1, r.wr1));
-            r.ac0 = set_acl(mov(r.sr, 0), gain);
-            r.ac1 = set_acl(mov(r.sr, 0), step);
-            r.ix2 = r.ar3;
-            for (unsigned i = 0; i < 32; ++i) {
-                write_next(r.ar3, r.wr3, acl(r.ac0));
-                r.ac0 = add(r.sr, r.ac0, r.ac1);
-            }
-            write_next(r.ar1, r.wr1, acl(r.ac0));
-            r.ix3 = ar_inc(r.ar1, r.wr1);
-            r.ar1 = r.ix2;
-            r.ar3 = r.ar2;
-        } else {
-            r.axl1 = read_next(r.ar1, r.wr1);
-            r.ar1 = ar_inc(r.ar1, r.wr1);
-        }
-        for (unsigned i = 0; i < 32; ++i) {
-            const auto high = read_next(r.ar2, r.wr2);
-            const auto low = read_next(r.ar2, r.wr2);
-            const auto mixed = lsl(r.sr, ax(high, low), 16);
-            r.axh0 = read_next(r.ar0, r.wr0);
-            if (ramp) r.axl1 = read_next(r.ar1, r.wr1);
-            r.set_product(mul(r.sr, r.axl1, r.axh0, 2));
-            r.ac0 = asr(r.sr, add(r.sr, mixed, r.product()), 16);
-            write_next(r.ar3, r.wr3, acm_sat(r.sr, r.ac0));
-            write_next(r.ar3, r.wr3, acl(r.ac0));
-        }
-        r.ac0 = mov(r.sr, r.product());
-        r.axl0 = acm_sat(r.sr, r.ac0);
-        if (ramp) {
-            r.ar1 = r.ix3;
-            r.ar3 = r.ix2;
-        } else {
-            r.axh1 = r.ar3;
-        }
-    };
+constexpr unsigned kMixerSamples = 32;
 
-    mix();
-    if (address == 0x80E7 || address == 0x8282) {
-        r.ar0 = r.ix0;
-        r.ar2 = r.ix1;
-        if (ramp) r.ix1 = r.axl0;
-        else {
-            r.ar3 = r.ix1;
-            r.ix0 = r.axl0;
-        }
-        mix();
-        r.axh1 = r.axl0;
-        r.axl0 = ramp ? r.ix1 : r.ix0;
+// Words of data memory as an address register with this wrap goes over them.
+struct Words {
+    uint16_t at, wrap;
+    bool plain(unsigned count) const { return wrap == 0xFFFF && at + count <= 0x1000u; }  // one after another, in the RAM
+};
+struct MixerBus {
+    Words samples, bus, results;
+    uint16_t volume, step;
+};
+
+// Mixes one bus and gives its last product. `Plain`: all of its words are plain, as AX's always are.
+// Volume times sample is 16.16, doubled unless AM is set, and the volume has no sign while SU is set.
+// The bus's value is a whole number, so the product's whole part (rounded down) is added. The sum
+// passes through the 40-bit accumulator 16 bits up, which keeps its low 24 bits, sign-extended; the
+// high word then always fits, so SXM's saturation never shows in it. (That rounding and the 24 bits
+// are known from this project's earlier version alone.)
+template <bool Plain>
+int64_t mix_bus(Core& c, const MixerBus& m, bool ramped, Words work) {
+    const auto place = [](Words w, unsigned i) -> unsigned {
+        if constexpr (Plain) return w.at + i;
+        else return ar_add(w.at, w.wrap, static_cast<uint16_t>(i));
+    };
+    const auto get = [&c](unsigned a) -> uint16_t {
+        if constexpr (Plain) return c.dram[a];
+        else return c.rd(static_cast<uint16_t>(a));
+    };
+    const auto put = [&c](unsigned a, int32_t v) {
+        if constexpr (Plain) c.dram[a] = static_cast<uint16_t>(v);
+        else c.wr(static_cast<uint16_t>(a), static_cast<uint16_t>(v));
+    };
+    const bool no_sign = (c.r.sr & kSU) != 0, doubled = !(c.r.sr & kAM);
+    const unsigned fraction = doubled ? 15 : 16;
+    uint16_t volume = m.volume;
+    int32_t product = 0;
+    for (unsigned i = 0; i < kMixerSamples; ++i) {
+        if (ramped) put(place(work, i), volume);
+        product = (no_sign ? int32_t{volume} : int32_t{static_cast<int16_t>(volume)}) * static_cast<int16_t>(get(place(m.samples, i)));
+        const uint32_t before = (uint32_t{get(place(m.bus, 2 * i))} << 16) | get(place(m.bus, 2 * i + 1));
+        const uint32_t sum = before + static_cast<uint32_t>(product >> fraction);
+        const int32_t kept = static_cast<int32_t>(sum << 8) >> 8;
+        put(place(m.results, 2 * i), kept >> 16);
+        put(place(m.results, 2 * i + 1), kept);
+        volume = static_cast<uint16_t>(volume + m.step);
     }
+    c.progress = true;
+    return int64_t{product} * (doubled ? 2 : 1);
+}
+
+}  // namespace
+
+bool Core::run_rom_mixer(uint16_t address) {
+    bool ramped = false, two = false;
+    switch (address) {
+        case 0x81F9: break;
+        case 0x845D: ramped = true; break;
+        case 0x80E7: two = true; break;
+        case 0x8282: ramped = two = true; break;
+        default: return false;
+    }
+    const Words work{r.ar3, r.wr3};
+    const auto mix = [&](uint16_t entry, Words samples, Words bus, Words results) {
+        const uint16_t volume = rd(entry), step = ramped ? rd(ar_inc(entry, r.wr1)) : uint16_t{0};
+        const MixerBus m{samples, bus, results, volume, step};
+        const bool plain = samples.plain(kMixerSamples) && bus.plain(2 * kMixerSamples) && results.plain(2 * kMixerSamples) &&
+                           (!ramped || work.plain(kMixerSamples));
+        const int64_t product = plain ? mix_bus<true>(*this, m, ramped, work) : mix_bus<false>(*this, m, ramped, work);
+        if (ramped) wr(entry, static_cast<uint16_t>(volume + kMixerSamples * step));
+        return acm_sat(r.sr, product);
+    };
+    const Words bus{r.ar2, r.wr2};
+    const uint16_t first = mix(r.ar1, {r.ar0, r.wr0}, bus, ramped ? bus : Words{r.ar3, r.wr3});
+    if (two) {
+        // (Index registers have no wrap of their own; the first bus's are used. They are all FFFF in practice.)
+        const Words second{r.ix1, r.wr2};
+        r.axh1 = mix(ar_add(r.ar1, r.wr1, 2), {r.ix0, r.wr0}, second, second);
+    }
+    r.axl0 = first;
     pc = pop(0);
     return true;
 }

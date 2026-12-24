@@ -1,7 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 // Every GX draw's pixels: the texture environment (TEV) with its indirect textures, then what the
-// console does with the result: Z texture, alpha test, dither, fog. In whole numbers wherever the
+// console does with the result: Z texture, alpha test, fog, dither. In whole numbers wherever the
 // console's are.
 //
 // One source, several modules (tools/build_shaders.py):
@@ -188,20 +188,30 @@ ivec4 prev, reg0, reg1, reg2;  // the four registers, eleven bits and a sign's w
 ivec4 combined;                // what the last stage run put in its registers
 ivec2 moved = ivec2(0);        // its texture coordinate
 int bump = 0;                  // the last bump alpha an indirect texture gave
-ivec4 texel = ivec4(255);      // the last texel sampled, as it was
+ivec4 texel;                   // the texel it sampled, before its swap table
 
 // ---- texture coordinates, in 1/128 texel
 
+// Coordinate i, 0 to 1 across the texture.
+vec2 coordinate(uint i) {
+    vec3 c = coord[i];
+    return c.z == 0.0 ? c.xy : c.xy / c.z;  // (no q, no division: observed)
+}
+
 const float FURTHEST = 1073741824.0;  // (what an int surely holds)
 ivec2 direct_coordinate(uint i) {
-    vec3 c = coord[i];
-    vec2 st = c.z == 0.0 ? c.xy : c.xy / c.z;  // (no q, no division: observed)
-    return ivec2(clamp(st * (128.0 * vec2(sizes(i).zw)), vec2(-FURTHEST), vec2(FURTHEST)));
+    return ivec2(clamp(coordinate(i) * (128.0 * vec2(sizes(i).zw)), vec2(-FURTHEST), vec2(FURTHEST)));
 }
 
 ivec4 sampled(uint map, ivec2 at) {
     // By the console's size of the map, which an enlarged copy's or a replacement's isn't.
     return ivec4(texture(maps[map], vec2(at) / (128.0 * vec2(sizes(map).xy))) * 255.0 + 0.5);
+}
+// The same, its level of detail that of coordinate i as the vertices have it (GXSetTevIndirect's
+// utcLod): an indirect texture's jumps don't take the texel from a smaller level.
+ivec4 sampled_unmodified(uint map, ivec2 at, uint i) {
+    vec2 size = vec2(sizes(map).xy), plain = coordinate(i) * vec2(sizes(i).zw) / size;
+    return ivec4(textureGrad(maps[map], vec2(at) / (128.0 * size), dFdx(plain), dFdy(plain)) * 255.0 + 0.5);
 }
 
 // The direct coordinate's low bits, down to a modulus of 256, 128 .. 16 texels.
@@ -238,7 +248,9 @@ ivec2 moved_coordinate(uint word, ivec2 direct) {
         } else {
             offset = (direct * (kind == 1u ? stu.x : stu.y)) >> 8;
         }
-        offset = row.w >= 0 ? offset >> row.w : offset << -row.w;
+        // By the matrix's scale, 2^-17 to 2^46. (From 2^24 on nothing is left in 24 bits; GLSL has no
+        // shift by 32 and more.)
+        offset = row.w >= 0 ? offset >> row.w : row.w > -24 ? offset << -row.w : ivec2(0);
     }
 
     ivec2 sum = ivec2(wrapped(direct.x, (word >> 13u) & 7u), wrapped(direct.y, (word >> 16u) & 7u)) + offset;
@@ -306,15 +318,15 @@ ivec4 mixed(uint color, uint alpha, ivec4 a, ivec4 b, ivec4 c, ivec4 d) {
 }
 
 void run(Stage s) {
-    uint map = s.order & 7u, choice = (s.order >> 7u) & 7u;
-    ivec2 at = direct_coordinate((s.order >> 3u) & 7u);
+    uint map = s.order & 7u, from = (s.order >> 3u) & 7u, choice = (s.order >> 7u) & 7u;
+    ivec2 at = direct_coordinate(from);
     if (s.indirect != 0u) at = moved_coordinate(s.indirect, at);
     moved = at;
 
     Inputs i;
-    i.tex = ivec4(255);  // (no texture: observed)
+    i.tex = texel = ivec4(255);  // (no texture: observed)
     if ((s.order & 0x40u) != 0u) {
-        texel = sampled(map, at);
+        texel = (s.indirect & 0x80000u) != 0u ? sampled_unmodified(map, at, from) : sampled(map, at);
         i.tex = swapped(texel, (s.alpha >> 2u) & 3u);
     }
     i.ras = rasterised(choice, s.alpha & 3u);
@@ -444,7 +456,8 @@ int covered(uint test, int alpha) {
 const float DEPTHS = 16777216.0;  // 2^24
 int pixel_depth() { return int(clamp(gl_FragCoord.z * DEPTHS, 0.0, DEPTHS - 1.0)); }
 
-// The depth after a Z texture: the last texel, as a number at the low end of 24 bits, and a bias.
+// The depth after a Z texture: the last stage's texel (US 6,664,958), as a number at the low end of 24
+// bits, and a bias. (Before that stage's swap table: no source says which.)
 int textured_depth(int depth) {
     uint word = shape(K_ZTEXTURE, 0xF5u), format = word & 3u, how = (word >> 2u) & 3u;
     if (how == 0u) return depth;
@@ -453,25 +466,20 @@ int textured_depth(int depth) {
     return (z + int(ztexture_bias() & 0xFFFFFFu) + (how == 1u ? depth : 0)) & 0xFFFFFF;
 }
 
-// What the fog's range adjustment multiplies the eye's depth by.
-//
-// THE SOURCES DISAGREE WITH THIS. US 6,580,430, YAGCD and libogc's GX_InitFogAdjTable all have the
-// ten registers hold the multiplier itself, sqrt(x^2 + k^2) / k in 4.8 fixed point, at 32, 64 .. 320
-// console pixels from the centre. This renderer has always read them as ten values of k (in 64ths),
-// the first for the viewport's edge and the last for its centre, and put those into the formula. It
-// is kept so that no picture changes; this function is all there is to replace. (Theirs would be:
-// d = abs(x - centre) / 32; the entry before the first is 1; an entry is fog_range()'s value / 4.)
-float range_adjustment(float centre, float width) {
-    float x = abs(2.0 * gl_FragCoord.x / (draw.scale_x * width) - 1.0 - centre);  // 0 at the centre, 1 at the edge
-    float place = clamp(9.0 - 9.0 * x, 0.0, 9.0);
-    uint i = min(uint(place), 8u);
-    float k = max(mix(fog_range(i >> 2u)[i & 3u], fog_range((i + 1u) >> 2u)[(i + 1u) & 3u], place - float(i)), 1e-6);
-    return sqrt(x * x + k * k) / k;
+// What the fog's range adjustment multiplies the eye's depth by (US 6,580,430; libogc's
+// GX_InitFogAdjTable and GX_SetFogRangeAdj): ten factors, for a pixel 32, 64 .. 320 console pixels to
+// either side of the centre column, where it is one; straight lines between them, and the last beyond.
+// (The console works it out for two by two pixels at a time: libogc. Here it is each pixel's.)
+float range_factor(uint i) { return i == 0u ? 1.0 : fog_range((i - 1u) >> 2u)[(i - 1u) & 3u]; }
+float range_adjustment(float centre) {
+    float place = min(abs(gl_FragCoord.x / draw.scale_x - centre) / 32.0, 10.0);
+    uint i = min(uint(place), 9u);
+    return mix(range_factor(i), range_factor(i + 1u), place - float(i));
 }
 
 // How much of the fog's colour a pixel at this depth has, in 256ths.
 int fog_density(uint word, int depth) {
-    vec4 terms = fog_terms();  // A, C, and the range adjustment's centre and width
+    vec4 terms = fog_terms();  // A, C, and the range adjustment's centre
     float eye;
     if ((word & 1u) != 0u) {
         eye = terms.x * float(depth) / DEPTHS;
@@ -481,7 +489,7 @@ int fog_density(uint word, int depth) {
         // (Nothing below the line: as far as can be. No source has it.)
         eye = below != 0 ? terms.x * DEPTHS / float(below) : sign(terms.x) * 1e30;
     }
-    if ((word & 0x10u) != 0u) eye *= range_adjustment(terms.z, terms.w);
+    if ((word & 0x10u) != 0u) eye *= range_adjustment(terms.z);
     float f = clamp(eye - terms.y, 0.0, 1.0);
     uint curve = (word >> 1u) & 7u;
     if (curve >= 4u) {
@@ -515,17 +523,17 @@ void main() {
 #endif
 
     uint word = output_shape(), flags = output_flags();
-    bool six_bits = (word & 0x20u) != 0u && (flags & FLAG_TRUE_COLOR) == 0u;
-    if (six_bits && (word & 0x40u) != 0u) {
-        // Dither: less than one step of six bits, by the console's pixels in twos (observed; libogc
-        // speaks of a pattern of four by four, which no source gives). A colour's own top two bits
-        // come off first, so white stays white.
-        ivec2 at = ivec2(gl_FragCoord.xy / vec2(draw.scale_x, draw.scale_y)) & 1;
-        pixel.rgb += 2 * (at.x ^ at.y) + at.y - (pixel.rgb >> 6);
-    }
     if ((word & 0xEu) != 0u) {
         int fog = fog_density(word, depth);
         pixel.rgb = (pixel.rgb * (256 - fog) + fog_color() * fog) >> 8;
+    }
+    bool six_bits = (word & 0x20u) != 0u && (flags & FLAG_TRUE_COLOR) == 0u;
+    if (six_bits && (word & 0x40u) != 0u) {
+        // Dither, after the fog: less than one step of six bits, by the console's pixels in twos (observed;
+        // libogc speaks of a pattern of four by four, which no source gives). A colour's own top two bits
+        // come off first, so white stays white.
+        ivec2 at = ivec2(gl_FragCoord.xy / vec2(draw.scale_x, draw.scale_y)) & 1;
+        pixel.rgb += 2 * (at.x ^ at.y) + at.y - (pixel.rgb >> 6);
     }
 
     int stored = (word & 0x80u) != 0u && (flags & FLAG_BLENDS_BY_ALPHA) == 0u ? int(constant_alpha() & 0xFFu) : pixel.a;

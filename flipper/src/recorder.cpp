@@ -991,7 +991,7 @@ enum : uint32_t {
     kPartNormal = 2,    // XF 0x400-0x45F
     kPartPost = 4,      // XF 0x500-0x5FF
     kPartLights = 8,    // XF 0x600-0x67F
-    kPartXfRegs = 16,   // XF 0x1000 on (and the fog, which reads the viewport)
+    kPartXfRegs = 16,   // XF 0x1000 on
     kPartBp = 32,       // BP, the TEV colour registers and konstants
     kPartAll = 63,
 };
@@ -1055,7 +1055,7 @@ constexpr uint32_t derived_of(unsigned reg) {
     if ((reg >= 0x88 && reg <= 0x8B) || (reg >= 0xA8 && reg <= 0xAB) || (reg >= 0x30 && reg <= 0x3F)) return kDerTexdims;
     if (reg >= 0xE0 && reg <= 0xE7) return kDerTev;
     if (reg >= 0x06 && reg <= 0x0E) return kDerInd;
-    if (reg >= 0xE8 && reg <= 0xF2) return kDerFog;  // (and the viewport's width, XF 0x101A)
+    if ((reg >= 0xE8 && reg <= 0xF2) || reg == 0x59) return kDerFog;  // (the range adjustment's centre counts from the scissor box's offset)
     return reg == 0xF4 ? uint32_t{kDerZtex} : 0u;
 }
 void build_bp_derived(const Registers& r, State& s, uint32_t groups = ~0u);
@@ -1172,7 +1172,8 @@ void build_xf_regs(const uint32_t* xf, State& s) {
     const float half_width = as_float(xf[0x101A]), half_height = as_float(xf[0x101B]);
     const float range = as_float(xf[0x101C]), far_depth = as_float(xf[0x101F]);
     // The console samples 7/12 into a pixel and the host 6/12, so the picture moves by 1/12, in clip
-    // units. (Observed. libogc and US 7,184,059 have the sample in the pixel's middle.)
+    // units. (Observed. libogc and US 7,184,059 have the sample in the pixel's middle.) The sign is the
+    // half size's, and tells the shader to mirror; the move itself is the same way for either.
     constexpr float kLate = 1.0f / 12.0f;
     s.pixel_center[0] = kLate / half_width;
     s.pixel_center[1] = kLate / half_height;
@@ -1208,9 +1209,8 @@ void build_bp(const Registers& r, State& s) {
     for (int i = 0; i < 256; ++i) s.bp[i / 4][i % 4] = r.bp[i];
     build_bp_derived(r, s);
 }
-// What the shaders take from BP registers worked out (and the fog's part of the viewport).
+// What the shaders take from BP registers worked out.
 void build_bp_derived(const Registers& r, State& s, uint32_t groups) {
-    const uint32_t* xf = r.xf;
     if (groups & kDerTexdims) {
         for (unsigned m2 = 0; m2 < 8; ++m2) {
             const uint32_t image0 = r.bp[(m2 < 4 ? 0x88 : 0xA8) + m2 % 4];
@@ -1221,12 +1221,12 @@ void build_bp_derived(const Registers& r, State& s, uint32_t groups) {
         }
     }
     if (groups & kDerTev) std::memcpy(s.tev_regs, g_tev_regs, sizeof g_tev_regs), std::memcpy(s.konst, g_konst, sizeof g_konst);
-    // Indirect matrices: 11-bit signed S0.10 entries; the scale is 2^(scale - 17).
+    // Indirect matrices: 11-bit signed S0.10 entries; the scale is 2^(scale - 17), scale in six bits.
     if (groups & kDerInd) {
         for (int i = 0; i < 3; ++i) {
             const uint32_t A = r.bp[0x06 + 3 * i], B = r.bp[0x07 + 3 * i], C = r.bp[0x08 + 3 * i];
             const auto s11 = [](uint32_t v) { return int32_t(v << 21) >> 21; };
-            const int scale = int(((A >> 22) & 3) | (((B >> 22) & 3) << 2) | (((C >> 22) & 1) << 4));
+            const int scale = int(((A >> 22) & 3) | (((B >> 22) & 3) << 2) | (((C >> 22) & 3) << 4));
             s.indmtx[2 * i][0] = s11(A), s.indmtx[2 * i][1] = s11(B), s.indmtx[2 * i][2] = s11(C);
             s.indmtx[2 * i + 1][0] = s11(A >> 11), s.indmtx[2 * i + 1][1] = s11(B >> 11), s.indmtx[2 * i + 1][2] = s11(C >> 11);
             s.indmtx[2 * i][3] = 17 - scale;
@@ -1242,16 +1242,13 @@ void build_bp_derived(const Registers& r, State& s, uint32_t groups) {
         s.misc[0][1] = int32_t(r.bp[0xF0] & 31);        // and its shift
         const uint32_t color = r.bp[0xF2];
         for (unsigned i = 0; i < 3; ++i) s.misc[1][i] = int32_t((color >> (16 - 8 * i)) & 255);
-        // The range adjustment's centre, a pixel's x plus 342, from -1 at the viewport's left edge to 1
-        // at its right. (Where the viewport itself starts isn't taken into account: observed.)
-        const float half_width = as_float(xf[0x101A]);
-        s.fog[0][2] = float(int32_t(r.bp[0xE8] & 0x3FF) - 342) / half_width - 1.0f;
-        s.fog[0][3] = 2.0f * half_width;
-        // Its table: ten 4.8 fixed-point numbers (GX_InitFogAdjTable), two to a register, the low half
-        // first. The pixel shader takes them in 64ths, four times as large, and reads them in a way of
-        // its own: gx.frag's range_adjustment.
+        // The range adjustment's centre column, in EFB pixels: the register's less the scissor box's
+        // offset, which holds half of what it means. (Each is 342 more, and those cancel.)
+        s.fog[0][2] = float(int32_t(r.bp[0xE8] & 0x3FF) - 2 * int32_t(r.bp[0x59] & 0x3FF));
+        s.fog[0][3] = 0.0f;
+        // Its table: ten factors in 4.8 fixed point (GX_InitFogAdjTable), two to a register, the low half first.
         for (unsigned i = 0; i < 10; ++i)
-            s.fog_range[i / 4][i % 4] = float((r.bp[0xE9 + i / 2] >> (12 * (i % 2))) & 0xFFF) / 64.0f;
+            s.fog_range[i / 4][i % 4] = float((r.bp[0xE9 + i / 2] >> (12 * (i % 2))) & 0xFFF) / 256.0f;
     }
     // Z texture bias.
     if (groups & kDerZtex) s.misc[2][0] = int32_t(r.bp[0xF4] & 0xFFFFFF);
@@ -1582,7 +1579,7 @@ void xf_changed(uint32_t address, uint32_t count) {
     if (overlaps(0x600, 0x680)) parts |= kPartLights;
     if (overlaps(0x1000, 0x1060)) parts |= kPartXfRegs;
     if (parts) g_dirty = true, g_parts |= parts;  // the rest of XF memory isn't in the state
-    if (parts & kPartXfRegs) g_look.valid = false, g_derived |= kDerFog;  // (the fog reads the viewport's width)
+    if (parts & kPartXfRegs) g_look.valid = false;
 }
 
 static void record_primitive_timed(const Registers& r, uint8_t opcode, const uint8_t* data, uint32_t count);
@@ -2273,7 +2270,7 @@ static Copy copy_state(const uint32_t* bp, uint32_t command) {
     c.from_depth = (bp[0x43] & 7) == 3;  // Z24: the EFB copy reads depth
     c.efb_alpha = (bp[0x43] & 7) == 1;   // RGBA6_Z24: the only format that keeps alpha
     static constexpr float kGamma[4] = {1.0f, 1.7f, 2.2f, 2.2f};
-    c.gamma = kGamma[(command >> 7) & 3];
+    c.gamma = c.to_xfb ? kGamma[(command >> 7) & 3] : 1.0f;  // (GXSetDispCopyGamma: libogc's GX_CopyTex has none)
     // The copy filter, which every EFB copy (to a texture or the frame buffer)
     // applies: GX's vertical filter, used for deflicker and to blend
     // alternate-line patterns. Weights w0-w3 in BP 0x53, w4-w6 in BP 0x54.

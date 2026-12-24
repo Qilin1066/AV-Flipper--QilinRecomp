@@ -783,6 +783,109 @@ void rg8_gb8(Target& t, Gx& g) {
     }
 }
 
+// Indirect texturing (GXSetIndTexMtx, GXSetTevIndirect): TEV stage 0 reads a 64x4 I8 texture (texels
+// 0-7 black, 8-31 grey, 32-63 white, clamped) one texel a pixel, its coordinate offset through
+// indirect stage 0 (an I8 texture of one value on map 1, the same coordinate) and matrix 0. At pixel 2
+// the offset picks the colour: none black, 8 texels grey, 32 or more white.
+void indirect(Target& t, Gx& g) {
+    constexpr uint32_t kMain = 0x00390000u, kMip = 0x00390400u, kInd = 0x00390800u;
+    uint8_t* main_tex = rt::guest_ptr(0x80000000u | kMain);
+    std::memset(main_tex, 0x00, 32), std::memset(main_tex + 32, 0x80, 96), std::memset(main_tex + 128, 0xFF, 128);
+    uint8_t* levels = rt::guest_ptr(0x80000000u | kMip);
+    std::memset(levels, 0xFF, 256), std::memset(levels + 256, 0x00, 64), std::memset(levels + 320, 0x80, 32);  // 16x16 white, 8x8 black, 4x4 grey
+    uint32_t next_ind = kInd;
+    // One draw: the indirect texture's value, TEV stage 0's indirect command, matrix 0's top-left
+    // element (in 1/1024) and its scale (the exponent plus 17, six bits over the three registers).
+    const auto run = [&](uint8_t value, uint32_t tevind, uint32_t m00, uint32_t scale, bool mips) {
+        std::memset(rt::guest_ptr(0x80000000u | next_ind), value, 32);
+        const uint32_t w = mips ? 16 : 64, h = mips ? 16 : 4;
+        g.texture(mips ? kMip : kMain, w, h, 1);
+        if (mips) g.BP(0x80, 1u | (1u << 2) | (1u << 5)), g.BP(0x84, 32u << 8);  // repeat, the nearest level, levels 0-2
+        g.BP(0x81, 1u | (1u << 2)), g.BP(0x85, 0);                                // map 1: repeat, nearest, no mips
+        g.BP(0x89, 7u | (3u << 10) | (1u << 20)), g.BP(0x95, next_ind >> 5);    // 8x4 I8
+        next_ind += 32;
+        g.BP(0x00, 1u | (1u << 4) | (1u << 16));  // 1 texgen, 1 colour channel, 1 TEV stage, 1 indirect stage
+        g.BP(0x27, 1u);                            // indirect stage 0: map 1, coordinate 0
+        g.BP(0x25, 0);                             // its coordinate unscaled
+        g.BP(0x06, (m00 & 0x7FF) | ((scale & 3) << 22));
+        g.BP(0x07, ((scale >> 2) & 3) << 22);
+        g.BP(0x08, ((scale >> 4) & 3) << 22);
+        g.BP(0x10, tevind);
+        g.color_from(8, 4);
+        const float right = float(w), bottom = float(h);
+        draw(g, 0x80, {{0, 0, -0.5f, 255, 255, 255, 255, 0, 0}, {right, 0, -0.5f, 255, 255, 255, 255, 1, 0},
+                       {right, bottom, -0.5f, 255, 255, 255, 255, 1, 1}, {0, bottom, -0.5f, 255, 255, 255, 255, 0, 1}},
+             true);
+        const auto px = t.finish(g);
+        g.BP(0x10, 0), g.BP(0x06, 0), g.BP(0x07, 0), g.BP(0x08, 0), g.BP(0x27, 0), g.BP(0x00, 1u << 4);
+        g.BP(0x80, 0), g.BP(0x84, 0);
+        g.color_from(10, 5);
+        g.no_texture();
+        return int(at(px, mips ? 4 : 2, 2)[0]);
+    };
+    constexpr uint32_t kMtx0 = 1u << 9;  // matrix 0, format 8 bits, no bias
+    const int none = run(1, kMtx0, 8, 17, false);
+    check(none == 0, "indirect: an offset of 1/128 texel leaves the texel (" + std::to_string(none) + ", want 0)");
+    // Exponent 15 (scale 32: only the third register's bits): 8/1024 * 1 << 15 is 256 texels, clamped to the last.
+    const int high = run(1, kMtx0, 8, 32, false);
+    check(high == 255, "indirect: a matrix scale of 2^15, its top bit in the third register, offsets 256 texels (" + std::to_string(high) +
+                           ", want 255)");
+    // Exponent 46 (scale 63): everything shifted out of the 24 bits a coordinate keeps.
+    const int top = run(1, kMtx0, 8, 63, false);
+    check(top == 0, "indirect: a matrix scale of 2^46 leaves no offset in the coordinate's 24 bits (" + std::to_string(top) + ", want 0)");
+    // GX_ITF_5: the offset is a component's high 5 bits (0x0D: 1), the bump alpha the 3 below (libogc); 0.5 * 1 * 2^4 = 8
+    // texels. (By the low 5 bits it would be 13 times that, and white.)
+    const int five = run(0x0D, kMtx0 | (1u << 2), 512, 21, false);
+    check(five == 0x80, "indirect: the 5-bit format offsets by the high 5 bits (" + std::to_string(five) + ", want 128)");
+    // The S dynamic matrix (5) of matrix 0's scale 2^2: the coordinate plus about 4 times itself, the
+    // level of detail about 2.3 (level 2, grey); with utc_lod (bit 19), from the unmodified coordinate (level 0, white).
+    const int warped = run(0xFF, 5u << 9, 0, 19, true);
+    const int utc = run(0xFF, (5u << 9) | (1u << 19), 0, 19, true);
+    check(warped != 255 && utc == 255, "indirect: utc_lod takes the level of detail from the unmodified coordinate (" + std::to_string(warped) +
+                                           " without, " + std::to_string(utc) + " with; want not 255, then 255)");
+}
+
+// Range fog (GXSetFogRangeAdj, GXInitFogAdjTable): the eye's depth is multiplied by the table's
+// factor for the pixel's distance from the centre column; entry i (4.8 fixed point, 256 = 1, the
+// SDK's 256 * sqrt(1 + (x / z)^2)) is the factor 32 * (i + 1) pixels out. A black quad under white
+// linear fog, orthographic (ze = A * z), drawn without and then with the adjustment.
+void range_fog(Target& t, Gx& g) {
+    const auto fog_bits = [](float v) { return f2u(v) >> 12; };
+    const float c = 0.25f;
+    g.BP(0xEE, fog_bits(1.0f));                         // A = 1
+    g.BP(0xF1, fog_bits(c) | (1u << 20) | (2u << 21));  // C, orthographic, linear
+    g.BP(0xF2, 0xFFFFFF);                               // white
+    uint32_t entry[10];
+    for (uint32_t i = 0; i < 10; ++i) entry[i] = 256 + 13 * (i + 1);  // 1.05 at 32 pixels ... 1.51 at 320
+    for (uint32_t k = 0; k < 5; ++k) g.BP(0xE9 + k, entry[2 * k] | (entry[2 * k + 1] << 12));
+    g.BP(0xE8, 320u + 342u);  // centre 320, off
+    quad(g, 0, 0, 640, 528, -0.5f, 0, 0, 0);
+    const auto off = t.finish(g);
+    g.BP(0xE8, (320u + 342u) | (1u << 10));  // on
+    quad(g, 0, 0, 640, 528, -0.5f, 0, 0, 0);
+    const auto on = t.finish(g);
+    g.BP(0xE8, 0), g.BP(0xF1, 0);
+    const int base = at(off, 320, 264)[0];
+    check(base > 20 && base < 200 && near(at(off, 0, 264), base, base, base, 1),
+          "fog without range adjustment is the same across the screen (" + rgb(at(off, 320, 264)) + " and " + rgb(at(off, 0, 264)) + ")");
+    const float ze = float(base) / 256.0f + c;
+    const auto want = [&](float factor) { return int(std::lround(std::clamp(ze * factor - c, 0.0f, 1.0f) * 256.0f)); };
+    const float edge = (float(entry[8]) + (float(entry[9]) - float(entry[8])) * (319.5f / 32.0f - 9.0f)) / 256.0f;
+    struct Where {
+        int x, want;
+        const char* name;
+    } wheres[] = {
+        {320, want(1.0f), "at the centre column: unchanged"},
+        {480, want(float(entry[4]) / 256.0f), "160 pixels right: entry 4's factor"},
+        {159, want(float(entry[4]) / 256.0f), "160 pixels left: the same"},
+        {0, want(edge), "at the left edge: the last entries' factor"},
+    };
+    for (const Where& w : wheres) {
+        const uint8_t* p = at(on, w.x, 264);
+        check(std::abs(p[0] - w.want) <= 3, std::string("range fog ") + w.name + " (" + rgb(p) + ", want " + std::to_string(w.want) + ")");
+    }
+}
+
 // ---- through the command decoder (gpu.cpp): commands as bytes, as the game's
 // GX and J3D write them to the pipe.
 struct Stream {
@@ -2223,45 +2326,6 @@ void konst_and_swap(Target& t, Stream& st) {
     check(near(texture, 49, 198, 101, 1), "a texture through a swap table (49,198,101): " + rgb(texture));
 }
 
-// Fog, and its range adjustment: the depth is stretched by sqrt(x^2 + k^2) / k, x the distance
-// from the centre in half viewports and k from the ten-entry table (the edge's first), as the
-// shader has it after Dolphin; the expected values are worked out here from the registers' meaning.
-void fog_ranges(Target& t, Stream& st) {
-    const auto draw = [&](bool range, uint32_t kind) {
-        stream_begin(st);
-        const auto top20 = [](float v) { return f2u(v) >> 12; };
-        st.bp(0xEE, top20(1.0f)), st.bp(0xEF, 0), st.bp(0xF0, 0);
-        st.bp(0xF1, top20(0.125f) | (1u << 20) | (kind << 21));             // orthographic, from depth 0.125
-        st.bp(0xF2, 0x0000FFu);                                             // blue
-        for (uint32_t i = 0; i < 5; ++i) st.bp(0xE9 + i, 64u | (64u << 12));  // k = 1 all along
-        st.bp(0xE8, (342u + 320u) | (range ? 1u << 10 : 0u));
-        stream_quad(st, 0, 0, 640, 528, -0.5f, 0xFF0000FFu);
-        st.bp(0xF1, 0), st.bp(0xE8, 0);
-        st.end_frame();
-        st.send();
-        return t.shown();
-    };
-    const auto expect = [](double depth, uint32_t kind) {
-        double f = std::clamp(depth - 0.125, 0.0, 1.0);
-        if (kind == 4) f = 1 - std::exp2(-8 * f);
-        return f;
-    };
-    const auto is = [](const uint8_t* p, double f) { return near(p, int(255 * (1 - f)), 0, int(255 * f), 2); };
-    for (const uint32_t kind : {2u, 4u}) {
-        const char* const name = kind == 2 ? "linear" : "exponential";
-        const auto flat = draw(false, kind), ranged = draw(true, kind);
-        check(is(at(flat, 320, 264), expect(0.5, kind)) && is(at(flat, 2, 264), expect(0.5, kind)),
-              std::string(name) + " fog is the same across the picture: " + rgb(at(flat, 320, 264)) + " | " + rgb(at(flat, 2, 264)));
-        bool ok = true;
-        for (int x : {2, 100, 320, 500, 637}) {
-            const double off = 2 * (x + 0.5) / 640 - 1;
-            ok &= is(at(ranged, x, 264), expect(0.5 * std::sqrt(off * off + 1), kind));
-        }
-        check(ok, std::string("... and with the range adjusted, thicker to the sides: ") + rgb(at(ranged, 2, 264)) + " | " + rgb(at(ranged, 100, 264)) + " | " +
-                      rgb(at(ranged, 320, 264)));
-    }
-}
-
 // ---- the graphics chip's arithmetic, case by case
 //
 // Many small tiles a picture, each one flat colour whose value is worked out by hand from the chip's
@@ -2761,6 +2825,30 @@ void ztexture_cases(Target& t, Stream& st) {
     c.finish("Z textures");
 }
 
+// The Z texture is the last stage's texel, whatever the stages before it sampled: 10 and 90 over 7FFF80 are in front
+// of a red tile at a half and behind it; a last stage without a texture counts as FF, behind.
+void last_ztexture(Target& t, Stream& st) {
+    constexpr uint32_t kNear = 0x009C4100u, kFar = 0x009C4120u;
+    std::memset(guest(kNear), 0x10, 32), std::memset(guest(kFar), 0x90, 32);
+    Tiles c(t, st);
+    struct Case { const char* what; uint32_t first, last; bool nearer; };  // (last: 0 for none)
+    for (const Case& k : {Case{"the second of two stages, behind", kNear, kFar, false}, Case{"the second of two stages, in front", kFar, kNear, true},
+                          Case{"a last stage with no texture", kNear, 0, false}}) {
+        st.texture(k.first, 8, 4, 1);
+        st.bp(0x81, 0), st.bp(0x85, 0), st.bp(0x89, 7u | 3u << 10 | 1u << 20), st.bp(0x95, (k.last ? k.last : kNear) >> 5);  // map 1
+        st.bp(0x28, 1u << 6 | (k.last ? 1u | 1u << 6 : 0u) << 12);
+        st.bp(0x00, 1u | 1u << 4 | 1u << 10);
+        for (uint32_t stage = 0; stage < 2; ++stage)
+            st.bp(0xC0 + 2 * stage, 10u | 15u << 4 | 15u << 8 | 15u << 12 | 1u << 19), st.bp(0xC1 + 2 * stage, 5u << 4 | 7u << 7 | 7u << 10 | 7u << 13 | 1u << 19);
+        st.bp(0xF4, 0x7FFF80), st.bp(0xF5, 0u | 2u << 2);
+        c.tile(0x00FF00FFu, true, 0.5f, 0.5f, nullptr, 0, k.nearer ? -0.9f : -0.1f);
+        st.bp(0xF5, 0), st.bp(0x00, 1u << 4), st.xf(0x103F, {0}), st.bp(0x28, 0);
+        c.tile(0xFF0000FFu, false, 0, 0, nullptr, 0, -0.5f);
+        c.want(k.what, k.nearer ? 0 : 255, k.nearer ? 255 : 0, 0);
+    }
+    c.finish("the last stage's Z texture");
+}
+
 // What becomes of the TEV's result: an alpha of one, six bits a channel, the dither.
 void pixel_output(Target& t, Stream& st) {
     {
@@ -2797,6 +2885,24 @@ void pixel_output(Target& t, Stream& st) {
         stream_begin(st);
         st.bp(0x43, 0), st.bp(0x41, 1u << 3);
     }
+}
+
+// Dither comes after the fog (as this renderer has it): a black quad wholly in fog of 122 shows the pattern of
+// pixel_output's 122, 124 at even columns of odd lines. Dithered first, the fog would cover it.
+void fog_then_dither(Target& t, Stream& st) {
+    stream_begin(st);
+    const auto top20 = [](float v) { return f2u(v) >> 12; };
+    st.bp(0xEE, top20(4.0f)), st.bp(0xF1, 1u << 20 | 2u << 21), st.bp(0xF2, 0x7A7A7A);  // orthographic, linear: 4 x 0.5
+    st.bp(0x43, 1), st.bp(0x41, 1u << 2 | 1u << 3);
+    stream_quad(st, 0, 0, 640, 528, -0.5f, 0x000000FFu);
+    st.end_frame(), st.send();
+    const auto px = t.shown();
+    bool ok = true;
+    for (int y = 300; y < 304; ++y)
+        for (int x = 300; x < 304; ++x) ok = ok && near(at(px, x, y), x % 2 == 0 && y % 2 == 1 ? 125 : 121, x % 2 == 0 && y % 2 == 1 ? 125 : 121, x % 2 == 0 && y % 2 == 1 ? 125 : 121, 1);
+    check(ok, "fog is dithered: " + rgb(at(px, 300, 300)) + " | " + rgb(at(px, 301, 300)) + " | " + rgb(at(px, 300, 301)) + " | " + rgb(at(px, 301, 301)));
+    st.bp(0xF1, 0);
+    stream_begin(st);
 }
 
 // The alpha test by sample at 2x and 8x too: along the test's edge the pixels take as many values
@@ -3136,7 +3242,7 @@ struct CopyCases {
     }
 };
 
-// Every copy format. A narrower channel keeps its top bits, n of them read back as n / (2^bits - 1).
+// Every copy format. A narrower channel keeps its top bits, and those again below them.
 void copy_formats(Target& t, Stream& st) {
     {
         // 183, 109, 42 = B7 6D 2A. Four bits: 11, 6, 2 -> 187, 102, 34. Five: 22, 13, 5 -> 180.97, 106.9, 41.1. Six: G 27 -> 109.3.
@@ -3177,6 +3283,63 @@ void copy_formats(Target& t, Stream& st) {
         c.copy(5), c.look("RGB5A3, alpha 227: opaque, in fives (observed)", 181, 107, 41, 255);
         c.finish("copies of RGBA6");
     }
+}
+
+// A copy in sixteen bits reads as a texture of the game's own with the same bits does, in every value of every channel:
+// 32 x 32 pixels a format, each its own colour, the copy and the texture beside each other.
+void copies_as_textures(Target& t, Stream& st) {
+    constexpr uint32_t kSide = 32, kCopies = 0x00E40000u, kOwn = 0x00E50000u;
+    struct Case { const char* what; uint32_t format, pixels; };  // (pixels: the EFB's format, 0 RGB8, 1 RGBA6)
+    static constexpr Case kCases[] = {{"RGB565", 4, 0}, {"RGB5A3, opaque", 5, 0}, {"RGB5A3, seen through", 5, 1}};
+    const auto top = [](uint32_t value, uint32_t bits) { return value << (8 - bits); };
+    uint32_t number = 0;
+    for (const Case& k : kCases) {
+        const uint32_t copied = kCopies + 0x1000 * number, own = kOwn + 0x1000 * number;
+        ++number;
+        stream_begin(st);
+        st.bp(0x43, k.pixels), st.bp(0x41, 1u << 3 | 1u << 4), st.bp(0x40, 1u | 7u << 1 | 1u << 4);  // alpha written too, Z always
+        for (uint32_t y = 0; y < kSide; ++y)
+            for (uint32_t x = 0; x < kSide; ++x) {
+                uint32_t rgba, bits;
+                if (k.format == 4) {
+                    const uint32_t r = x, g = 2 * y + x % 2, b = 31 - x;
+                    rgba = top(r, 5) << 24 | top(g, 6) << 16 | top(b, 5) << 8 | 255u, bits = r << 11 | g << 5 | b;
+                } else if (!k.pixels) {
+                    const uint32_t r = x, g = y, b = 31 - x;
+                    rgba = top(r, 5) << 24 | top(g, 5) << 16 | top(b, 5) << 8 | 255u, bits = 0x8000u | r << 10 | g << 5 | b;
+                } else {
+                    const uint32_t r = x % 16, g = y % 16, b = 15 - r, a = (x / 16 + 2 * (y / 16) + y) % 7;  // (an alpha of 7 is opaque)
+                    rgba = top(r, 4) << 24 | top(g, 4) << 16 | top(b, 4) << 8 | top(a, 3), bits = a << 12 | r << 8 | g << 4 | b;
+                }
+                stream_quad(st, float(x), float(y), float(x + 1), float(y + 1), -0.5f, rgba);
+                uint8_t* const p = guest(own + 32 * (y / 4 * (kSide / 4) + x / 4)) + 2 * (y % 4 * 4 + x % 4);  // tiles of 4 x 4
+                p[0] = uint8_t(bits >> 8), p[1] = uint8_t(bits);
+            }
+        st.bp(0x49, 0), st.bp(0x4A, (kSide - 1) | (kSide - 1) << 10), st.bp(0x4B, copied >> 5), st.bp(0x4D, kSide / 4);
+        st.bp(0x52, 2 * k.format << 3);
+        st.end_frame(), st.send();
+        t.shown();
+        stream_begin(st);
+        for (uint32_t i = 0; i < 4; ++i) {  // the copy and the texture: their colours, then their alphas
+            st.texture(i % 2 ? own : copied, kSide, kSide, k.format);
+            st.bp(0xC0, (i < 2 ? 8u : 9u) | 15u << 4 | 15u << 8 | 15u << 12 | 1u << 19);
+            stream_quad(st, float(100 * i), 0, float(100 * i + kSide), float(kSide), -0.5f, 0xFFFFFFFFu, true);
+        }
+        st.end_frame(), st.send();
+        const auto px = t.shown();
+        int wrong = 0;
+        std::string first;
+        for (int y = 0; y < int(kSide); ++y)
+            for (int x = 0; x < int(kSide); ++x)
+                for (int i = 0; i < 4; i += 2) {
+                    const uint8_t *copy = at(px, 100 * i + x, y), *texture = at(px, 100 * i + 100 + x, y);
+                    if (near(copy, texture[0], texture[1], texture[2], 0)) continue;
+                    if (!wrong++) first = ": " + rgb(copy) + ", not " + rgb(texture);
+                }
+        const uint8_t* const last = at(px, 131, 31);  // (something was drawn)
+        check(wrong == 0 && last[0] + last[1] > 200, std::string("a copy in ") + k.what + " reads as a texture of the same bits: " + std::to_string(wrong) + " texels differ" + first);
+    }
+    stream_begin(st);
 }
 
 // Luma in red's place: (66 R + 129 G + 25 B) / 256 + 16, to the nearest (the rounding observed).
@@ -3244,6 +3407,7 @@ void copy_depths(Target& t, Stream& st) {
     c.copy(0), c.look("Z4", 68, 68, 68, 68);                   // 4 of 15
     c.copy(1), c.look("R8 of depth", 0x4C, 0x4C, 0x4C, 0x4C);
     c.copy(3), c.look("Z16: the high byte is alpha (observed)", 0x80, 0x80, 0x80, 0x4C);
+    c.copy(11), c.look("Z16 as format 11, the SDK's: the same", 0x80, 0x80, 0x80, 0x4C);
     c.copy(6), c.look("Z24X8", 0x4C, 0x80, 0x30, 255, 4, 4, 4);
     c.copy(8), c.look("Z8", 0x4C, 0x4C, 0x4C, 0x4C);
     c.copy(9), c.look("Z8M", 0x80, 0x80, 0x80, 0x80);
@@ -3313,20 +3477,33 @@ void copy_filters(Target& t, Stream& st) {
     }
 }
 
-// Gamma 1.7 and 2.2: 255 (n / 255)^(1 / gamma), to the nearest (observed). 30, 100, 200: 72.4, 147.0, 221.0 and 96.4, 166.6, 228.3.
+// Gamma: the shader's curve, seen in copies to the frame buffer; a texture copy's command has the same bits, which the recorder
+// leaves out.
 void copy_gamma(Target& t, Stream& st) {
-    CopyCases c(t, st, 0);
-    c.patch(0x1E64C8FFu);
-    c.copy(6), c.look("1.0", 30, 100, 200, 255);
-    c.copy(6, CopyCases::kGamma17), c.look("1.7", 72, 147, 221, 255);
-    c.copy(6, CopyCases::kGamma22), c.look("2.2", 96, 167, 228, 255);
-    // Luma after gamma: 6336 + 21543 + 5700 = 33579: 131.2 + 16.
-    c.copy(1, CopyCases::kGamma22 | CopyCases::kIntensity), c.look("2.2, then luma", 147, 147, 147, 147);
-    c.patch(0x00FF00FFu), c.copy(6, CopyCases::kGamma22), c.look("2.2 of nothing and of all", 0, 255, 0, 255);
-    // Gamma after the filter: 200 and black by halves is 100, then 167 (the other way 114).
-    c.patch(0x000000FFu), c.paint(-4, 10, 40, 1, 0xC8C8C8FFu), c.weights(32, 32, 0);
-    c.copy(6, CopyCases::kGamma22), c.look("2.2 after the filter", 167, 167, 167, 255, 4, 11);
-    c.finish("copies with gamma");
+    {
+        CopyCases c(t, st, 0);
+        c.patch(0x1E64C8FFu);
+        c.copy(6), c.look("1.0", 30, 100, 200, 255);
+        c.copy(6, CopyCases::kGamma17), c.look("1.7's bits", 30, 100, 200, 255);
+        c.copy(6, CopyCases::kGamma22), c.look("2.2's bits", 30, 100, 200, 255);
+        c.finish("texture copies, which have no gamma");
+    }
+    struct Case { const char* what; uint32_t bits; int r, g, b, mixed; };
+    for (const Case& k : {Case{"1.0", 0, 30, 100, 200, 100}, Case{"1.7", CopyCases::kGamma17, 72, 147, 221, 147}, Case{"2.2", CopyCases::kGamma22, 96, 167, 228, 167}}) {
+        CopyCases c(t, st, 0);
+        stream_quad(st, 0, 0, 100, 100, -0.5f, 0x1E64C8FFu), stream_quad(st, 100, 0, 200, 100, -0.5f, 0x00FF00FFu);
+        // After the filter: 200 and black by halves is 100, then 167 at 2.2 (the other way 114).
+        stream_quad(st, 200, 50, 300, 51, -0.5f, 0xC8C8C8FFu), c.weights(32, 32, 0);
+        st.bp(0x49, 0), st.bp(0x4A, 639u | (527u << 10)), st.bp(0x4B, kXfb >> 5), st.bp(0x4D, 640 / 16), st.bp(0x4E, 256);
+        st.bp(0x52, 1u << 14 | 1u << 11 | k.bits);
+        c.weights(0, 64, 0);
+        st.send();
+        const auto px = t.shown();
+        check(near(at(px, 50, 50), k.r, k.g, k.b, 0) && near(at(px, 150, 50), 0, 255, 0, 0) && near(at(px, 250, 50), k.mixed, k.mixed, k.mixed, 0),
+              std::string("a frame buffer copy with gamma ") + k.what + ": " + rgb(at(px, 50, 50)) + ", nothing and all " + rgb(at(px, 150, 50)) +
+                  ", after the filter " + rgb(at(px, 250, 50)));
+    }
+    stream_begin(st);
 }
 
 // True colour (Renderer::set_true_color): RGBA6 keeps eight bits, and the copies in 16 bits aren't narrowed.
@@ -3388,11 +3565,22 @@ void depth_ranges(Target& t, Stream& st) {
 void pixel_centre(Target& t, Stream& st) {
     if (t.renderer.msaa() > 1) return;  // (many samples a pixel: no yes or no)
     stream_begin(st);
-    stream_quad(st, 100.54f, 100.54f, 200, 200, -0.5f, 0xFFFFFFFFu);
-    stream_quad(st, 300.62f, 100.62f, 400, 200, -0.5f, 0xFFFFFFFFu);
+    stream_quad(st, 400.54f, 100.54f, 450, 200, -0.5f, 0xFFFFFFFFu);
+    stream_quad(st, 500.62f, 100.62f, 550, 200, -0.5f, 0xFFFFFFFFu);
     st.port(340, 300, 200, 100);
     stream_quad(st, 10.54f, 10.54f, 50, 50, -0.5f, 0xFFFFFFFFu);
     stream_quad(st, 110.62f, 10.62f, 150, 50, -0.5f, 0xFFFFFFFFu);
+    // The same view with its width, its height or both negative and the projection turned round to match: the same places.
+    // (Screen x is mid + half * ndc: mirrored twice it is the same, and the sample's place doesn't mirror. A correction that
+    // did would be 2/12 out, and take the corner at .54 as past .58 or that at .62 as before it.)
+    for (uint32_t m = 1; m < 4; ++m) {
+        const float across = m & 1 ? -1.0f : 1.0f, down = m & 2 ? -1.0f : 1.0f, y = 100.0f * float(m);
+        st.port(0, y - 100, 200, 100);
+        st.xff(0x101A, {across * 100, down * -50}), st.xff(0x1020, {across * 2.0f / 200, -across, down * -2.0f / 100, down});
+        stream_quad(st, 10.54f, 10.54f, 50, 50, -0.5f, 0xFFFFFFFFu);
+        stream_quad(st, 60.62f, 10.62f, 95, 50, -0.5f, 0xFFFFFFFFu);
+        stream_quad(st, 10.46f, 60.46f, 50, 95, -0.5f, 0xFFFFFFFFu);
+    }
     st.end_frame();
     st.send();
     const auto px = t.shown();
@@ -3400,25 +3588,30 @@ void pixel_centre(Target& t, Stream& st) {
     const auto corner = [&](int x, int y, bool covered) {  // the pixel the quad's corner is in, along both of its edges
         return on(x, y + 20) == covered && on(x + 20, y) == covered && on(x + 1, y + 1) && !on(x - 1, y + 20) && !on(x + 20, y - 1);
     };
-    check(corner(100, 100, true) && corner(300, 100, false), "a pixel is sampled 7/12 into it each way");
+    check(corner(400, 100, true) && corner(500, 100, false), "a pixel is sampled 7/12 into it each way");
     check(corner(350, 310, true) && corner(450, 310, false), "... in a small view too");
+    const char* const mirrored[] = {"width", "height", "width and height"};
+    for (int m = 0; m < 3; ++m)
+        check(corner(10, 100 * m + 10, true) && corner(60, 100 * m + 10, false) && corner(10, 100 * m + 60, true),
+              std::string("... and in one with a negative ") + mirrored[m]);
 }
 
-// The fog's range adjustment about a centre that isn't the viewport's middle, and its ten entries each of its own. As gx.frag's
-// range_adjustment has it: x is the distance from the centre in half viewports, k goes along the entries from the last at
-// x = 0 to the first at x = 1, and the depth is stretched by sqrt(x^2 + k^2) / k. Entry i is 8 + 8 i, in 64ths (1 + i) / 8, so
-// k = (1 + 9 - 9 x) / 8 anywhere. (A wrong centre shows, and entries 2 to 7 swapped in their registers; near the centre k hardly matters.)
+// The fog's range adjustment about a centre that isn't the viewport's middle, and its ten entries each of its own (US 6,580,430,
+// libogc's GX_InitFogAdjTable): the depth, a half, times a factor that is one at the centre column and entry i, 1 + (i + 1) / 16
+// here, 32 (i + 1) columns out, with straight lines between: 1 + columns / 512 anywhere, and 1.625 from 320 columns on. A
+// viewport of half the width makes no difference, nor does a scissor box moved by 40 with everything drawn moved as well.
 void fog_centre(Target& t, Stream& st) {
-    struct View { int width, centre; int columns[6]; };
-    static constexpr View kViews[] = {{640, 160, {53, 160, 302, 339, 373, 416}}, {320, 240, {112, 133, 150, 169, 240, 293}}};
+    struct View { int width, centre; uint32_t box; int columns[6]; };
+    static constexpr View kViews[] = {{640, 160, 0, {0, 53, 160, 302, 416, 600}}, {320, 240, 0, {3, 112, 169, 200, 240, 293}}, {640, 160, 40, {0, 53, 160, 302, 416, 600}}};
     for (const View& v : kViews) {
         stream_begin(st);
-        st.port(0, 0, float(v.width), 528);
         const auto top20 = [](float f) { return f2u(f) >> 12; };
         st.bp(0xEE, top20(1.0f)), st.bp(0xEF, 0), st.bp(0xF0, 0), st.bp(0xF1, top20(0.125f) | 1u << 20 | 2u << 21);  // orthographic, linear from 0.125
         st.bp(0xF2, 0x0000FF);
-        for (uint32_t j = 0; j < 5; ++j) st.bp(0xE9 + j, (8 + 16 * j) | (16 + 16 * j) << 12);  // entries 2j and 2j + 1
-        st.bp(0xE8, uint32_t(342 + v.centre) | 1u << 10);
+        for (uint32_t j = 0; j < 5; ++j) st.bp(0xE9 + j, (272 + 32 * j) | (288 + 32 * j) << 12);  // entries 2j and 2j + 1
+        st.bp(0xE8, (uint32_t(342 + v.centre) + v.box) | 1u << 10);
+        st.port(float(v.box), 0, float(v.width), 528);
+        st.bp(0x59, ((342u + v.box) >> 1) | ((342u >> 1) << 10));  // (last: the centre follows it)
         stream_quad(st, 0, 0, float(v.width), 528, -0.5f, 0xFF0000FFu);
         st.bp(0xF1, 0), st.bp(0xE8, 0);
         st.end_frame();
@@ -3427,12 +3620,12 @@ void fog_centre(Target& t, Stream& st) {
         bool ok = true;
         std::string got;
         for (const int column : v.columns) {
-            const double x = std::fabs(column + 0.5 - v.centre) / (v.width / 2.0), k = (10 - 9 * std::min(x, 1.0)) / 8;
-            const double f = std::clamp(0.5 * std::sqrt(x * x + k * k) / k - 0.125, 0.0, 1.0);
+            const double out = std::min(std::fabs(column + 0.5 - v.centre), 320.0), f = 0.5 * (1 + out / 512) - 0.125;
             ok = ok && near(at(px, column, 264), int(255 * (1 - f)), 0, int(255 * f), 2);
             got += " | " + rgb(at(px, column, 264));
         }
-        check(ok, "the fog's range adjusted about column " + std::to_string(v.centre) + " of " + std::to_string(v.width) + ", by ten entries" + got);
+        check(ok, "the fog's range adjusted about column " + std::to_string(v.centre) + " of " + std::to_string(v.width) +
+                      (v.box ? ", the scissor box moved" : "") + ", by ten entries" + got);
     }
 }
 
@@ -5664,6 +5857,8 @@ int main(int argc, char** argv) {
         depth_copy(t, g);
         copy_memory_rewritten(t, g);
         rg8_gb8(t, g);
+        indirect(t, g);
+        range_fog(t, g);
         t.finish(g, false);  // everything this renderer's textures are in, drawn by it
         Stream st;
         joined_primitives(t, st);
@@ -5683,7 +5878,6 @@ int main(int argc, char** argv) {
         copy_palettes(t, st);
         indirect_texture(t, st);
         konst_and_swap(t, st);
-        fog_ranges(t, st);
         lighting(t, st);
         tev_sums(t, st);
         tev_compares(t, st);
@@ -5692,6 +5886,7 @@ int main(int argc, char** argv) {
         indirect_cases(t, st);
         fog_curves(t, st);
         copy_formats(t, st);
+        copies_as_textures(t, st);
         copy_intensity(t, st);
         copy_half_scale(t, st);
         copy_depths(t, st);
@@ -5703,7 +5898,9 @@ int main(int argc, char** argv) {
         pixel_centre(t, st);
         fog_centre(t, st);
         ztexture_cases(t, st);
+        last_ztexture(t, st);
         pixel_output(t, st);
+        fog_then_dither(t, st);
         cover_counts(t, g);
         steep_cutout(t, g);
         motion_pass(gpu);

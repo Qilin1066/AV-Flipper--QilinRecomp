@@ -40,9 +40,18 @@ Hardware facts (registers, command formats, timings) were checked against [YAGCD
 
 - **A second set was rewritten the same way** on 23 December 2026: `viewport_and_scissor`, `build_lights`, the pixel-centre, depth-range and fog terms in `flipper/src/recorder.cpp`; `flipper/shaders/copy.frag`; and the address arithmetic, the rounding of the product's low word and the accelerator's sample reading in `host/src/dsp_core.hpp` and `dsp_core.cpp`. Its specification adds Nintendo's US 7,184,059 as a source. The writer of the first set had seen the old pixel-centre and fog terms while working on it, so another one, who had seen none of the old code, wrote those two and `copy.frag`.
 
+- **Corrected on 24 December 2026** in both sets, with the author's own code from Billy Hatcher QilinRecomp, from the same kind of specification: the order of fog and dither, mirrored viewports, 16-bit depth copied as format 11, the indirect matrix's scale (six bits), `utcLod` (both libogc's `GX_SetIndTexMtx` and `GX_SetTevIndirect`), the Z texture's stage (US 6,664,958) and the gamma of frame buffer copies only (libogc). That the dither comes after the fog is a decision for all of the author's projects; no public source settles it.
+- **The fog's range adjustment** was corrected the same day (`range_adjustment` in `gx.frag`, the fog's terms in `recorder.cpp`): its ten registers are factors for 32 to 320 pixels from the centre column, as US 6,580,430 and libogc's `GX_InitFogAdjTable` have it. The reading it replaces was the earlier version's, and the sources contradict it.
+
 **Reviewed on 23 December 2026.** The other comments that name Dolphin were read, with the code around them, and judged to cite a fact about the hardware or a file format, not to mark adapted code. That is a judgement: Dolphin's source was not opened for it, and code without such a comment was not searched line by line.
 
-**Origin not recorded.** `Core::run_rom_mixer` in `host/src/dsp_core.cpp` does what four routines in the DSP's ROM do. It came with the seed (Billy Hatcher QilinRecomp, commit `5a804b7`, 30 November 2026), and nothing says how that behaviour was learnt. The ROM itself is not in this project.
+**A third set was written anew** on 24 December 2026, from a specification in words, by a writer who opened neither the text it replaces nor any emulator's source:
+
+- **The mixers of the DSP's ROM** (`Core::run_rom_mixer` in `host/src/dsp_core.cpp`), whose origin nobody had recorded: from what the AX microcodes of three games pass to them and use afterwards. The ROM isn't in this project. That the sum is rounded toward minus infinity, and its 24 bits, are known only from the earlier version.
+- **The DSP's boot and control** (`flipper/src/dsp.cpp`: the control register, the ROM's loader and its greeting, the entry for a switch of tasks): from libogc's `dsp.c` and `system.c` (zlib licence) and the games' own code. How long the init code bit stays set is this project's choice, as the code only waits for it to clear. The interrupt bit reading 1 until the microcode takes it, and data memory being kept over a switch of tasks, are known only from the earlier version.
+- **The step of the DSP's address registers in a ring that isn't a power of two long:** corrected. One case is known, from the Wii's sound microcode: five words at `0D03` to `0D07`, after which `0D03` comes again. Steps backward or by an index in such a ring are this project's extension of it.
+
+Unsettled: 8-bit PCM samples are read as unsigned here and as signed in Billy Hatcher QilinRecomp. At the usual gain both give the same sound.
 
 ## File formats
 
