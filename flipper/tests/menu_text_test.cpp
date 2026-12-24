@@ -207,7 +207,10 @@ void test_code(const std::filesystem::path& folder) {
         ".tar", "/frame_", ".png", ".log", "frames captured: ", "pictures left out for lack of memory: ", "/info.txt", "screenshots", "avf-",
         "pages", "ports", "Port", "Controller", "Now", "none", "bindings", "console", "Console", "Pressed by", "GCSAVE", ".gcs", "DATELGC_SAVE",
         ".sav", ".gci", "card", ".removed", "saves", "chosen-save", "%.1f fps  %.2f ms", "%d ms", "AMD FSR 3", "motion", "wheel", "cabinet", "fzero", "fzeroax", "display refresh: %.3f Hz\n",
-        "frame times: %.1f fps (%.2f ms), 1%% low %.1f, 0.1%% low %.1f, worst %.1f ms over %u frames\n"};
+        "frame times: %.1f fps (%.2f ms), 1%% low %.1f, 0.1%% low %.1f, worst %.1f ms over %u frames\n",
+        // (the data folder's address, and the details copied for a report, which stay English)
+        "file:", "file://", "file:///", "\nSystem: ", " threads, ", " MB\nGraphics: ", "\nDriver: ", "Window: ", ", full screen", ", render resolution ",
+        "x\nSettings changed from the defaults: "};
     std::size_t shown = 0;
     std::string all;  // every text of the sources whose messages are in the table
     for (const char* name : {"menu.cpp", "main.cpp", "dvd.cpp", "card.cpp", "save_history.cpp", "settings.cpp", "boot.cpp"})
