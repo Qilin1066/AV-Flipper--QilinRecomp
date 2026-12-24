@@ -428,6 +428,19 @@ if(BUILD_TESTING)
     set_tests_properties(flipper_audio_stuck_interrupt PROPERTIES TIMEOUT 60
         PASS_REGULAR_EXPRESSION "still raised after its handler ran 64 times")
 
+    # The DSP's boot and control, driven as the console's OS does it; and what must stop with a message.
+    add_executable(flipper_dsp_control_test flipper/tests/dsp_control_test.cpp ${avf_src}/dsp.cpp ${avf_src}/dsp_trace.cpp
+                   host/src/dsp_core.cpp host/src/dsp_ax.cpp)
+    target_include_directories(flipper_dsp_control_test PRIVATE ${avf_src} host/src)
+    target_link_libraries(flipper_dsp_control_test PRIVATE qilin_rt qilin_warnings)
+    add_test(NAME flipper_dsp_control_test COMMAND flipper_dsp_control_test)
+    foreach(stop "name:12345678" "parameter:80F3D002" "place:00000123" "data:00000456" "program:62 bytes at 00100000" "rom:8123")
+        string(REGEX REPLACE ":.*" "" what "${stop}")
+        string(REGEX REPLACE "^[a-z]*:" "" text "${stop}")
+        add_test(NAME flipper_dsp_control_${what} COMMAND flipper_dsp_control_test ${what})
+        set_tests_properties(flipper_dsp_control_${what} PROPERTIES TIMEOUT 60 PASS_REGULAR_EXPRESSION "${text}")
+    endforeach()
+
     # The DVD replacements over a small synthetic disc image (later.cpp: DVDCancelAsync's callback).
     add_executable(flipper_dvd_test flipper/tests/dvd_test.cpp ${avf_src}/dvd.cpp ${avf_src}/later.cpp ${avf_src}/priority.cpp)
     target_include_directories(flipper_dvd_test PRIVATE ${avf_src})

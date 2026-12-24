@@ -233,10 +233,13 @@ AVF_DSP_INLINE int64_t round_low(int64_t p) {
     return up & ((up & 0xFFFF) ? ~int64_t{0xFFFF} : ~int64_t{0x1FFFF});
 }
 
-// The address registers. Each steps inside a ring of w + 1 words, w being its wrap register: with
+// The address registers. Each steps inside a ring of w + 1 words, w being its wrap register. With
 // w = 2^k - 1 the low k bits go round and the rest stay (the DSP manual; 0xFFFF is the whole memory,
-// no ring). The same ring is used for any other w, and a step longer than the ring goes round as
-// often as it needs; the games' microcodes do neither.
+// no ring). Of other sizes one case is known: the Wii's sound microcode has five words at 0D03 to
+// 0D07 with w = 4, and after 0D07 comes 0D03. So the ring is taken to be the last w + 1 words before
+// a multiple of the next power of two, there where the low bits carry; for 2^k words that is the
+// same rule. Not known, but this project's extension of it: steps back and by an index, and going
+// round as often as a step longer than the ring needs.
 
 #if defined(_MSC_VER)
 #define AVF_DSP_COLD __declspec(noinline) inline
@@ -246,13 +249,18 @@ AVF_DSP_INLINE int64_t round_low(int64_t p) {
 #define AVF_DSP_COLD inline
 #endif
 
-// The ring when w + 1 is not a power of two: it starts at a multiple of the next power of two. An
-// address between the ring's end and that power counts as its offset modulo the ring's size.
+// The step when w + 1 is not a power of two.
 AVF_DSP_COLD uint16_t ar_step_odd(uint32_t a, uint32_t w, int32_t step) {
-    const uint32_t size = w + 1;
-    const uint32_t offset = a & (std::bit_ceil(size) - 1);
-    const int32_t left = (static_cast<int32_t>(offset) + step) % static_cast<int32_t>(size);  // has the sum's sign
-    return static_cast<uint16_t>(a - offset + static_cast<uint32_t>(left < 0 ? left + static_cast<int32_t>(size) : left));
+    const uint32_t power = std::bit_ceil(w + 1), low = a & (power - 1);
+    const auto size = static_cast<int32_t>(w + 1), end = static_cast<int32_t>(power), first = end - size;
+    int32_t to = static_cast<int32_t>(low) + step;
+    // (An address under the ring, of which nothing is known, steps up into it: only the carry sends it round.)
+    const int32_t lowest = step >= 0 && static_cast<int32_t>(low) < first ? 0 : first;
+    if (to < lowest || to >= end) {
+        const int32_t left = (to - first) % size;  // has the sign of what it divides
+        to = first + (left < 0 ? left + size : left);
+    }
+    return static_cast<uint16_t>(a - low + static_cast<uint32_t>(to));
 }
 // a moved by step words, -0x8000 to 0x8000. With w = 2^k - 1 only the bits under w change.
 AVF_DSP_INLINE uint16_t ar_step(uint32_t a, uint32_t w, int32_t step) {

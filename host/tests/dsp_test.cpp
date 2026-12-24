@@ -240,7 +240,7 @@ void rounding() {
     CHECK_EQ(round_low((int64_t{1} << 39) - 1), int64_t{1} << 39);  // (40 bits are kept elsewhere)
 }
 
-// The address registers against their rule: a ring of w + 1 words that starts at a multiple of the
+// The address registers against their rule: a ring of w + 1 words that ends just under a multiple of the
 // smallest power of two not under w + 1.
 void address_rings() {
     using namespace qilin::dsp;
@@ -254,9 +254,10 @@ void address_rings() {
         while (block < size) block *= 2;
 
         // Every index, from a few places: one word at a time round the ring, both ways.
+        const uint32_t under = block - size;  // the words of the block before the ring
         const uint32_t last_block = 0x10000 - block, middle_block = 0x8000 / block * block;
-        for (const uint32_t start : {0u, middle_block + w / 2, last_block + w}) {
-            const uint32_t first = start / block * block, last = first + w;
+        for (const uint32_t start : {under, middle_block + under + w / 2, last_block + under + w}) {
+            const uint32_t first = start / block * block + under, last = first + w;
             uint32_t ahead = start, behind = start;
             for (int32_t n = 0; n <= 0x8000 && g_failed == failed_before; ++n) {
                 if (n < 0x8000) {
@@ -272,10 +273,10 @@ void address_rings() {
 
         // Addresses throughout, by the remainder.
         for (uint32_t at = 0; at <= 0xFFFF && g_failed == failed_before; at += 17) {
-            const int64_t offset = at % block, first = at - offset;
+            const int64_t offset = int64_t{at % block} - under, first = at - offset;
             const auto moved = [&](int64_t step) { return first + ((offset + step) % size + size) % size; };
-            // Past the ring's end the rule says nothing: the result stays in the block.
-            const bool inside = offset <= w;
+            // Under the ring the rule says nothing: the result stays in the block.
+            const bool inside = offset >= 0;
             if (inside) {
                 CHECK_EQ(ar_inc(at, w), moved(1));
                 CHECK_EQ(ar_dec(at, w), moved(-1));
@@ -306,13 +307,33 @@ void address_rings() {
     CHECK_EQ(ar_sub(0x1F81, 0x7F, 2), 0x1FFF);
     CHECK_EQ(ar_inc(0x1234, 0), 0x1234);
     CHECK_EQ(ar_sub(0x1234, 0xFFFF, 0x8000), 0x9234);
-    // Six words at 0x0108; forty at 0x0440, where 0x8000 steps are 819 rounds and 8 words.
-    CHECK_EQ(ar_inc(0x010D, 5), 0x0108);
-    CHECK_EQ(ar_dec(0x0108, 5), 0x010D);
-    CHECK_EQ(ar_add(0x010A, 5, 0xFFFD), 0x010D);
-    CHECK_EQ(ar_add(0x0440, 0x27, 40), 0x0440);
-    CHECK_EQ(ar_sub(0x0440, 0x27, 0x8000), 0x0448);
-    CHECK_EQ(ar_add(0x0440, 0x27, 0x8000), 0x0460);
+    // The Wii's sound microcode: five words at 0x0D03 (the one step known is the first line's).
+    CHECK_EQ(ar_inc(0x0D07, 4), 0x0D03);
+    for (uint16_t at = 0x0D03; at < 0x0D07; ++at) {
+        CHECK_EQ(ar_inc(at, 4), at + 1);
+        CHECK_EQ(ar_dec(at + 1u, 4), at);
+    }
+    CHECK_EQ(ar_dec(0x0D03, 4), 0x0D07);
+    CHECK_EQ(ar_add(0x0D06, 4, 3), 0x0D04);
+    CHECK_EQ(ar_add(0x0D04, 4, 0xFFFD), 0x0D06);
+    CHECK_EQ(ar_sub(0x0D04, 4, 3), 0x0D06);
+    CHECK_EQ(ar_sub(0x0D06, 4, 0xFFFD), 0x0D04);
+    CHECK_EQ(ar_add(0x0D05, 4, 5), 0x0D05);
+    CHECK_EQ(ar_add(0x0D05, 4, 12), 0x0D07);
+    // Forty words at 0x0458, where 0x8000 steps are 819 rounds and 8 words.
+    CHECK_EQ(ar_add(0x0458, 0x27, 40), 0x0458);
+    CHECK_EQ(ar_sub(0x0458, 0x27, 0x8000), 0x0460);
+    CHECK_EQ(ar_add(0x0458, 0x27, 0x8000), 0x0478);
+    // Forty-eight, up to a multiple of 64. Mario Kart: Double Dash!!'s microcode has its queue of 48 at
+    // 0x0280: by this rule it goes through 0x02BF once and then round 0x0290 to 0x02BF, the writer and
+    // the reader alike. (Whether the console does so is not known.)
+    CHECK_EQ(ar_inc(0x02BF, 0x2F), 0x0290);
+    CHECK_EQ(ar_dec(0x0290, 0x2F), 0x02BF);
+    uint16_t at = 0x0280;
+    for (unsigned i = 0; i < 64; ++i, at = ar_inc(at, 0x2F)) CHECK_EQ(at, 0x0280 + i);
+    CHECK_EQ(at, 0x0290);
+    for (unsigned i = 0; i < 48; ++i) at = ar_inc(at, 0x2F);
+    CHECK_EQ(at, 0x0290);
 }
 
 // The sample port by hand: what one read gives, and where the address goes.
@@ -576,7 +597,6 @@ void rom_mixer() {
     CHECK(c.run_rom_mixer(0x81F9));
     CHECK_EQ(c.pc, 0x0040);
     CHECK_EQ(c.r.axl0, 25);
-    CHECK_EQ(c.r.axh1, 0x340);
     for (unsigned i = 0; i < 32; ++i) CHECK_EQ(c.dram[0x301 + i * 2], 32);
 
     // The ramp updates the starting gain and uses its own work area.
@@ -623,6 +643,92 @@ void rom_mixer() {
             CHECK_EQ(pair.dram[0x401 + i * 2], uint16_t(-gain));
         }
     }
+}
+
+// The ROM's mixers as the AX microcodes call them: SU and SXM set, AM clear. By hand: a sample s at
+// volume v adds s * v * 2 / 65536, rounded down, to a bus value; the volume has no sign.
+void rom_mixer_as_called() {
+    using namespace qilin::dsp;
+    const auto fresh = [] {
+        auto c = std::make_unique<Core>();
+        c->r.sr = kSU | kSXM;
+        c->r.ar0 = 0x100, c->r.ix0 = 0x180, c->r.ar1 = 0x200;
+        c->r.ar2 = c->r.ar3 = 0x300, c->r.ix1 = 0x400;
+        c->push(0, 0x0040);
+        return c;
+    };
+    const auto bus = [](const Core& c, unsigned at, unsigned i) { return (uint32_t{c.dram[at + 2 * i]} << 16) | c.dram[at + 2 * i + 1]; };
+    const auto set_bus = [](Core& c, unsigned at, unsigned i, uint32_t v) {
+        c.dram[at + 2 * i] = static_cast<uint16_t>(v >> 16), c.dram[at + 2 * i + 1] = static_cast<uint16_t>(v);
+    };
+
+    // Not a mixer: nothing happens.
+    auto c = fresh();
+    CHECK(!c->run_rom_mixer(0x8000) && !c->run_rom_mixer(0x80B5) && c->sp[0] == 1 && c->pc == 0);
+
+    // Volume 0xC000 is one and a half. 1000 gives 1500; -1 gives -1.5, down to -2.
+    c->dram[0x200] = 0xC000, c->dram[0x201] = 0x1234;  // (a fixed volume's step is not used)
+    c->dram[0x100] = 1000, set_bus(*c, 0x300, 0, 7);
+    c->dram[0x101] = 0xFFFF;
+    c->dram[0x102] = 0xFFFF, set_bus(*c, 0x300, 2, 0x00010001);
+    c->dram[0x103] = 2, set_bus(*c, 0x300, 3, 0x0000FFFF);  // + 3: a carry into the high word
+    c->dram[0x104] = 1000, set_bus(*c, 0x300, 4, 0xFFFFFC18);  // -1000
+    c->dram[0x11F] = 0xFFFF;
+    CHECK(c->run_rom_mixer(0x81F9));
+    CHECK_EQ(c->pc, 0x0040);
+    CHECK_EQ(c->sp[0], 0);
+    CHECK_EQ(bus(*c, 0x300, 0), 1507);
+    CHECK_EQ(bus(*c, 0x300, 1), 0xFFFFFFFE);
+    CHECK_EQ(bus(*c, 0x300, 2), 0x0000FFFF);
+    CHECK_EQ(bus(*c, 0x300, 3), 0x00010002);
+    CHECK_EQ(bus(*c, 0x300, 4), 500);
+    CHECK_EQ(bus(*c, 0x300, 5), 0);
+    CHECK_EQ(c->r.axl0, 0xFFFE);
+    CHECK_EQ(c->dram[0x200], 0xC000);
+
+    // The loudest: 32767 * 65535 * 2 is 65533 and a bit, -32768 * 65535 * 2 is -65535. Past 32 bits,
+    // the click remover's words are the largest there are.
+    c = fresh();
+    c->dram[0x200] = c->dram[0x202] = 0xFFFF;
+    for (unsigned i = 0; i < 32; ++i) c->dram[0x100 + i] = 0x7FFF, c->dram[0x180 + i] = 0x8000;
+    CHECK(c->run_rom_mixer(0x80E7));
+    for (const unsigned i : {0u, 31u}) {
+        CHECK_EQ(bus(*c, 0x300, i), 65533);
+        CHECK_EQ(bus(*c, 0x400, i), 0xFFFF0001);
+    }
+    CHECK_EQ(c->r.axl0, 0x7FFF);
+    CHECK_EQ(c->r.axh1, 0x8000);
+
+    // The accumulator keeps 24 bits of a bus: the largest and one more is the smallest. Volume 0x8000 is one.
+    c = fresh();
+    c->dram[0x200] = 0x8000, c->dram[0x100] = 1, set_bus(*c, 0x300, 0, 0x007FFFFF);
+    CHECK(c->run_rom_mixer(0x81F9));
+    CHECK_EQ(bus(*c, 0x300, 0), 0xFF800000);
+
+    // Two ramps: 256 at 0x8000 + 0x100 i gives 256 + 2 i; 0x4000 gives half the volume, which starts
+    // at 0xFFF0 and goes round to 0 on the second sample.
+    c = fresh();
+    c->r.ar3 = 0x500;
+    c->dram[0x200] = 0x8000, c->dram[0x201] = 0x100, c->dram[0x202] = 0xFFF0, c->dram[0x203] = 0x10;
+    for (unsigned i = 0; i < 32; ++i) c->dram[0x100 + i] = 256, c->dram[0x180 + i] = 0x4000;
+    CHECK(c->run_rom_mixer(0x8282));
+    for (unsigned i = 0; i < 32; ++i) {
+        CHECK_EQ(bus(*c, 0x300, i), 256 + 2 * i);
+        CHECK_EQ(bus(*c, 0x400, i), i == 0 ? 0x7FF8 : 8 * (i - 1));
+        CHECK_EQ(c->dram[0x500 + i], i == 0 ? 0xFFF0 : 16 * (i - 1));  // the work area: the last ramp's volumes
+    }
+    CHECK_EQ(c->r.axl0, 318);
+    CHECK_EQ(c->r.axh1, 240);
+    CHECK(c->dram[0x200] == 0xA000 && c->dram[0x201] == 0x100 && c->dram[0x202] == 0x01F0 && c->dram[0x203] == 0x10);
+    CHECK(c->r.ix0 == 0x180 && c->r.ar3 == 0x500);  // (a caller uses ix0 again as it is)
+
+    // A wrap register goes for the steps: the samples a ring of 32 words, begun in its middle.
+    c = fresh();
+    c->r.ar0 = 0x110, c->r.wr0 = 31;
+    c->dram[0x200] = 0x8000;
+    for (unsigned i = 0; i < 32; ++i) c->dram[0x100 + i] = static_cast<uint16_t>(i);
+    CHECK(c->run_rom_mixer(0x81F9));
+    for (unsigned i = 0; i < 32; ++i) CHECK_EQ(bus(*c, 0x300, i), (16 + i) % 32);
 }
 
 void sample_loop() {
@@ -835,6 +941,7 @@ int main() {
     accelerator_by_hand();
     accelerator_runs();
     rom_mixer();
+    rom_mixer_as_called();
     resampler_filters();
     const std::pair<const qilin::dsp::Program*, uint16_t> natives[] = {{&qilin::dsp::kAxNative, uint16_t{0}}, {&qilin::dsp::kAxNewNative, uint16_t{0x3D}}};
     for (const auto& [program_, shift] : natives) {
