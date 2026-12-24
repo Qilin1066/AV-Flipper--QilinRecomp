@@ -2627,9 +2627,8 @@ struct Renderer::Impl {
         for (const gx::Copy& c : f.copies)
             plain_pipeline(copy_key(c.to_xfb ? 0xFFFFu : c.format, copy_flags(c, full_color), !own_line_only(c, by) && (c.filter[0] || c.filter[2]), 1));
         for (const gx::Compose& c : f.composes) {
-            if (c.base >= 0) plain_pipeline(copy_key(6u, 4u | 8u, false, 1));
-            if (c.palette < 0)
-                for (const gx::Compose::Part& part : c.parts) plain_pipeline(copy_key(part.format, 4u | 8u, false, 1));
+            // (compose() draws the base, and the parts but for a palette's, as RGBA8.)
+            if (c.base >= 0 || (!c.parts.empty() && !(c.palette >= 0 && kPaletteShader))) plain_pipeline(copy_key(6u, 4u | 8u, false, 1));
         }
     }
     // The worker, from the first frame on: the kinds games use, before one is drawn (17 ms for two of
@@ -4529,6 +4528,13 @@ struct Renderer::Impl {
         return picture.image ? &picture : nullptr;
     }
 
+    // As a frame that released them all (render): spare once the last frame's fence passes.
+    void forget_textures() {
+        discard_held();  // (its recorded draws bind them)
+        for (auto& [id, t] : textures) slots[slot].garbage.push_back(t);
+        textures.clear();
+    }
+
     void destroy() {
         if (writer.joinable()) {
             {
@@ -4676,6 +4682,7 @@ const host::Image* Renderer::render_between(float phase) { return impl_->render_
 void Renderer::take_real_copy() { impl_->take_real_copy(); }
 const gx::Frame* Renderer::held() const { return impl_->held.get(); }
 void Renderer::discard_held() { impl_->discard_held(); }
+void Renderer::forget_textures() { impl_->forget_textures(); }
 const interp::Blender::Counts& Renderer::pairing() const { return impl_->blender.counts(); }
 double Renderer::between_gpu_ms() const {
     return impl_->between_gpu_timed ? double(impl_->between_gpu_ns) / 1e6 / double(impl_->between_gpu_timed) : 0.0;

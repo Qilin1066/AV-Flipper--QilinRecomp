@@ -52,6 +52,10 @@ public:
     std::optional<LicenceCard> taken();
 
     Place place() const { return place_; }
+    // The card wherever it is in the reader, left there; null: none.
+    const LicenceCard* card() const { return place_ == Place::None ? nullptr : &card_; }
+    // It has been saved as the player's own: a card sold is no longer new.
+    void card_kept() { new_ = false; }
     // Whether the card in the reader is one it sold, not one put in.
     bool card_is_new() const { return new_; }
     const std::string& problem() const { return problem_; }

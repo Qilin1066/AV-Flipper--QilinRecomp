@@ -235,19 +235,35 @@ public final class LauncherActivity extends Activity {
     private boolean playable(String game) {
         return DeviceRecipe.games(this).contains(game) && discFile(this, game).isFile() && DeviceBuild.ready(this, game);
     }
-    private void buildGame(String game) {
+    private void buildGame(String game) { buildGame(game, false); }
+    // (anyway: the player was told that the room is short.)
+    private void buildGame(String game, boolean anyway) {
         if (busy) return;
         building = game;
         start("Starting the build…");
         Context app = getApplicationContext();
         new Thread(() -> {
             try {
+                String warning = anyway ? null : DeviceBuild.roomWarning(app, game);
+                if (warning != null) {
+                    main.post(() -> {
+                        finished(null, null);
+                        if (current != null) current.askToBuild(game, warning);
+                    });
+                    return;
+                }
                 DeviceBuild.build(app, game, LauncherActivity::progress);
                 finished(null, null);
             } catch (Exception e) {
                 finished("Could not build the game", ImportCopy.buildProblem(e));
             }
         }, "device-build").start();
+    }
+    private void askToBuild(String game, String warning) {
+        if (isFinishing() || isDestroyed()) return;
+        new AlertDialog.Builder(this).setTitle(R.string.little_room).setMessage(Words.say(this, warning))
+            .setPositiveButton(R.string.build_anyway, (dialog, which) -> buildGame(game, true))
+            .setNegativeButton(android.R.string.cancel, null).show();
     }
     // The game in a new :game process: the last game's, should it still be ending, ends first
     // (DeviceBuild.endGameProcess), so that no process ever holds two games' libraries. The game

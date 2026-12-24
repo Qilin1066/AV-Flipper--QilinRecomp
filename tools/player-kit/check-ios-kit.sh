@@ -10,7 +10,7 @@
 # With a Simulator kit, the same for the Simulator, and each app installed on an
 # iPad Simulator and started in its self test (QILIN_IOS_SELFTEST=1): with no disc it must
 # reach the "no disc" message, make the guest's address space (4 GB, MEM1
-# backed), then open its window and draw with MoltenVK.
+# backed), then open its window, ask UIKit for background time and draw with MoltenVK.
 set -eu
 kit=$(cd "$1" && pwd)
 sim=
@@ -184,6 +184,7 @@ fi
 grep -q '^QILIN_IOS_SELFTEST: no disc: No disc here yet' "$scratch/run.txt" || fail "the self test didn't reach the no-disc message"
 grep -q '^QILIN_IOS_SELFTEST: guest memory: 4 GB reserved' "$scratch/run.txt" || fail "the self test didn't make the guest's memory"
 grep -q '^QILIN_IOS_SELFTEST: drawing with ' "$scratch/run.txt" || fail "the self test didn't make a Vulkan device (MoltenVK)"
+grep -q '^QILIN_IOS_SELFTEST: background time asked for and given back' "$scratch/run.txt" || fail "the self test didn't get through its calls into UIKit"
 grep -q '^QILIN_IOS_SELFTEST: passed' "$scratch/run.txt" || fail "the self test didn't finish"
 echo "check-ios-kit: $game's self test passed"
 }

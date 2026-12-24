@@ -19,7 +19,8 @@
 #   ANDROID_HOME   the Android SDK, with build-tools 35.0.0 and platform 35
 #   ANDROID_NDK    NDK r29 (29.0.14206865), the one the runtime is built with
 #   DEVICE_ZIG     zig 0.17.1's executable for aarch64 Linux (checked by package-android.py)
-#   DEVICE_ZIG_X86_64  the same for x86_64 Linux, for the self-test APK
+#   DEVICE_ZIG_X86_64  the same for x86_64 Linux, for the self-test APK (needs a Linux PC). Unset, only the
+#                  phone's APK is built
 #   QILIN_KEYSTORE, QILIN_KEYSTORE_PASSWORD, QILIN_KEY_ALIAS, QILIN_KEY_PASSWORD
 #                  the release key (app/build.gradle). Unset, the APK is a test build signed with
 #                  this computer's debug key: it installs, but no other computer's build (or a
@@ -79,8 +80,13 @@ build_apk() {
 
 build_apk arm64-v8a "$DEVICE_ZIG" assembleRelease
 cp "$apks/release/app-release.apk" "$out/$PACKAGE-$version-android.apk"
-build_apk x86_64 "$DEVICE_ZIG_X86_64" assembleDebug
-cp "$apks/debug/app-debug.apk" "$out/$PACKAGE-$version-android-selftest.apk"
+if [ -n "${DEVICE_ZIG_X86_64:-}" ]; then
+    build_apk x86_64 "$DEVICE_ZIG_X86_64" assembleDebug
+    cp "$apks/debug/app-debug.apk" "$out/$PACKAGE-$version-android-selftest.apk"
+fi
+# (As merged: a library's own manifest can bring permissions along.)
+asked=$("$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions "$out/$PACKAGE-$version-android.apk" | tr -d '\r' | sed '/^package: /d')
+[ "$asked" = "uses-permission: name='android.permission.VIBRATE'" ] || { echo "the APK asks for other permissions than VIBRATE: $asked" >&2; exit 1; }
 "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$out/$PACKAGE-$version-android.apk"
-"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$out/$PACKAGE-$version-android.apk"
+java -jar "$ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" verify --print-certs "$out/$PACKAGE-$version-android.apk"
 ls -l "$out"

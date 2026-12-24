@@ -5,6 +5,8 @@
 #include <TargetConditionals.h>
 #include <execinfo.h>
 #include <fcntl.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -13,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <system_error>
 
 #include "qilin/host/display.hpp"
@@ -57,9 +60,15 @@ _qilin_call_on_stack:
 #error "no stack switch for this processor (host/src/ios.cpp)"
 #endif
 
+// UIKit's, for a task it couldn't start. Its value isn't documented, so it is read, not assumed.
+extern "C" const unsigned long UIBackgroundTaskInvalid;
+
 namespace qilin::host::ios {
 
 namespace {
+std::string (*g_say)(std::string_view) = nullptr;  // set_words
+std::string said(std::string_view text) { return g_say ? g_say(text) : std::string(text); }
+
 std::filesystem::path g_log_file;  // stderr's file (start), if it was moved there
 }
 
@@ -112,24 +121,27 @@ std::filesystem::path start() {
     return file;
 }
 
+void set_words(std::string (*say)(std::string_view)) { g_say = say; }
+
 void tell(const char* title, const char* text) {
     std::fprintf(stderr, "flipper: %s: %s\n", title, text);
     if (self_test()) return;
-    if (!SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, title, text, nullptr))
+    if (!SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, said(title).c_str(), said(text).c_str(), nullptr))
         std::fprintf(stderr, "flipper: can't show the message: %s\n", SDL_GetError());
 }
 
 bool ask(const char* title, const char* text, const char* yes, const char* no) {
     std::fprintf(stderr, "flipper: %s: %s\n", title, text);
     if (self_test()) return false;
+    const std::string shown_title = said(title), shown_text = said(text), shown_yes = said(yes), shown_no = said(no);
     const SDL_MessageBoxButtonData buttons[] = {
-        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, yes},
-        {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, no},
+        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, shown_yes.c_str()},
+        {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, shown_no.c_str()},
     };
     SDL_MessageBoxData box{};
     box.flags = SDL_MESSAGEBOX_INFORMATION;
-    box.title = title;
-    box.message = text;
+    box.title = shown_title.c_str();
+    box.message = shown_text.c_str();
     box.numbuttons = 2;
     box.buttons = buttons;
     int pressed = 0;
@@ -150,7 +162,7 @@ void show_fatal(const char* message) {
     std::string text = message;
     if (!g_log_file.empty()) text += std::string("\n\nThe log is in the Files app: On My iPad, ") + program_title() + ", qilin, " + program_exe() + ", " + program_exe() + ".log.";
     const std::string title = std::string(program_title()) + " stopped";
-    if (!SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title.c_str(), text.c_str(), nullptr))
+    if (!SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, said(title).c_str(), said(text).c_str(), nullptr))
         std::fprintf(stderr, "flipper: can't show the message: %s\n", SDL_GetError());
 }
 
@@ -180,6 +192,21 @@ void on_signal(int sig) {
 }
 }  // namespace
 
+void background_time(bool on) {
+    static unsigned long task = UIBackgroundTaskInvalid;  // a UIBackgroundTaskIdentifier
+    if (on == (task != UIBackgroundTaskInvalid)) return;
+    const id app = reinterpret_cast<id (*)(id, SEL)>(objc_msgSend)(reinterpret_cast<id>(objc_getClass("UIApplication")),
+                                                                    sel_registerName("sharedApplication"));
+    if (on) {
+        // (No handler for the time running out, which UIKit allows: the task is ended long before, and a
+        // main thread stuck until then couldn't run one, as that is where it is called.)
+        task = reinterpret_cast<unsigned long (*)(id, SEL, void*)>(objc_msgSend)(app, sel_registerName("beginBackgroundTaskWithExpirationHandler:"), nullptr);
+    } else {
+        reinterpret_cast<void (*)(id, SEL, unsigned long)>(objc_msgSend)(app, sel_registerName("endBackgroundTask:"), task);
+        task = UIBackgroundTaskInvalid;
+    }
+}
+
 void self_test_display() {
     for (int sig : {SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGTRAP, SIGPIPE}) std::signal(sig, on_signal);
     std::atexit([] { say_where("exit()"); });
@@ -188,6 +215,9 @@ void self_test_display() {
     o.fullscreen = true;
     Display display(o);
     std::fprintf(stderr, "QILIN_IOS_SELFTEST: drawing with %s\n", display.device_name().c_str());
+    background_time(true);  // (its calls into UIKit, made once as an app that is left makes them)
+    background_time(false);
+    std::fprintf(stderr, "QILIN_IOS_SELFTEST: background time asked for and given back\n");
     static const uint8_t grey[4] = {48, 48, 48, 255};
     for (int frame = 0; frame < 60; ++frame) {
         if (!display.poll()) {

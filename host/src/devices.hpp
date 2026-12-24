@@ -258,9 +258,16 @@ public:
         }
     }
 
+    // Two of one name are told apart by a number, in the order they were opened: "Racing Wheel (2)".
     std::vector<Joystick> list() const {
         std::vector<Joystick> out;
-        for (const Device& d : devices_) out.push_back(d.info);
+        for (const Device& d : devices_) {
+            out.push_back(d.info);
+            std::size_t same = 0, before = 0;
+            for (const Device& other : devices_)
+                if (other.info.name == d.info.name) ++same, before += &other < &d;
+            if (same > 1) out.back().name += " (" + std::to_string(before + 1) + ")";
+        }
         return out;
     }
     std::vector<JoystickAxis> axes() const {

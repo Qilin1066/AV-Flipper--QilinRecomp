@@ -577,7 +577,11 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
             }
             // (Sprites about one point: by how far each is from there, which hardly changes in a tick
             // where the point goes along with them, further than one jet is from the next.)
-            const auto alike = [&](uint32_t ci, uint32_t pj) { return is_sprite(ci) ? 1.0f - middles_apart2(ci, pj) : likeness(cur_model(ci), prev_model(pj)); };
+            // (Never not a number, from axes or corners that aren't finite: the pairs couldn't be put in order.)
+            const auto alike = [&](uint32_t ci, uint32_t pj) {
+                const float like = is_sprite(ci) ? 1.0f - middles_apart2(ci, pj) : likeness(cur_model(ci), prev_model(pj));
+                return std::isnan(like) ? -1.0f : like;
+            };
             for (size_t i = 0; i < n; ++i) {
                 const uint32_t ci = cur_keys_[c + i].index;
                 const uint16_t view = cur.loads[ci].view;

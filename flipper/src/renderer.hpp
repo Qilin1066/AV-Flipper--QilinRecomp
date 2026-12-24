@@ -47,6 +47,10 @@ public:
     // anything that destroys what the held frame's recorded draws bind (set_anisotropy,
     // set_lod_bias and render do it themselves).
     void discard_held();
+    // Every texture is let go (free once the GPU is done with it), the pictures shown stay: the
+    // recorder's frames were dropped for a while, and the textures made and released in them with
+    // them. gx::textures_lost has them handed over again.
+    void forget_textures();
     const interp::Blender::Counts& pairing() const;
     double between_gpu_ms() const;
     // The EFB's scale from the next frame drawn (1 to 8): it is made again at

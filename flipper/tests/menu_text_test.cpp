@@ -212,7 +212,8 @@ void test_code(const std::filesystem::path& folder) {
     std::string all;  // every text of the sources whose messages are in the table
     for (const char* name : {"menu.cpp", "main.cpp", "dvd.cpp", "card.cpp", "save_history.cpp", "settings.cpp", "boot.cpp"})
         for (const Literal& each : literals(source(folder / name))) all += with_places(each.text) + "\n";
-    for (const Literal& each : literals(source(folder / "../../host/src/display.cpp"))) all += with_places(each.text) + "\n";
+    for (const char* name : {"restart.cpp", "../../host/src/ios.cpp", "../../host/src/display.cpp"})
+        for (const Literal& each : literals(source(folder / name))) all += with_places(each.text) + "\n";
 
     for (const Literal& each : literals(source(folder / "menu.cpp"))) {
         if (each.before.ends_with("log(") || each.before.ends_with("#include ") || unseen.contains(each.text)) continue;
@@ -230,6 +231,14 @@ void test_code(const std::filesystem::path& folder) {
         if (!covered(with_places(each.text))) fail("no phrase in menu_phrases.inc for main.cpp line " + std::to_string(each.line) + ": " + each.text);
     }
     check(notices >= 2, "main.cpp's notices are found");
+    // Why a save couldn't be kept or restored: every reason, with the system's after it where it can follow.
+    std::size_t reasons = 0;
+    for (const Literal& each : literals(source(folder / "save_history.cpp"))) {
+        if (!each.before.ends_with("fail(error, ")) continue;
+        ++reasons;
+        if (!covered(each.text) && !covered(each.text + ": 7")) fail("no phrase in menu_phrases.inc for save_history.cpp line " + std::to_string(each.line) + ": " + each.text);
+    }
+    check(reasons > 30, "save_history.cpp's reasons are found");
     // What the settings' own labels are called.
     for (const Literal& each : literals(source(folder / "settings.cpp")))
         for (const char* start : {"D-pad ", "Stick ", "C-stick ", "Left stick ", "Right stick ", "Pad ", "Mouse"})
@@ -238,6 +247,8 @@ void test_code(const std::filesystem::path& folder) {
                 !each.text.starts_with("Pad R"))
                 fail("no phrase in menu_phrases.inc for settings.cpp line " + std::to_string(each.line) + ": " + each.text);
 
+    // (A setting's list of values is put together from its table: settings_test has a wrong value of each.)
+    const auto choice = [](std::string_view text) { return text.starts_with("hud") || text.starts_with("fsr3 is ") || text.starts_with("output is "); };
     // A phrase the code no longer says: the longest piece between its places.
     for (const avf::text::Phrase& phrase : kPhrases) {
         const std::string_view english = phrase.english;
@@ -252,7 +263,7 @@ void test_code(const std::filesystem::path& folder) {
         // (A message made from pieces has them apart in the source: 14 letters in a row are enough.)
         bool said = all.find(longest) != std::string::npos;
         for (std::size_t from = 0; !said && from + 14 <= longest.size(); ++from) said = all.find(longest.substr(from, 14)) != std::string::npos;
-        if (!said && english != "%d%% of a frame" && !longest.starts_with(": 1 line") && !longest.starts_with("Wheel hat "))
+        if (!said && english != "%d%% of a frame" && !longest.starts_with(": 1 line") && !choice(english) && !longest.starts_with("Wheel hat "))
             fail(std::string("in menu_phrases.inc but no longer in the code: ") + phrase.english);
     }
 }
@@ -271,6 +282,11 @@ void test_messages() {
     is(german("Nobody translated this. The keyboard"), "Nobody translated this. Die Tastatur");
     is(german("Return moved here from Reset (console button) (player 2)."), "Return wurde von \"Reset (Knopf der Konsole)\" (Spieler 2) hierher verschoben.");
     is(german("Wheel hat 2 left moved here from Set level."), "Lenkrad-Steuerkreuz 2 links wurde von \"Als gerade festlegen\" hierher verschoben.");
+    is(german("a.ini: 1 line didn't read and went back to the default:\n  line 7: [sound] has no 'bass' (volume output)"),
+       "a.ini: 1 Zeile war nicht lesbar und steht wieder auf der Vorgabe:\n  Zeile 7: [sound] kennt kein 'bass' (volume output)");
+    is(german("The save chosen to restore couldn't be restored (cannot restore save: Access is denied. (the request was set aside as r.txt; the next start plays the current save)): the saves are as they were."),
+       "Der ausgew\xC3\xA4hlte Spielstand konnte nicht zur\xC3\xBC" "ckgeholt werden (der Spielstand l\xC3\xA4sst sich nicht zur\xC3\xBC" "ckholen: Access is denied. (die Anforderung liegt jetzt als r.txt beiseite; der n\xC3\xA4" "chste Start spielt mit dem jetzigen Spielstand)): Die Spielst\xC3\xA4nde sind, wie sie waren.");
+    is(german("Super Monkey Ball stopped"), "Super Monkey Ball wurde beendet");
     is(german("Player 2: the stick would be at -5 across, 40 up"), "Spieler 2: Der Stick st\xC3\xBCnde bei -5 quer, 40 hoch");
     is(german("Not imported: a.sav wasn't imported: the card holds 127 files, all it can"),
        "Nicht importiert: a.sav wurde nicht importiert: die Karte enth\xC3\xA4lt 127 Dateien, mehr gehen nicht");
@@ -279,7 +295,7 @@ void test_messages() {
     is(german("The disc image a b.iso can't be read. It is damaged, or was removed, or the drive it is on stopped answering. To check it: qilin-disc verify \"a b.iso\" (5 bytes at 00000010: why)"),
        "Das Disc-Image a b.iso kann nicht gelesen werden. Es ist besch\xC3\xA4" "digt oder wurde entfernt, oder sein Laufwerk antwortet nicht mehr. Zum Pr\xC3\xBC" "fen: qilin-disc verify \"a b.iso\" (5 bytes at 00000010: why)");
     is(german("a.ini: 2 lines didn't read and went back to the default (the old file is a.ini.bad):\n  line 3: vsync is true or false"),
-       "a.ini: 2 Zeilen waren nicht lesbar und stehen wieder auf der Vorgabe (die alte Datei ist a.ini.bad):\n  Zeile 3: vsync is true or false");
+       "a.ini: 2 Zeilen waren nicht lesbar und stehen wieder auf der Vorgabe (die alte Datei ist a.ini.bad):\n  Zeile 3: vsync ist true oder false");
     // Card messages made from pieces in card.cpp: whole, none half in English.
     for (const char* text : {"The save a.gci isn't on the card: it is the same save as b.gci (a card holds one file of a name for each game). The file is left as it is.",
                              "The save a.gci isn't on the card: it doesn't fit on the card in slot A (251 blocks, 127 files). The file is left as it is.",

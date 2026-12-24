@@ -21,6 +21,11 @@ void start(const std::filesystem::path& folder, Region region = Region::Japan);
 // Everything written so far is in the files when this returns true: at the program's end, and
 // before it starts again. Any thread.
 bool flush();
+// The same while the game goes on, parked: a card in the reader is saved and stays there.
+bool save_now();
+// Whether the cabinet's memories (rankings, settings) couldn't be saved since this was last asked: they
+// are tried again with the game's next change to them, by save_now and by flush. Any thread.
+bool take_memory_unsaved();
 // Whether the player's licence card couldn't be saved since this was last asked: it is kept and tried
 // again (the card button, flush). Any thread.
 bool take_card_unsaved();

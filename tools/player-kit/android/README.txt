@@ -14,7 +14,9 @@ START HERE: THE APK (NO PC NEEDED)
 Each release has AV-Flipper--QilinRecomp-<version>-android.apk. It builds
 each game on the phone itself from your own disc image. Your phone needs
 Android 13+, ARM64 and a Vulkan 1.3 GPU driver, and free storage for a copy
-of the image plus the build's files (the app checks the room first).
+of the image and about 1 GB more for the build. The app checks the room before
+it copies the image and before each build: it says so when it is short, and
+doesn't start with clearly too little.
 1. Download the APK on the phone and tap it to install (allow installs from
    your browser or file manager if Android asks). If Android says the app
    conflicts with the one installed, that one has another signature (a test
@@ -23,10 +25,13 @@ of the image plus the build's files (the app checks the room first).
    .ciso, .gcz, .rvz or .wia, including bzip2-compressed RVZ and WIA.
    The app copies the image and tells which game it is.
 3. Tap that game's Build button. The screen stays on while it builds; keep
-   the app open.
+   the app open. If the build stops (the app was closed, memory or storage
+   ran out), tap Build again: what is already compiled is kept.
 4. The game's line then says ready: tap its Play button.
-The list says for each game: not set up, building, or ready. Each game keeps
-its own copy of the disc, build, settings and saves.
+The list says for each game: not set up, disc added, building, or ready. Each
+game keeps its own copy of the disc, build, settings and saves. After an update
+of the app, tap each game's Build button once more: only what the update
+changed is compiled again.
 
 OLDER: BUILD THE APP ON A WINDOWS PC
 Requires a 64-bit Intel/AMD Windows PC, an internet connection, several GB

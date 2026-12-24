@@ -365,6 +365,11 @@ if(BUILD_TESTING)
         set_tests_properties(flipper_threads_test_${game} PROPERTIES TIMEOUT 300 ENVIRONMENT "THREADS_TEST_SDK=${AVF_${game}_ID}")
     endforeach()
 
+    add_executable(flipper_background_test flipper/tests/background_test.cpp)
+    target_include_directories(flipper_background_test PRIVATE ${avf_src})
+    target_link_libraries(flipper_background_test PRIVATE qilin_warnings)
+    add_test(NAME flipper_background_test COMMAND flipper_background_test)
+
     foreach(test settings input)
         add_executable(flipper_${test}_test flipper/tests/${test}_test.cpp ${avf_src}/${test}.cpp ${avf_src}/settings.cpp
                        host/src/cache_file.cpp)

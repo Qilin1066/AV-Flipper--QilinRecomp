@@ -78,6 +78,11 @@ if(ANDROID)
     endif()
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
     add_compile_definitions(QILIN_ANDROID=1)
+    # The NDK's toolchain file adds -g to every build. In the kit that was most of its size (the runtime's
+    # archive 124 MB instead of 18), and the building computer's folder names. Function names stay.
+    if(CMAKE_BUILD_TYPE STREQUAL "Release")
+        add_compile_options(-g0)
+    endif()
 endif()
 include(CTest)
 find_package(Threads REQUIRED)

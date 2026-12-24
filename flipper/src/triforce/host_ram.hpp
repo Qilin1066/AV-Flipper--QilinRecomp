@@ -34,6 +34,9 @@ public:
     bool write(std::size_t at, const void* from, std::size_t n);
     // The file is as the memory is when this returns true.
     bool flush();
+    // Whether the file couldn't be written since this was last asked: told once, and again only for a
+    // failure after it could be.
+    bool take_unsaved();
 
 private:
     void run();
@@ -46,6 +49,7 @@ private:
     std::vector<uint8_t> bytes_;
     uint64_t changes_ = 0, saved_ = 0;
     bool stop_ = false;
+    bool failing_ = false, tell_ = false;  // the last write failed; and it hasn't been told (take_unsaved)
     std::thread thread_;
 };
 

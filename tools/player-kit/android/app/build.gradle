@@ -59,6 +59,8 @@ android {
         }
     }
     buildFeatures { buildConfig true }
+    // No list of the build's libraries for an app store, and no state of its source folder, in the APK.
+    dependenciesInfo { includeInApk false; includeInBundle false }
     // (app_name and qilin_game, above, are the same in every language.)
     lint { disable 'MissingTranslation' }
     // Keep each player's existing local key, so updates preserve their app
@@ -67,6 +69,7 @@ android {
         release {
             debuggable false
             minifyEnabled false
+            vcsInfo { include false }
             if (deviceBuilder == null) signingConfig signingConfigs.debug
             else if (System.getenv('QILIN_KEYSTORE')) signingConfig signingConfigs.release
             // No release key: a test build, signed with this computer's own debug key, as Android

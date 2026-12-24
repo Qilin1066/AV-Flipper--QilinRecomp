@@ -41,6 +41,8 @@ final class Phrases {
             if (english[i].length() <= most) continue;
             Matcher found = pattern(english[i]).matcher(text);
             if (!found.matches()) continue;
+            // (A sentence that ends in a place, and another after it: each is found by itself.)
+            if (english[i].endsWith("$s.") && found.group(found.groupCount()).contains(". ")) continue;
             most = english[i].length();
             Matcher place = PLACE.matcher(other[i]);
             StringBuffer out = new StringBuffer();

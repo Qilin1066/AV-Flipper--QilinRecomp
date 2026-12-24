@@ -153,12 +153,51 @@ final class DeviceBuild {
 
     static void run(Context context, Path directory, String stage, List<String> args)
             throws IOException, InterruptedException {
+        long before = log(context).length();
         int code = start(context, directory, stage, args, null);
-        if (code != 0) throw toolFailed(context, stage, code);
+        if (code != 0) throw toolFailed(context, stage, code, logSince(context, before));
     }
 
-    private static IOException toolFailed(Context context, String what, int code) {
-        return new IOException(ImportCopy.toolProblem(what, code, root(context).toFile().getUsableSpace()));
+    // What the build log says from a place on (its last 64 KB at most).
+    private static String logSince(Context context, long from) throws IOException {
+        try (java.io.RandomAccessFile file = new java.io.RandomAccessFile(log(context), "r")) {
+            long start = Math.max(from, file.length() - 65536);
+            byte[] text = new byte[(int) Math.max(0, file.length() - start)];
+            file.seek(start);
+            file.readFully(text);
+            return new String(text, StandardCharsets.UTF_8);
+        }
+    }
+
+    private static IOException toolFailed(Context context, String what, int code, String said) {
+        return new IOException(ImportCopy.toolProblem(what, code, root(context).toFile().getUsableSpace(), said));
+    }
+
+    private static long size(Path folder) throws IOException {
+        if (!Files.isDirectory(folder)) return 0;
+        try (Stream<Path> files = Files.walk(folder)) {
+            return files.mapToLong(file -> Files.isRegularFile(file) ? file.toFile().length() : 0).sum();
+        }
+    }
+
+    // An IOException if there is clearly too little room for the build (BuildRoom). The compiler's files of
+    // another version count: they go before the new ones come.
+    private static void checkRoom(Context context, String game) throws IOException {
+        Path root = root(context);
+        String refusal = BuildRoom.refusal(root.toFile().getUsableSpace(), size(root.resolve("kit")) + size(root.resolve("job")),
+                                           size(work(context, game).resolve("objects")));
+        if (refusal != null) throw new IOException(refusal);
+    }
+
+    // What to say before a build that may just fit, or null (also where it is refused: build says so). After an
+    // app update the kept files may not be of use any more: they don't count here.
+    static String roomWarning(Context context, String game) throws IOException {
+        Path root = root(context), marker = root.resolve("kit/apk-version");
+        boolean current = Files.isRegularFile(marker) && readText(marker).equals(kitId(context));
+        long free = root.toFile().getUsableSpace(), kit = size(root.resolve("kit")) + size(root.resolve("job"));
+        long objects = size(work(context, game).resolve("objects"));
+        if (BuildRoom.refusal(free, kit, objects) != null) return null;
+        return BuildRoom.warning(free, DeviceRecipe.buildSpaceMb(context), kit, current ? objects : 0);
     }
 
     // One file compiled; false if Android ended the compiler for want of memory.
@@ -170,7 +209,7 @@ final class DeviceBuild {
         String said = readText(output);
         if (!said.isEmpty()) appendLog(context, name + ": " + said + "\n");
         if (ImportCopy.killed(code)) return false;
-        if (code != 0) throw toolFailed(context, "Compiling " + name, code);
+        if (code != 0) throw toolFailed(context, "Compiling " + name, code, said);
         return true;
     }
 
@@ -360,7 +399,7 @@ final class DeviceBuild {
             for (int i : again) {
                 String name = sources.get(i).getFileName().toString();
                 appendLog(context, "\n" + name + ": its compiler was ended for want of memory; again on its own\n");
-                if (!compileOne(context, stage, name, commands.get(i))) throw toolFailed(context, "Compiling " + name, 128 + 9);
+                if (!compileOne(context, stage, name, commands.get(i))) throw toolFailed(context, "Compiling " + name, 128 + 9, "");
                 if (cache != null) objects[i] = cache.keep(keys[i], Path.of(objects[i])).toString();
                 progress.accept("Compiling " + ++done + " of " + sources.size() + " files…");
             }
@@ -435,6 +474,7 @@ final class DeviceBuild {
         Path work = Files.createDirectories(work(context, game));
         Path done = work.resolve("complete");
         String input = inputId(context, game);
+        checkRoom(context, game);
         writeText(log(context).toPath(), "Preparing " + DeviceRecipe.title(context, game) + " on this device\n");
         File disc = LauncherActivity.discFile(context, game);
         progress.accept("Checking your game image…");

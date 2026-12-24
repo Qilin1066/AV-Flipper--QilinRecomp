@@ -89,7 +89,18 @@ inline void TextColored(const ImVec4& colour, const char* format, ...) {
 inline void SeparatorText(const char* words) { ::ImGui::SeparatorText(text::say(words).c_str()); }
 
 inline bool Button(const char* label) { return ::ImGui::Button(named(label, button_room()).c_str()); }
-inline bool SmallButton(const char* label) { return ::ImGui::SmallButton(named(label).c_str()); }
+// (Dear ImGui cuts a small button's words at the button's foot, and with them the tails of g, j and p:
+// here they are drawn over it whole, a little higher.)
+inline bool SmallButton(const char* label) {
+    const std::string name = named(label);
+    ::ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(0, 0, 0, 0));
+    const bool pressed = ::ImGui::SmallButton(name.c_str());
+    ::ImGui::PopStyleColor();
+    const ImVec2 at = ::ImGui::GetItemRectMin();
+    ::ImGui::GetWindowDrawList()->AddText(ImVec2(at.x + ::ImGui::GetStyle().FramePadding.x, at.y - static_cast<float>(static_cast<int>(::ImGui::GetFontSize() / 8))),
+                                          ::ImGui::GetColorU32(ImGuiCol_Text), name.c_str(), name.c_str() + name.find("##"));
+    return pressed;
+}
 inline bool Checkbox(const char* label, bool* on) { return ::ImGui::Checkbox(named(label, tick_room()).c_str(), on); }
 inline bool RadioButton(const char* label, bool on) { return ::ImGui::RadioButton(named(label, tick_room()).c_str(), on); }
 inline bool RadioButton(const char* label, int* value, int mine) { return ::ImGui::RadioButton(named(label, tick_room()).c_str(), value, mine); }

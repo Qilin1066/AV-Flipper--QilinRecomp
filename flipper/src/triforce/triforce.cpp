@@ -305,6 +305,31 @@ bool flush() {
     return ok;
 }
 
+bool save_now() {
+    Cabinet& cab = cabinet();
+    bool ok = true;
+    {
+        const std::scoped_lock lock(cab.mutex);
+        CardReader& reader = cab.board.card_reader();
+        if (const LicenceCard* card = reader.card()) {
+            // (Not kept for another try if it can't be: it is still in the reader.)
+            ok = store_card(cab.card_file, *card, reader.card_is_new());
+            if (ok) reader.card_kept();
+        } else {
+            ok = try_unsaved(cab);
+        }
+    }
+    if (cab.backup.opened()) ok = cab.backup.flush() && ok;
+    if (cab.media.opened()) ok = cab.media.flush() && ok;
+    return ok;
+}
+
+bool take_memory_unsaved() {
+    Cabinet& cab = cabinet();
+    const bool backup = cab.backup.take_unsaved(), media = cab.media.take_unsaved();
+    return backup || media;
+}
+
 bool take_card_unsaved() {
     Cabinet& cab = cabinet();
     const std::scoped_lock lock(cab.mutex);

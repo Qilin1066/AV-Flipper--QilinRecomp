@@ -72,10 +72,15 @@ final class DeviceRecipe {
     static List<String> compilerFlags() { return List.of(); }
 
     // What one compiler needs at its peak (game.txt's compile_memory_mb, the desktop launcher's too).
-    static long compileMemoryMb(Context context) throws IOException {
+    static long compileMemoryMb(Context context) throws IOException { return megabytes(context, "compile_memory_mb", "1200"); }
+
+    // The free space a build is sure to fit in (game.txt's build_space_mb, the desktop launcher's too).
+    static long buildSpaceMb(Context context) throws IOException { return megabytes(context, "build_space_mb", "1024"); }
+
+    private static long megabytes(Context context, String key, String otherwise) throws IOException {
         Map<String, String> any = descriptions(context).values().iterator().next();
         try {
-            return Math.max(1, Long.parseLong(any.getOrDefault("compile_memory_mb", "1200")));
+            return Math.max(1, Long.parseLong(any.getOrDefault(key, otherwise)));
         } catch (NumberFormatException e) {
             throw new IOException("The app's description of the games is damaged. Reinstall the app.", e);
         }

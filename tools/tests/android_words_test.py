@@ -59,12 +59,11 @@ LITERAL = r'"((?:[^"\\]|\\.)*)"'
 # The self-test's lines, a stage's name in the log, and what buildProblem says in other words.
 LOG_ONLY = ('SELFTEST', 'elf-test', 'Disc check: ', 'No space left')
 shown = 0
-for path in sorted(ROOT.glob('java/io/github/qilin1066/avf/*.java')):
-    code = re.sub(r'(?m)(^|\s)//.*$', '', path.read_text(encoding='utf-8'))
-    used |= set(re.findall(r'\bR\.string\.(\w+)', code))
-    if path.name in ('GameList.java', 'ObjectCache.java', 'Phrases.java', 'TouchLayout.java'):  # (no words of theirs are shown)
-        continue
-    for call in SHOWN.finditer(code):
+
+
+def messages(code, shown_by):
+    """The texts in the calls and statements `shown_by` finds, each with 7 where a value goes."""
+    for call in shown_by.finditer(code):
         rest, depth, end, quoted = code[call.end():], 0, 0, False
         while end < len(rest):  # to the call's closing bracket, or the statement's end
             c = rest[end]
@@ -92,11 +91,36 @@ for path in sorted(ROOT.glob('java/io/github/qilin1066/avf/*.java')):
             whole = ''.join(m.group(1) if (m := re.fullmatch(r'[\s()]*' + LITERAL + r'[\s()]*', p)) else '7' for p in pieces)
             whole = whole.replace('\x01', '?').replace('\x02', ':').replace('\x03', ',').replace('\x04', '+').replace('\\n', '\n').replace('\\"', '"')
             whole = re.sub('7{2,}', '7', whole)
-            if ' ' not in whole.strip() and '…' not in whole or any(w in whole for w in LOG_ONLY):
-                continue
-            shown += 1
-            if not covered(whole):
-                problems.append(f'{path.name}: no string says: {whole!r}')
+            yield whole
+
+
+for path in sorted(ROOT.glob('java/io/github/qilin1066/avf/*.java')):
+    code = re.sub(r'(?m)(^|\s)//.*$', '', path.read_text(encoding='utf-8'))
+    used |= set(re.findall(r'(?<!android\.)\bR\.string\.(\w+)', code))
+    if path.name in ('GameList.java', 'ObjectCache.java', 'Phrases.java', 'TouchLayout.java'):  # (no words of theirs are shown)
+        continue
+    for whole in messages(code, SHOWN):
+        if ' ' not in whole.strip() and '…' not in whole or any(w in whole for w in LOG_ONLY):
+            continue
+        shown += 1
+        if not covered(whole):
+            problems.append(f'{path.name}: no string says: {whole!r}')
+# The disc check's answers, which the app passes on: std::format's {} is a value too.
+code = re.sub(r'(?m)(^|\s)//.*$', '', (ROOT.parents[5] / 'recomp/src/identify.cpp').read_text(encoding='utf-8'))
+code = re.sub(r'"\s*\n\s*"', '', code[code.index('Identity identify('):])
+code = re.sub(r'\+ reason\([^()]*(?:\(\)[^()]*)*\)', '+ v + "."', code)  # (the disc reader's reason, a full stop after it)
+answers = 0
+for whole in messages(re.sub(r'\{\}', '7', code.replace('std::format', '').replace('std::string(', '(')), re.compile(r'\banswer\(\d, |\bi\.message = |const std::string (?:for_text|choose|unfinished) = ')):
+    whole = re.sub(r'(?<=\.)7$', '', whole.strip())  # (a sentence of its own after it)
+    if whole.endswith(':'):  # (one of two beginnings of the same sentence)
+        whole += ' 7.'
+    if whole.count(' ') < 2 or 'knows no build' in whole or 'the right disc' in whole:
+        continue
+    answers += 1
+    if not covered(whole):
+        problems.append(f'identify.cpp: no string says: {whole!r}')
+if answers < 20:
+    problems.append(f'only {answers} answers found in identify.cpp: this test reads it wrongly')
 problems += [f'R.string.{name} is not in values' for name in sorted(used) if name not in english and name not in ('app_name', 'qilin_game')]
 problems += [f'values: {name} is not used' for name in english if not name.startswith('p_') and name not in used]
 if shown < 40:

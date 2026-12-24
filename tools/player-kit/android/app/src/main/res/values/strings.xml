@@ -10,7 +10,7 @@
     <string name="use_touch">Use touch controls</string>
     <string name="help">Controls &amp; setup help</string>
     <string name="help_title">Controls and setup</string>
-    <string name="help_builder">Disc images (ISO, GCM, CISO, GCZ, RVZ or WIA): Super Monkey Ball (USA, GMBE8P), Super Monkey Ball 2 (USA, GM2E8P), F-Zero GX (USA, GFZE01) and F-Zero AX (Japan, GFZJ8P). The app copies the image you choose, so it needs that much free space, and keeps it for its game with that game\'s build, settings and saves. Then tap the game\'s Build button, and keep the app open during the build: the screen stays on meanwhile.\n\nThe games are in development: they play in tests on Windows, and no real phone has been tried yet.</string>
+    <string name="help_builder">Disc images (ISO, GCM, CISO, GCZ, RVZ or WIA): Super Monkey Ball (USA, GMBE8P), Super Monkey Ball 2 (USA, GM2E8P), F-Zero GX (USA, GFZE01) and F-Zero AX (Japan, GFZJ8P). The app copies the image you choose, so it needs that much free space and about 1 GB more for the build, and keeps it for its game with that game\'s build, settings and saves. Then tap the game\'s Build button, and keep the app open during the build: the screen stays on meanwhile.\n\nThe games are in development: they play in tests on Windows, and no real phone has been tried yet.</string>
     <string name="help_personal">Game image: choose the disc image used to create this app (ISO, GCM, CISO, GCZ, RVZ or WIA).</string>
     <string name="help_controls">Touch controls: the stick is at the bottom left. A, B, X and Y sit as on a GameCube controller at the bottom right, with Z above them; L and R are at the sides and Start at the top. Drag anywhere else on the right half to move the C-stick. In F-Zero AX, Z puts in a coin, Start starts, R accelerates, L brakes, A boosts and Y puts the licence card in or takes it out.\n\nTap Settings in-game for the touch-operated settings menu.\n\nSwitch off touch controls to use a controller. Settings stays available either way.\n\nAndroid\'s Back opens and closes the settings menu (Quit the game is there). The game\'s reset and restoring a save close the game for a moment and open it again. Device testing is still needed.</string>
     <string name="save_log">Save troubleshooting log</string>
@@ -20,6 +20,8 @@
     <string name="state_added">Disc added, not built yet</string>
     <string name="state_none">Not set up: choose its disc image</string>
     <string name="build">Build</string>
+    <string name="little_room">Little room left</string>
+    <string name="build_anyway">Build anyway</string>
     <string name="play">Play</string>
     <string name="choose_disc">Choose a disc image</string>
     <string name="add_disc">Add or change a disc image</string>
@@ -60,6 +62,8 @@
     <string name="p_tool_memory">%1$s was stopped by Android: the phone ran out of memory. Close other apps, then tap Build again: what is already compiled is kept.</string>
     <string name="p_tool_failed">%1$s failed (%2$s). See the build log.</string>
     <string name="p_full_build">The phone ran out of space while building the game. Free some space (the build needs room for its compiler and the game\'s code besides the game image), then tap Build again.</string>
+    <string name="p_build_room">This phone has %1$s MB free, and building the game needs at least %2$s MB. Free some space, then tap Build again.</string>
+    <string name="p_build_close">This phone has %1$s MB free, and %2$s MB is a safe amount for building the game. If the room runs out, the build stops, and what is already compiled is kept.</string>
     <string name="p_no_permission">Android didn\'t let the app read that file (its permission may have run out). Choose it again; if it is in another app\'s storage, copy it to Downloads first.</string>
     <string name="p_file_gone">The chosen file can\'t be opened: it may have been moved or deleted since it was chosen. Choose it again.</string>
     <string name="p_already_running">A build is already running.</string>
@@ -89,6 +93,66 @@
     <string name="p_changed_disc">This is disc %1$s revision %2$s, but its main.dol isn\'t that disc\'s (SHA-256 %3$s): it may have been changed or damaged.</string>
     <string name="p_make_again">Make the image from your disc again.</string>
     <string name="p_reinstall">%1$s Reinstall the app.</string>
+    <!-- What the disc check says of a disc it refuses (recomp/src/identify.cpp), and the disc reader's commoner
+         reasons (disc/src): the rarest, about the inside of a damaged image, stay English. -->
+    <string name="p_i_cant_find">Can\'t find %1$s: it may have been moved or deleted.</string>
+    <string name="p_i_cant_look">Can\'t look at %1$s (%2$s): it may be in a folder you aren\'t allowed to open, or on a drive that isn\'t answering.</string>
+    <string name="p_i_cant_read">Can\'t read %1$s: it may be in use, or not yours to read.</string>
+    <string name="p_i_choose">Choose your disc image (.iso, .gcm, .ciso, .gcz, .wia or .rvz), or its extracted folder with sys/ and files/.</string>
+    <string name="p_i_unfinished">It may be a copy or download that didn\'t finish: copy it again, or make the image from your disc again.</string>
+    <string name="p_i_damaged">It may be cut short or damaged: make the image from your disc again.</string>
+    <string name="p_i_empty">This file is empty (0 bytes).</string>
+    <string name="p_i_pipe">This is a pipe or a device, not a disc image file.</string>
+    <string name="p_i_wbfs">This is a WBFS image, which holds a Wii game.</string>
+    <string name="p_i_wii">This is %1$s (%2$s), a Wii disc.</string>
+    <string name="p_i_wii_in">This is %1$s (%2$s), a Wii disc, %3$s.</string>
+    <string name="p_i_as_an">as an %1$s image</string>
+    <string name="p_i_as_a">as a %1$s image</string>
+    <string name="p_i_in_zip">in a .zip</string>
+    <string name="p_i_in_folder">in an extracted folder</string>
+    <string name="p_i_a_game">a game</string>
+    <string name="p_i_zip">This .zip can\'t be read as a disc: %1$s.</string>
+    <string name="p_i_kind">This %1$s image can\'t be read: %2$s.</string>
+    <string name="p_i_ciso_short">This CISO image is cut short: it ends before the disc\'s header.</string>
+    <string name="p_i_zeros">This file holds only zeros where a disc image starts with its header.</string>
+    <string name="p_i_nkit">This is an NKit image, which leaves out and moves parts of the disc: convert it back to a full ISO with NKit, or use your original dump.</string>
+    <string name="p_i_not_gc">This isn\'t a GameCube disc image.</string>
+    <string name="p_i_not_gc_folder">This folder\'s sys/boot.bin isn\'t a GameCube disc header.</string>
+    <string name="p_i_no_boot">This folder has no readable sys/boot.bin.</string>
+    <string name="p_i_image">This disc image can\'t be read: %1$s.</string>
+    <string name="p_i_folder">This extracted disc can\'t be read: %1$s.</string>
+    <string name="p_i_dol">This disc\'s main.dol can\'t be read: %1$s.</string>
+    <string name="p_i_header_says">The disc header says %1$s revision %2$s, but main.dol belongs to %3$s.</string>
+    <string name="p_i_region">This is %1$s for %2$s (%3$s revision %4$s), main.dol SHA-256 %5$s: a release this port doesn\'t know.</string>
+    <string name="p_i_report">Please report it with its SHA-256.</string>
+    <string name="p_i_exact">This is %1$s.</string>
+    <string name="p_r_na">North America</string>
+    <string name="p_r_eu_au">Europe and Australia</string>
+    <string name="p_r_jp">Japan</string>
+    <string name="p_r_kr">Korea</string>
+    <string name="p_r_de">Germany</string>
+    <string name="p_r_fr">France</string>
+    <string name="p_r_es">Spain</string>
+    <string name="p_r_it">Italy</string>
+    <string name="p_r_au">Australia</string>
+    <string name="p_r_eu">Europe</string>
+    <string name="p_r_other">another region</string>
+    <string name="p_d_short">the image is cut short: %1$s bytes at %2$s lie beyond its end (%3$s)</string>
+    <string name="p_d_short_run">the image is cut short: %1$s bytes at %2$s lie beyond its end</string>
+    <string name="p_d_short_chunk">the image is cut short: a chunk at %1$s lies beyond its end</string>
+    <string name="p_d_gcz_short">a GCZ image cut short: its tables and data need %1$s bytes, the file has %2$s</string>
+    <string name="p_d_cant_read">can\'t read %1$s bytes at %2$s of the image</string>
+    <string name="p_d_block">block %1$s is damaged (%2$s)</string>
+    <string name="p_d_data">its %1$s data is damaged</string>
+    <string name="p_d_zip_none">a .zip with no disc image in it (.iso, .gcm, .ciso, .gcz, .wia or .rvz)</string>
+    <string name="p_d_zip_many">a .zip with %1$s disc images in it (%2$s): unpack the one you want</string>
+    <string name="p_d_zip_password">a .zip whose %1$s is encrypted with a password: unpack it first</string>
+    <string name="p_d_zip_method">a .zip whose %1$s is packed with a method not read here (%2$s): unpack it first</string>
+    <string name="p_d_zip_parts">a .zip in several parts: join and unpack it first</string>
+    <string name="p_d_zip_dir">a .zip whose directory is damaged</string>
+    <string name="p_d_zip_nodir">a .zip without its directory (cut short by an unfinished download or copy?)</string>
+    <string name="p_d_zip_outside">a .zip whose %1$s lies outside the archive (is it cut short?)</string>
+    <string name="p_d_zip_bad">%1$s in this .zip is damaged (%2$s): unpack or download it again</string>
     <string-array name="phrases">
         <item>@string/p_stopping</item>
         <item>@string/p_self_test</item>
@@ -117,6 +181,8 @@
         <item>@string/p_tool_memory</item>
         <item>@string/p_tool_failed</item>
         <item>@string/p_full_build</item>
+        <item>@string/p_build_room</item>
+        <item>@string/p_build_close</item>
         <item>@string/p_no_permission</item>
         <item>@string/p_file_gone</item>
         <item>@string/p_already_running</item>
@@ -146,5 +212,63 @@
         <item>@string/p_changed_disc</item>
         <item>@string/p_make_again</item>
         <item>@string/p_reinstall</item>
+        <item>@string/p_i_cant_find</item>
+        <item>@string/p_i_cant_look</item>
+        <item>@string/p_i_cant_read</item>
+        <item>@string/p_i_choose</item>
+        <item>@string/p_i_unfinished</item>
+        <item>@string/p_i_damaged</item>
+        <item>@string/p_i_empty</item>
+        <item>@string/p_i_pipe</item>
+        <item>@string/p_i_wbfs</item>
+        <item>@string/p_i_wii</item>
+        <item>@string/p_i_wii_in</item>
+        <item>@string/p_i_as_an</item>
+        <item>@string/p_i_as_a</item>
+        <item>@string/p_i_in_zip</item>
+        <item>@string/p_i_in_folder</item>
+        <item>@string/p_i_a_game</item>
+        <item>@string/p_i_zip</item>
+        <item>@string/p_i_kind</item>
+        <item>@string/p_i_ciso_short</item>
+        <item>@string/p_i_zeros</item>
+        <item>@string/p_i_nkit</item>
+        <item>@string/p_i_not_gc</item>
+        <item>@string/p_i_not_gc_folder</item>
+        <item>@string/p_i_no_boot</item>
+        <item>@string/p_i_image</item>
+        <item>@string/p_i_folder</item>
+        <item>@string/p_i_dol</item>
+        <item>@string/p_i_header_says</item>
+        <item>@string/p_i_region</item>
+        <item>@string/p_i_report</item>
+        <item>@string/p_i_exact</item>
+        <item>@string/p_r_na</item>
+        <item>@string/p_r_eu_au</item>
+        <item>@string/p_r_jp</item>
+        <item>@string/p_r_kr</item>
+        <item>@string/p_r_de</item>
+        <item>@string/p_r_fr</item>
+        <item>@string/p_r_es</item>
+        <item>@string/p_r_it</item>
+        <item>@string/p_r_au</item>
+        <item>@string/p_r_eu</item>
+        <item>@string/p_r_other</item>
+        <item>@string/p_d_short</item>
+        <item>@string/p_d_short_run</item>
+        <item>@string/p_d_short_chunk</item>
+        <item>@string/p_d_gcz_short</item>
+        <item>@string/p_d_cant_read</item>
+        <item>@string/p_d_block</item>
+        <item>@string/p_d_data</item>
+        <item>@string/p_d_zip_none</item>
+        <item>@string/p_d_zip_many</item>
+        <item>@string/p_d_zip_password</item>
+        <item>@string/p_d_zip_method</item>
+        <item>@string/p_d_zip_parts</item>
+        <item>@string/p_d_zip_dir</item>
+        <item>@string/p_d_zip_nodir</item>
+        <item>@string/p_d_zip_outside</item>
+        <item>@string/p_d_zip_bad</item>
     </string-array>
 </resources>

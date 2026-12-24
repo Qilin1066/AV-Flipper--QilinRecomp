@@ -79,13 +79,19 @@ bool HostRam::save(std::unique_lock<std::mutex>& lock) {
     const bool ok = qilin::rt::write_file_atomically(file_, {reinterpret_cast<const char*>(copy.data()), copy.size()}, &ec);
     if (!ok) qilin::rt::log("arcade memory: %s couldn't be saved (%s)", file_.filename().string().c_str(), ec.message().c_str());
     lock.lock();
-    if (ok) saved_ = now;
+    if (ok) saved_ = now, failing_ = false;
+    else if (!std::exchange(failing_, true)) tell_ = true;
     return ok;
 }
 
 bool HostRam::flush() {
     std::unique_lock lock(mutex_);
     return save(lock) && saved_ == changes_;
+}
+
+bool HostRam::take_unsaved() {
+    const std::scoped_lock lock(mutex_);
+    return std::exchange(tell_, false);
 }
 
 void HostRam::run() {

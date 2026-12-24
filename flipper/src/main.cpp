@@ -37,6 +37,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "background.hpp"
 #include "boot.hpp"
 #include "qilin/disc/disc.hpp"
 #include "audio.hpp"
@@ -1054,6 +1055,7 @@ int main(int argc, char** argv) {
     std::vector<std::chrono::steady_clock::time_point> losses;
     uint32_t drawing_again_at = 0;  // the retrace it went on at
     const bool windowed = display && display->sdl_window();
+    const auto drop_frames = [] { while (auto f = avf::gx::next_frame(0)) avf::gx::frame_dropped(*f), avf::gx::recycle_frame(std::move(f)); };
     const auto draw_again = [&](const char* call) {
         const auto now = std::chrono::steady_clock::now();
         std::erase_if(losses, [now](auto t) { return now - t > std::chrono::minutes(2); });
@@ -1064,7 +1066,6 @@ int main(int argc, char** argv) {
         qilin::host::throw_lost(false);  // (no second one is caught while what is left of the first is cleared)
         avf::gx::set_rendering(false);   // the game's frames are dropped, so nothing of it waits here
         waiting_frame.reset(), first_held = false;
-        const auto drop_frames = [] { while (auto f = avf::gx::next_frame(0)) avf::gx::frame_dropped(*f), avf::gx::recycle_frame(std::move(f)); };
         if (menu && menu->is_open()) menu->close_now();
         const auto pass_until = [&](std::chrono::seconds most, const auto& done) {
             const auto end = std::chrono::steady_clock::now() + most;
@@ -1083,6 +1084,7 @@ int main(int argc, char** argv) {
         drop_frames();
         remember_window_size();  // (the window made again as large; saved with the settings as ever)
         pipelines_of = nullptr;  // (its pipelines stay as last saved: the driver that lost them isn't asked for more)
+        if (menu) menu->restart_if_waiting();  // (the player asked for one: the program started next has a device of its own)
         menu.reset();
         renderer.reset();
         display.reset();
@@ -1123,8 +1125,18 @@ int main(int argc, char** argv) {
     double lose_at = rt::env_finite_real("AVF_TEST_DEVICE_LOST").value_or(-1.0);
     if (display) qilin::host::throw_lost(true);
 #if defined(QILIN_IOS) || defined(QILIN_ANDROID)
-    bool parked_for_background = false;  // the app in the background: the game parked, its sound paused
+    avf::Background background;  // the app in the background: the game's sound paused, and the game parked
 #endif
+    // Nothing is held for the game, every controller still plugged in (it mustn't see them go).
+    const auto let_go_controls = [&] {
+        avf::g_reset_button.store(false, std::memory_order_relaxed);
+        for (unsigned p = 0; p < avf::kPlayers; ++p) {
+            avf::GcPad rest = avf::gc_pad(int(p));
+            rest = avf::GcPad{rest.connected, 0, 0, 0, 0, 0, 0, 0};
+            avf::set_gc_pad(int(p), rest);
+        }
+        if (arcade) avf::set_cabinet({});
+    };
     for (;;) try {
         g_main_passes.fetch_add(1, std::memory_order_relaxed);
         main_doing("the window's events, input and settings");
@@ -1162,30 +1174,59 @@ int main(int argc, char** argv) {
         }
         if (quit_by) leave("");  // (gone once the save is)
 #if defined(QILIN_IOS) || defined(QILIN_ANDROID)
-        // The app in the background (the display saw it at its poll): the
-        // game parks at its next retrace with its time stopped (os.hpp), its
-        // sound pauses and nothing is drawn (the system allows no GPU work
-        // there); nothing extra is saved. In front again, it goes on where it
-        // was (the display makes its images again at the next present). The
-        // settings menu, if open, keeps its own pause.
-        if (display && display->in_background()) {
-            if (!parked_for_background) {
-                parked_for_background = true;
+        // The app in the background (the display saw it at its poll): its sound
+        // pauses, nothing is drawn (the system allows no GPU work there), and the
+        // game parks at its next retrace with its time stopped (os.hpp), once a
+        // save under way is done (background.hpp). In front again, it goes on
+        // where it was (the display makes its images again at the next present).
+        // The settings menu, if open, keeps its own pause.
+        if (display) {
+            const avf::Background::Act act = background.look({display->in_background(), avf::card_saving(kCardQuietNs), avf::game_parked(), SDL_GetTicks()});
+            if (act.enter) {
+#if defined(QILIN_IOS)
+                qilin::host::ios::background_time(true);
+#endif
                 // The menu's changes saved now: the system may end an app in the background without
                 // a word, and they were saved only as the menu closed.
                 if (menu && menu->is_open()) menu->save_now();
-                avf::request_background_pause(true);
                 if (audio) audio->set_paused(true);
                 display->rumble_off();
                 display->wheel_force_off();
             }
-            SDL_Delay(50);  // the system suspends the app meanwhile: this only runs on the way in and out
-            continue;
-        }
-        if (parked_for_background) {
-            parked_for_background = false;
-            avf::request_background_pause(false);
-            if (audio) audio->set_paused(false);
+            if (act.go_on) {
+                rt::log("the app is in the background while the game is saving: it finishes first");
+                avf::gx::set_rendering(false);  // (its frames go nowhere, and it waits for none)
+                if (waiting_frame) avf::gx::frame_dropped(*waiting_frame), avf::gx::recycle_frame(std::move(waiting_frame));
+                first_held = false;
+                let_go_controls();  // (what was held as the app was left would be held till the save's end)
+#if defined(QILIN_ANDROID)
+                avf::android_touch::update_ui(menu && menu->is_active(), true);
+#endif
+            }
+            if (act.park) avf::request_background_pause(true);
+            if (act.finish) {
+                if (const unsigned made = avf::card_finish_now()) rt::log("in the background: %u memory card change%s under way made", made, made == 1 ? "" : "s");
+                if (arcade && !avf::triforce::save_now()) rt::log("in the background: the cabinet's memories or card couldn't all be saved");
+            }
+#if defined(QILIN_IOS)
+            if (act.over || act.back) qilin::host::ios::background_time(false);
+#endif
+            if (act.back) {
+                avf::request_background_pause(false);
+                if (audio) audio->set_paused(false);
+                if (act.dropped && renderer) {
+                    // The frames dropped had textures new to them: all are handed over again.
+                    renderer->forget_textures();
+                    avf::gx::set_rendering(true);
+                    avf::gx::textures_lost();  // (after it: draw_again)
+                    arrived_ns = next_present_ns = 0, vi_pending = newest_foretold = false;
+                }
+            }
+            if (display->in_background()) {
+                if (background.going_on()) drop_frames();  // (those queued before, one of which the game may wait for)
+                SDL_Delay(background.going_on() ? 5 : 50);  // the system suspends the app meanwhile: this only runs on the way in and out
+                continue;
+            }
         }
 #endif
         // Full screen as last left (F11, Alt+Enter), kept for the next start.
@@ -1208,6 +1249,8 @@ int main(int argc, char** argv) {
             if (const std::string problem = avf::take_card_problem(); !problem.empty()) menu->notify(problem);
             if (arcade && avf::triforce::take_card_unsaved())
                 menu->notify("The licence card couldn't be saved (a full disk?). It is kept while the game runs, and tried again as it closes.");
+            if (arcade && avf::triforce::take_memory_unsaved())
+                menu->notify("F-Zero AX's rankings or machine settings couldn't be saved (a full disk?). They are kept while the game runs, and tried again as it closes.");
             // The disc image couldn't be read (dvd.cpp): which, and how to check it. The game's own message
             // stays until the program is closed, so this does too, near enough.
             // (Music that couldn't be read is said for a while only: the game goes on.)
@@ -1219,14 +1262,7 @@ int main(int argc, char** argv) {
             if (menu->is_open()) {  // the game is parked: the last picture, with the menu over it
                 wait_control_release = true;
                 analog_waiting = false;
-                avf::g_reset_button.store(false, std::memory_order_relaxed);
-                // Every controller at rest (and still plugged in: the game mustn't see them go).
-                for (unsigned p = 0; p < avf::kPlayers; ++p) {
-                    avf::GcPad rest = avf::gc_pad(int(p));
-                    rest = avf::GcPad{rest.connected, 0, 0, 0, 0, 0, 0, 0};
-                    avf::set_gc_pad(int(p), rest);
-                }
-                if (arcade) avf::set_cabinet({});
+                let_go_controls();
                 display->rumble_off();
                 display->wheel_force_off();
                 display->present_again();
@@ -1851,7 +1887,8 @@ int main(int argc, char** argv) {
     name_program();
     g_ios_log = qilin::host::ios::start();
     avf::choose_menu_language(0);  // (until the settings are read)
-    qilin::rt::on_fatal([](const char* message) { qilin::host::ios::show_fatal(avf::text::say(message).c_str()); });  // nobody sees the log: the message is shown too
+    qilin::host::ios::set_words(avf::text::say);
+    qilin::rt::on_fatal([](const char* message) { qilin::host::ios::show_fatal(message); });  // nobody sees the log: the message is shown too
     g_disc = disc_in_documents();
     if (qilin::host::ios::self_test()) {
         // What the game needs of the system before its window: the guest's

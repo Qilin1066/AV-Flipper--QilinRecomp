@@ -108,6 +108,8 @@ F3: frame times. F9: capture frames for a bug report. Alt+Enter or F11:
 full screen. F12: a picture of the game (screenshots, beside its saves).
 The menu's Game page has buttons for both. It lists the saves on both memory
 cards and exports, imports or deletes them.
+Motion control, steering wheels, saves, and what to try when something goes
+wrong: https://github.com/@REPO@/blob/main/docs/playing.md
 If a game says the disc can't be read, kit\qilin-disc.exe verify
 "<your disc>" in a terminal opened here says whether the image is damaged.
 

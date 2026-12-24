@@ -15,6 +15,8 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <string>
+#include <string_view>
 
 namespace qilin::host::ios {
 
@@ -34,6 +36,10 @@ bool self_test();
 // Hatcher. The disc image goes there.
 std::filesystem::path documents();
 
+// What says the messages below in the player's language (a whole English one in, the shown one out);
+// the log keeps the English. Without it they are shown in English.
+void set_words(std::string (*say)(std::string_view));
+
 // A message with one button, waited for. In the self test: logged only.
 void tell(const char* title, const char* text);
 // A message with two buttons: true for `yes`. In the self test: logged, false.
@@ -41,6 +47,12 @@ bool ask(const char* title, const char* text, const char* yes, const char* no);
 // For rt::on_fatal and the host's die(): what stopped the game, shown before
 // the app ends (nobody sees an app's stderr).
 void show_fatal(const char* message);
+
+// Asks the system for time to finish something as the app leaves the front (UIKit's background task;
+// without it the app is suspended shortly after), and gives it back (`on` false), as soon as it can: UIKit
+// ends an app that keeps it past the time it has. Asked for as the app stops being the active one, which
+// is before it is in the background: UIKit grants it a little later. Main thread.
+void background_time(bool on);
 
 // The main thread's stack is 1 MB on iOS (the desktops give it 8 or 16 MB):
 // runs body(arg) on a stack of `bytes` of its own, still on the main thread

@@ -1,0 +1,152 @@
+# Playing: a guide
+
+For players of Super Monkey Ball, Super Monkey Ball 2, F-Zero GX and F-Zero AX. Nothing here needs any programming, except that for now there is no download: see [the README](../README.md#building) for making the games from your own discs.
+
+**First of all: nobody has played these games by hand yet.** They run and play in scripted tests on Windows. What nobody has tried is listed at [the end](#what-nobody-has-tried); please say what you find.
+
+## Starting a game
+
+You need your own copy of the game in the release this project knows: see [Your disc](../README.md#your-disc) for the four discs and the kinds of file. Another region or revision is refused with a message that names it.
+
+| With | Do this |
+|---|---|
+| your own build | start the program with your disc: `supermonkeyball <your disc>`, or `supermonkeyball2`, `fzerogx`, `fzeroax` |
+| Windows, from the source | the `Play <game>.bat` files |
+| Linux or macOS, from the source | `./avf.sh smb --disc <your disc>` (or `smb2`, `gx`, `ax`) |
+| a download, once there is one | its window lists the four games. Choose your disc, wait for that game's build (once, a few minutes), click Play. Its own README has the details |
+| Android, once there is an app | [the Android guide](../tools/player-kit/android/README.txt) |
+
+You need a graphics driver with Vulkan 1.3. A first start can show "Starting..." for a while. The four games keep their settings and saves apart.
+
+## The settings menu
+
+**F1** or **Esc**, or **Back + Start** together on a controller, or the **Settings** button on a phone. The game pauses. The menu has three pages, Controls, Display and Game, and speaks English, German, French, Spanish and Italian (Game page, Language).
+
+| Key | Does |
+|---|---|
+| F3 | shows how long each picture takes |
+| F9 | saves a bug report |
+| F11, Alt+Enter | full screen |
+| F12 | saves a picture of the game |
+
+## Keys and controllers
+
+These are the defaults. The Controls page changes them: click Add beside a control and press what you want for it. "Back to the defaults" undoes it all for that player.
+
+| GameCube | Xbox controller | Keyboard (player 1) |
+|---|---|---|
+| A | A (bottom) | X |
+| B | X (left) | Z |
+| X | B (right) | C |
+| Y | Y (top) | S |
+| Z | RB or LB | D |
+| L, R | LT, RT | A, Space |
+| Start | Start | Enter |
+| Stick | left stick | arrows |
+| C-stick | right stick | I K J L (up, down, left, right) |
+| D-pad | D-pad | T G F H (up, down, left, right) |
+
+A PlayStation controller's buttons are the Xbox ones in the same places. On a Switch controller, A, B, X and Y are the GameCube's buttons of the same letter. The keys are named by their place on a US keyboard; the menu shows what yours calls them.
+
+Up to four controllers play. Each takes the next port when a button on it is first pressed; the Controls page can give a port to one controller instead.
+
+**F-Zero AX** is an arcade game with controls of its own, and these are fixed. Put in a coin first, then press Start:
+
+| F-Zero AX | Xbox controller | Keyboard |
+|---|---|---|
+| Coin | Back | 5 |
+| Start | Start | Enter |
+| Steer, tilt | left stick | arrows |
+| Accelerate, brake | RT, LT | X, Z |
+| Paddles | LB, RB | A, S |
+| Boost, confirm | A (bottom) | Space |
+| Licence card in or out | Y (top) | C |
+| Camera views | D-pad | 1 2 3 4 |
+
+At its first start it asks for the ends of the wheel and pedals: steer all the way left and right, tilt all the way up and down, press the accelerator and the brake fully, then Start. Coins, licence cards and the test menu: [F-Zero AX, Playing](triforce.md#playing).
+
+## Motion control (both Super Monkey Balls)
+
+Off until you switch it on: Controls page, "Tilt the stage by tilting the controller". It is for controllers with motion sensors (DualSense, DualShock 4, Switch controllers) and for a phone itself.
+
+1. Hold the controller as you like to play and press "Set level".
+2. If the stage tilts too little or too much, change "Tilt strength". If it tilts the wrong way, use the two Invert boxes.
+3. "Set level (while playing)" can be put on a key or button.
+
+The stick still works, and wins while you push it. The menus need the stick or the D-pad.
+
+## Steering wheels (both F-Zeros)
+
+A wheel that your system takes for a controller is listed under Controllers and played as one. Any other shows up under "Steering wheel and pedals" on the Controls page. Click Set beside Steering, Accelerator and Brake, and turn or press what it asks for. "Steering range" is how far you have to turn for full lock.
+
+- **F-Zero GX:** the wheel's buttons are assigned in the controls table below it, and you can choose what each pedal presses.
+- **F-Zero AX:** the cabinet's buttons (paddles, boost, views, coin, card) have a table of their own there. After setting up a wheel, do the adjustment of its ends again from the game's test menu.
+
+**Force feedback** is for F-Zero AX only, on a wheel set up this way, and off until you switch it on beside the wheel's settings. **It has never been tried with a real wheel, and nobody knows yet which way it pushes.** Leave "Force strength" low at first, keep your hands clear of the spokes, and use "Reverse the force" if the wheel is pushed the wrong way.
+
+## Saves and memory cards
+
+The games save as they did on the console, to memory cards that are folders on your disk. On the Game page, "Memory cards" lists the saves on both cards. There you can
+
+- **export** a save to a `.gci` file,
+- **import** a `.gci`, `.gcs` or `.sav` file,
+- **delete** a save,
+- put card B in or take it out.
+
+The game reads its save when it starts, so the menu offers a restart after an import. Before a save changes, the old one is kept: "Previous saves" on the same page has the last five of each and brings one back. F-Zero AX keeps its licence cards as files too ([how](triforce.md#playing)).
+
+Everything of one game is in one folder, `<game>` being `supermonkeyball`, `supermonkeyball2`, `fzerogx` or `fzeroax`. The end of the Game page shows the exact place:
+
+| System | Folder |
+|---|---|
+| Windows | `%LOCALAPPDATA%\qilin\<game>` |
+| Linux | `~/.local/share/qilin/<game>` |
+| macOS | `~/Library/Application Support/qilin/<game>` |
+| iPad | the Files app: On My iPad, the game's name, qilin, `<game>` |
+| Android | inside the app. Uninstalling it deletes the saves: export them first |
+
+To back up, close the game and copy the folder.
+
+## The picture
+
+All on the Display page. Changes show at once, except where the menu says "from the next start"; the render resolution shows when you close the menu. "Original" switches to the console's own picture and back, to compare.
+
+| For | Change |
+|---|---|
+| a sharper picture | Render resolution. Auto follows your window; each step costs much more GPU work |
+| smooth edges | Anti-aliasing (MSAA) or SMAA |
+| a wide screen | Aspect ratio, and HUD for where the displays sit |
+| smoother motion on a fast display | Frame rate: pictures are drawn between the game's own 60. It adds one frame (17 ms) of delay |
+| less delay | Frame rate 60, Vsync off (the picture may tear) |
+| an old television's look | CRT television |
+| a slow computer or phone | Render resolution 1x, Frame rate 60, everything under Enhancements off |
+
+## When something goes wrong
+
+| What you see | Try this |
+|---|---|
+| It says the disc is another game, region or revision | Only [these four discs](../README.md#your-disc) work |
+| It says the disc can't be read | The image may be damaged: `qilin-disc verify <your disc>` reads all of it and says so. If it is, make the image from your disc again. If the file is on a network or sleeping drive, wait and try again |
+| It says there is no Vulkan 1.3, or doesn't start | Update the graphics driver |
+| "The graphics driver stopped" | The game goes on by itself. If it keeps happening, update the driver or lower the render resolution |
+| It is slow, or the sound has gaps | Lower the render resolution, set Frame rate to 60, close other programs, raise "Sound latency" (Game page) |
+| No sound | Look at Volume and Sound device (Game page) |
+| A button does nothing, or a controller plays the wrong player | Controls page: see what is assigned and which controller has which port |
+| Lines of the settings file "didn't read" | Those settings are back at their defaults, the rest is kept. The old file is beside it, ending in `.bad` |
+| A save is gone or broken | Game page, "Previous saves" |
+| The settings are in a mess | Close the game, move `<game>.ini` out of the folder above and start again |
+
+**Reporting a problem:** press F9, or "Save a bug report" on the Game page, when you see it. The report has pictures, your settings and the log. If the game closed, send `<game>.log` from its folder (`<game>.old.log` is the run before). Say which game, what you were doing, your system and your graphics card. Never send the disc image or anything from it.
+
+## What nobody has tried
+
+- Playing any of the games by hand, from start to end, or listening to them.
+- Real controllers of any make. The tests use made-up ones, for motion control and steering wheels too.
+- Force feedback on a real steering wheel.
+- Any game on Android, a phone's touch controls or its motion sensors.
+- Any game on Linux, a Mac or an iPad.
+- A graphics driver that really stops; the recovery was tried with a simulated stop.
+- F-Zero AX with linked cabinets. They aren't supported.
+- The German, French, Spanish and Italian texts: machine translations that no native speaker has read.
+
+How far each game has got in the tests is in the README's [Status](../README.md#status).

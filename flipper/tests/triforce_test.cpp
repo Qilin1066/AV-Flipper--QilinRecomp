@@ -407,6 +407,20 @@ void test_card_file(const fs::path& folder) {
     fs::remove_all(file);
     fs::rename(folder / "older.bin", file);
     check(flush() && file_bytes(file) == after, "card file: and saved once it can be, over the older one");
+
+    // The app sent to the background with the card in the reader: saved, and still in it.
+    press();
+    job(0x33, {0x32, 0x31, 0x36});
+    track.assign({0x30, 0x31, 0x30});
+    track.insert(track.end(), kTrackBytes, 0x3C);
+    job(0x53, track);
+    check(file_bytes(file) == after && save_now(), "card file: a card being used is saved in mid-game");
+    const std::string meanwhile = file_bytes(file);
+    check(meanwhile.find(std::string(kTrackBytes, '\x3C')) != std::string::npos, "card file: as it is by then");
+    job(0x80, {});
+    send({});
+    press();
+    check(file_bytes(file) == meanwhile && !fs::exists(folder / "licence-card-1.bin"), "card file: and is given back as ever");
 }
 
 void test_ram(const fs::path& folder) {
@@ -424,6 +438,19 @@ void test_ram(const fs::path& folder) {
     qilin::rt::g_refuse_threads = 1;
     const std::string why = unsaved.open(folder / "unsaved.bin", 64);
     check(why.starts_with("there is no thread to save it with") && !unsaved.opened(), "memory: without a thread to save it, that is said");
+    {   // a folder in the file's place stands for a full disk
+        HostRam failing;
+        check(failing.open(folder / "failing.bin", 16).empty() && !failing.take_unsaved(), "memory: nothing unsaved yet");
+        fs::create_directories(folder / "failing.bin" / "in the way");
+        check(failing.write(0, "a", 1) && !failing.flush() && !failing.flush() && failing.take_unsaved() && !failing.take_unsaved(),
+              "memory: one that can't be saved is told of, once");
+        fs::remove_all(folder / "failing.bin");
+        check(failing.flush() && !failing.take_unsaved(), "memory: and saved once it can be");
+        fs::remove(folder / "failing.bin");
+        fs::create_directories(folder / "failing.bin" / "in the way");
+        check(failing.write(0, "b", 1) && !failing.flush() && failing.take_unsaved(), "memory: a later failure is told of again");
+        fs::remove_all(folder / "failing.bin");
+    }
     HostRam other;
     check(!other.open(file, 32).empty() && !other.opened() && fs::file_size(file) == 64, "memory: a file of another size is left alone");
 }

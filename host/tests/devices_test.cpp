@@ -206,7 +206,16 @@ int main() {
         const SDL_JoystickID one = SDL_AttachVirtualJoystick(&desc), two = SDL_AttachVirtualJoystick(&other);
         host::Joysticks wheels(host::controller_key, open_made_up);
         wheels.open(one), wheels.open(two);
+        const SDL_JoystickID twin = SDL_AttachVirtualJoystick(&desc);
+        wheels.open(twin);
+        const auto three = wheels.list();
+        check(three.size() == 3 && three[0].name == "Virtual wheel #1 (1)" && three[1].name == "Virtual wheel #2" && three[2].name == "Virtual wheel #1 (2)" &&
+                  three[0].key != three[2].key,
+              "two of one name have a number each");
+        wheels.close(twin);
+        SDL_DetachVirtualJoystick(twin);
         const auto all = wheels.list();
+        check(all.size() == 2 && all[0].name == "Virtual wheel #1", "and alone again, none");
         check(all.size() == 2 && !wheels.takes_force(all[0].key), "SDL says such a wheel takes no force");
         if (all.size() == 2) {
             const auto ask = [&](const std::string& key) { wheels.force(SDL_GetTicks(), key, 1.0f, 100, false); };

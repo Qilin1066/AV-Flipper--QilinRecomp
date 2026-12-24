@@ -119,6 +119,8 @@ Nothing about the sound device stops the game (`host/src/audio.cpp`). With no de
 
 On iPadOS and iOS (`QILIN_IOS`, only the iOS kit) the same runtime runs as an app: the disc image comes from the app's Documents, MoltenVK is linked in statically, and the main loop runs on a 16 MB stack of its own (`host/src/ios.cpp`). On Android (`QILIN_ANDROID`) the kit builds the lifted code on the phone or on a PC. These sides came with the seed. They have not been run with any of these four games.
 
+An app sent to the background stops drawing, sound and input at once, and its game parks at the next retrace. If the game is in the middle of a save, it goes on without a picture until the save is done, three seconds at most, and parks then; a card write still under way is made whole, and F-Zero AX's files are written. When that happens is decided in `flipper/src/background.hpp`, which is tested on a PC. What `main.cpp` does with it, and the time asked of iPadOS for it (`background_time` in `host/src/ios.cpp`), has not been tried on a device.
+
 The shaders are committed as SPIR-V word arrays (`flipper/src/shaders.inc`, `host/src/shaders.inc`, `host/src/post_shaders.inc`), so building needs no shader compiler. After changing a shader, `python tools/build_shaders.py` rebuilds them from the GLSL beside them (`--only flipper/src/shaders.inc` for one file); it needs glslang 15.1.0, the version that compiled the committed SPIR-V (on the PATH, named by `--compiler`, or built with `-DQILIN_SHADER_COMPILER=ON`, target `qilin_shader_compiler`). `--check` (CI) fails when a header's recorded hash of its sources no longer matches them.
 
 ## FSR 3

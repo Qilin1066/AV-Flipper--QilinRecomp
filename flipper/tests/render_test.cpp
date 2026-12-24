@@ -5469,6 +5469,43 @@ int blend_states(host::Gpu& gpu) {
         Gx g;
         scene(g, 24);
         check(t.finish(g, false) == beside, "a renderer made after a lost device draws the same, the blending set the device's own way");
+
+        // Frames dropped for a while, as main.cpp does for an app in the background: with new textures, and one
+        // released that was made in them. The renderer lets its textures go and gets them all again.
+        const auto textured = [&](uint32_t from, unsigned n) {
+            g.color_from(8, 4);
+            for (unsigned i = 0; i < n; ++i) {
+                g.texture(from + i * 32, 8, 4, 1);
+                quad(g, float(i % 6) * 100, float(i / 6) * 110, float(i % 6) * 100 + 90, float(i / 6) * 110 + 100, -0.5f, 0, 0, 0, true);
+            }
+            g.no_texture(), g.color_from(10, 5);
+        };
+        constexpr uint32_t kFirst = 0x00680000u, kLater = 0x00690000u;
+        for (unsigned i = 0; i < 24; ++i) i8_texture(kFirst + i * 32, uint8_t(20 + i)), i8_texture(kLater + i * 32, uint8_t(200 - i));
+        g.setup();  // (the scene's last blend state put back)
+        g.clear(), textured(kFirst, 24);
+        const auto first = t.finish(g);
+        check(near(at(first, 45, 50), 20, 20, 20) && near(at(first, 145, 50), 21, 21, 21), "textures drawn before frames are dropped: " + rgb(at(first, 45, 50)));
+        gx::set_rendering(false);
+        textured(kLater, 24);
+        gx::record_copy(g.regs(), 1u << 14);
+        for (unsigned i = 0; i < 24; ++i) i8_texture(kLater + i * 32, uint8_t(100 + i));  // (made again: those before are released)
+        textured(kLater, 24);
+        gx::record_copy(g.regs(), 1u << 14);
+        check(!gx::next_frame(0), "with rendering off the frames go nowhere");
+        t.renderer.forget_textures();
+        gx::set_rendering(true);
+        gx::textures_lost();
+        gx::record_copy(g.regs(), 1u << 14);
+        while (auto f = gx::next_frame(0)) {
+            check(f->textures_age != gx::textures_age(), "the frame in the making as it is switched on again has the old textures");
+            gx::frame_dropped(*f), gx::recycle_frame(std::move(f));
+        }
+        g.clear(), textured(kFirst, 24);
+        check(t.finish(g) == first, "after frames dropped for a while, the textures of before are drawn as they were");
+        textured(kLater, 24);
+        const auto later = t.finish(g);
+        check(near(at(later, 45, 50), 100, 100, 100) && near(at(later, 145, 50), 101, 101, 101), "and those of the frames dropped as they are now: " + rgb(at(later, 45, 50)) + ", " + rgb(at(later, 145, 50)));
     }
     no_renderer_waits();
     // States known before (games/blend_states.hpp): built from the start, without a draw's asking. Each of

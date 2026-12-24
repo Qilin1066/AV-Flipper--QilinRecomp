@@ -530,6 +530,13 @@ void test_hud() {
         scene("a notice between gauges", hud::Place::edges, aspect,
               [&](Gx& g) { g.quad(10, 322, 86, 396), word(g, 96, 548), g.quad(556, 250, 600, 420); },
               {{0, 0, "the gauge at the left"}, {1, 320, "the notice's first letter"}, {7, 320, "its last"}, {8, 640, "the gauge at the right"}}, 9);
+        // Over two lines of small letters, one below the other: each is a line still.
+        scene("a notice over two small lines", hud::Place::edges, aspect,
+              [&](Gx& g) {
+                  word(g, 96, 548);
+                  for (int i = 0; i < 4; ++i) g.quad(float(200 + 14 * i), 331, float(212 + 14 * i), 348), g.quad(float(207 + 14 * i), 360, float(219 + 14 * i), 377);
+              },
+              {{0, 320, "the notice"}, {7, 320, "the upper line's first letter"}, {8, 320, "the lower line's"}, {13, 320, "the upper line's last"}, {14, 320, "the lower line's"}}, 15);
         // A small text whose first and last letters are of another height than most.
         scene("a line of a small text", hud::Place::edges, aspect,
               [](Gx& g) {
@@ -581,6 +588,13 @@ void test_hud() {
                {13, 480, "the other's"}, {19, 480, "its last letter"}}, 20);
         scene("the quarters without it", hud::Place::edges, aspect, [&](Gx& g) { quarters(g, false); },
               {{2, 0, "a name"}, {3, 160, "its score"}, {4, 320, "the other's name"}, {5, 480, "his score"}}, 6);
+        // Three players: only the lower half is split. Two words in one draw are the upper one's, and stay one.
+        scene("two words over a split below", hud::Place::edges, aspect,
+              [](Gx& g) {
+                  g.scissor(321, 241, 319, 239), g.quad(600, 441, 630, 461);
+                  g.scissor(0, 0, 640, 480), g.quad(150, 30, 250, 50), g.quad(390, 30, 490, 50, false);
+              },
+              {{1, 320, "the upper player's words"}}, 2);
         scene("a notice across the split", hud::Place::edges, aspect,
               [&](Gx& g) {
                   quarters(g, false);

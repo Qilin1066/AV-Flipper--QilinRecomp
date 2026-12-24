@@ -344,9 +344,9 @@ void extent(const gx::Frame& f, const gx::Draw& d, const gx::State& s, float lo[
 
 // (set_own_places) A flat draw whose triangles, in their order, lie in places far apart is made a draw
 // for each: pieces drawn one after the other with one picture are one draw (recorder.cpp joins them),
-// a ball beside a score and the same ball in a notice below. On a screen split down its middle (`split`)
-// also one with a word in each half, farther apart than two letters of a line are.
-void part_draws(gx::Frame& f, bool split) {
+// a ball beside a score and the same ball in a notice below. Where the screen is split down its middle
+// (`split`: the views at the right) also one with a word in each half, farther apart than two letters of a line are.
+void part_draws(gx::Frame& f, const std::vector<Box>& split) {
     constexpr float kFar = 0.25f;           // of the view, either way: between the pieces
     constexpr uint32_t kMost = 6 * 64;      // indices: a longer draw is a picture of its own
     thread_local gx::State s;
@@ -370,8 +370,13 @@ void part_draws(gx::Frame& f, bool split) {
             extent(f, one, s, tlo, thi);
             const auto apart = [&](unsigned a) { return std::max(tlo[a], lo[a]) - std::min(thi[a], hi[a]) > 2 * kFar; };  // (clip space is 2 across)
             const float high = std::max(hi[1], thi[1]) - std::min(lo[1], tlo[1]);
-            const bool halves = split && std::max(tlo[0], lo[0]) >= 0 && std::min(thi[0], hi[0]) <= 0 &&
-                                (std::max(tlo[0], lo[0]) - std::min(thi[0], hi[0])) * std::fabs(one.viewport[2]) > 1.5f * high * std::fabs(one.viewport[3]);
+            const auto split_there = [&] {  // (with three players, only the lower half of the screen is)
+                const float flip = s.pixel_center[1] < 0 ? 1.0f : -1.0f, middle = 0.5f * (std::max(hi[1], thi[1]) + std::min(lo[1], tlo[1]));
+                const float y = one.viewport[1] + (1 - flip * middle) * 0.5f * one.viewport[3];
+                return std::any_of(split.begin(), split.end(), [&](const Box& b) { return b.y0 <= y && y <= b.y1; });
+            };
+            const bool halves = !split.empty() && std::max(tlo[0], lo[0]) >= 0 && std::min(thi[0], hi[0]) <= 0 &&
+                                (std::max(tlo[0], lo[0]) - std::min(thi[0], hi[0])) * std::fabs(one.viewport[2]) > 1.5f * high * std::fabs(one.viewport[3]) && split_there();
             if (i > 0 && hi[0] >= lo[0] && thi[0] >= tlo[0] && (apart(0) || apart(1) || halves)) {
                 // The rest becomes the next packet, looked at in its turn.
                 gx::Draw rest = f.draws[at];
@@ -413,10 +418,15 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
     if (own_places && p == Place::edges) {
         float width, height;
         frame_size(f, width, height);
-        part_draws(f, g_panes.load(std::memory_order_relaxed) && std::any_of(f.draws.begin(), f.draws.end(), [&](const gx::Draw& d) {
-                       const Box b = cut(viewport_of(d), d);
-                       return is_port(d) && std::fabs(b.x0 - 0.5f * width) <= 0.02f * width && b.x1 >= 0.98f * width;
-                   }));
+        thread_local std::vector<Box> split;
+        split.clear();
+        if (g_panes.load(std::memory_order_relaxed))
+            for (const gx::Draw& d : f.draws) {
+                const Box b = cut(viewport_of(d), d);
+                if (!is_port(d) || !(std::fabs(b.x0 - 0.5f * width) <= 0.02f * width) || !(b.x1 >= 0.98f * width)) continue;
+                if (std::none_of(split.begin(), split.end(), [&](const Box& q) { return q.y0 == b.y0 && q.y1 == b.y1; })) split.push_back(b);
+            }
+        part_draws(f, split);
     }
 
     float frame_width, frame_height;
@@ -679,8 +689,13 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
                 std::sort(under.begin(), under.end(), [&](uint32_t l, uint32_t r) { return flats[l].x0 < flats[r].x0; });
                 for (size_t n = 0; n < under.size(); ++n) {
                     const Flat& q = flats[under[n]];
-                    const bool goes_on = n && q.x0 - flats[under[n - 1]].x1 <= 2.0f * (q.y1 - q.y0) && std::min(q.y1, flats[under[n - 1]].y1) > std::max(q.y0, flats[under[n - 1]].y0);
-                    part[under[n]] = goes_on ? part[under[n - 1]] : under[n];
+                    part[under[n]] = under[n];
+                    for (size_t m = n; m-- > 0;) {  // the one before it on its own line (a name's and a score's may take turns)
+                        const Flat& before = flats[under[m]];
+                        if (std::min(q.y1, before.y1) - std::max(q.y0, before.y0) < 0.5f * std::min(q.y1 - q.y0, before.y1 - before.y0)) continue;
+                        if (q.x0 - before.x1 <= 2.0f * (q.y1 - q.y0)) part[under[n]] = part[under[m]];
+                        break;
+                    }
                 }
             }
             for (const bool at_left : {true, false}) {

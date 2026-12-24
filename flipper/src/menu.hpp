@@ -82,6 +82,11 @@ public:
     bool frame_times_shown() const;
     // Closes the menu, its settings saved, and lets the game run on (a quit waiting for a save to end).
     void close_now() { close(); }
+    // The restart that waits for the game's save, made now if there is one (with the game parked): the
+    // menu is about to go, and the restart was forgotten with it.
+    void restart_if_waiting() {
+        if (restart_by_) restart_now();
+    }
     // The settings as the menu has them saved now, the menu left as it is (the app sent to the
     // background, where the system may end it without another word).
     void save_now() { save(); }

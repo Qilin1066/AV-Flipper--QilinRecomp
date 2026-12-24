@@ -19,7 +19,6 @@
 #include <string_view>
 #include <stdexcept>
 #include <system_error>
-#include <thread>
 #include <ctime>
 
 namespace avf {
@@ -60,15 +59,12 @@ bool plain_path(const fs::path& root, const fs::path& relative) {
 }
 bool copy_flushed(const fs::path& from, const fs::path& to, std::string& error) {
     std::error_code ec;
+    // Held by another program for a moment: waited for, and kept open so that it isn't held again before the
+    // copy. (copy_file's own error can't be told by: the libraries name it differently.) The save that needed
+    // this copy first was refused.
+    FILE* const source = qilin::rt::open_file_waiting(from, "rb");
     fs::copy_file(from, to, fs::copy_options::none, ec);
-#if defined(_WIN32)
-    // Held by another program for a moment (ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION): waited for, as
-    // rename_file does. The save that needed this copy first was refused.
-    for (int tries = 0; tries < 100 && ec.category() == std::system_category() && (ec.value() == 32 || ec.value() == 33); ++tries) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        fs::copy_file(from, to, fs::copy_options::none, ec);
-    }
-#endif
+    if (source) std::fclose(source);
     if (ec) { const auto reason = ec; fs::remove(to, ec); return fail(error, "cannot copy save", reason); }
     // The copy is this program's to flush, whatever the save's own permissions: a read-only save (or
     // backup) was copied read-only and couldn't be opened to flush, so it could be neither kept (nor

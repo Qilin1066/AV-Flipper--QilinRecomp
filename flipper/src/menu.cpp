@@ -1213,7 +1213,9 @@ void Menu::wheel_section() {
             } else if (row.axis.device.empty()) {
                 ImGui::TextDisabled("unused");
             } else {
-                const bool there = std::any_of(devices.begin(), devices.end(), [&](const auto& d) { return d.key == row.axis.device; });
+                const auto whose = std::find_if(devices.begin(), devices.end(), [&](const auto& d) { return d.key == row.axis.device; });
+                const bool there = whose != devices.end();
+                if (there && devices.size() > 1) ImGui::TextWrapped("%s", whose->name.c_str());
                 if (there) ImGui::Text("Axis %u: %d%%", row.axis.axis + 1, int(row.at * 100.0f));
                 else ImGui::TextDisabled("Axis %u (disconnected)", row.axis.axis + 1);
             }
@@ -1985,7 +1987,7 @@ void Menu::cards_section() {
         if (!card_present(slot)) {
             ImGui::AlignTextToFramePadding();
             ImGui::Text(slot == 0 ? "Card %c: not in (its folder is missing)." : "Card %c: not in.", letter);
-            ImGui::SameLine();
+            if (slot == 1) beside("Put card B in", button_width());
             if (slot == 1 && button("Put card B in", true)) {
                 std::string error;
                 card_note_ = set_card_inserted(slot, true, error) ? "Card B is in (the game sees it the next time it looks at the slot)." : filled("Card B: {0}", {error});
@@ -2002,7 +2004,7 @@ void Menu::cards_section() {
         const bool open = saves.size() == 1 ? ImGui::TreeNode("card", "Card %c: 1 save, %u of 251 blocks free", letter, free)
                                             : ImGui::TreeNode("card", "Card %c: %u saves, %u of 251 blocks free", letter, unsigned(saves.size()), free);
         if (slot == 1) {
-            ImGui::SameLine();
+            beside("Take card B out", button_width());
             if (button("Take card B out", true)) {
                 std::string error;
                 card_note_ = set_card_inserted(slot, false, error)

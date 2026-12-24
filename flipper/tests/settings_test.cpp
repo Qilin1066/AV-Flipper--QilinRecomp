@@ -14,9 +14,11 @@
 #include <random>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
+#include "menu_text.hpp"
 #include "settings.hpp"
 #include "qilin/host/joystick.hpp"
 #include "qilin/host/pad.hpp"
@@ -65,7 +67,12 @@ bool same(const avf::Settings& a, const avf::Settings& b) {
 std::string error_of(const std::string& text) {
     avf::Settings s;
     std::string e;
-    return avf::parse_settings(text, s, e) ? "" : e;
+    if (avf::parse_settings(text, s, e)) return "";
+    // The player reads it on screen: the menu's phrases must have it (menu_phrases.inc).
+    std::string_view why = e;
+    if (why.starts_with("line ")) why.remove_prefix(why.find(": ") + 2);
+    if (!avf::text::translate_one(avf::text::Language::German, why, 0)) check(false, ("no phrase in menu_phrases.inc for: " + std::string(why)).c_str());
+    return e;
 }
 bool error_has(const std::string& text, const char* part) { return error_of(text).find(part) != std::string::npos; }
 

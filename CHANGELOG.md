@@ -22,6 +22,8 @@ Nothing has been released. All four games run and play in scripted tests on Wind
 - Music that a busy PC interrupted goes on as it should, in all four games: it could stop for good in the Super Monkey Balls and stutter to its end in the F-Zeros.
 - The launcher of the family's other projects as it is now (28): five languages, a read-only folder explained, no cut titles.
 - The settings menu, its notices, the message boxes and the Android app speak English, German, French, Spanish and Italian, in the system's language; the Game page has a setting for the game's menu. They are machine translations that no native speaker has read yet.
+- A player's guide for the four games (`docs/playing.md`): starting, keys and controllers, motion control, wheels, saves, the picture, what to do when something goes wrong, and what nobody has tried.
+- What the Android app says of a disc it can't use, why a line of the settings file didn't read or a save couldn't be kept, and the iPad app's messages are in the five languages too.
 - Memory cards in the settings menu: the saves on each card listed, copied out to a `.gci` file, brought in (`.gci`, `.gcs`, `.sav`) or deleted, and card B put in or taken out while the game runs.
 - The settings menu's Game page saves a screenshot or a bug report by a button, for touch and controllers; on Android each goes where you choose. Neither holds the menu, and neither makes the game wait for the disk.
 - The first build of a game waits less for one large file on a PC with many cores: the C++ is split into files of like size. The Android app keeps what it has compiled, so a build that was stopped goes on from there and an app update compiles only what changed.
@@ -29,7 +31,13 @@ Nothing has been released. All four games run and play in scripted tests on Wind
 - Controllers: back paddles, Share and the touchpad can be assigned; quick taps between two reads count; two controllers of one kind are told apart.
 - The sound follows a change of the Windows volume or of the device's rate, and fades instead of clicking when it is interrupted. A sound device that hangs is no longer gone back to every few seconds, with a silence each time.
 - On Android, the settings menu exports a save to a place you choose and imports one the same way, and names no keys a phone doesn't have.
+- On Android and iPad, a save under way as the app is left is finished first, for three seconds at most, so that it isn't lost if the system then ends the app. Not yet tried on a device.
+- F-Zero AX says so when its rankings or machine settings can't be saved.
+- A restart that waits for the game's save is no longer forgotten when the graphics driver stops meanwhile.
 - The Android app makes its picture's surface again when it comes back from the background, instead of relying on the driver to report the old one lost. Not yet tried on a device.
+- The Android app is 76 MB instead of 108, and its compiler files and each built game take far less room on the phone: debug information was left in them. Its help says how much room a build needs.
+- The Android app looks at the free space before it builds a game: it says how much is needed when there is clearly too little, and asks first when it is close.
+- The Android app asks for the permission to vibrate, which Android grants by itself: a controller's rumble may need it.
 - The Android app can stop the copy of a disc image, and says what to do when the phone is full or the file can't be read.
 - A report of a crash names the game's own address it happened at.
 - Sound at the console's true rates (48042.7 and 32028.5 Hz).

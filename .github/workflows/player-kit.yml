@@ -1,7 +1,7 @@
 name: Downloads
 
 # Builds the player downloads (tools/player-kit) when started by hand, and keeps
-# them as artifacts to check. It publishes nothing: no game is playable yet, so
+# them as artifacts to check. It publishes nothing: nothing is released yet, so
 # there is no release job and no tag starts it (docs/design.md, "Releases").
 #   AV-Flipper--QilinRecomp-X.Y.Z-windows-x64.zip      (package.sh: cross-compiled with llvm-mingw)
 #   AV-Flipper--QilinRecomp-X.Y.Z-linux-x86_64.tar.gz  (package-linux.sh: built with the zig it bundles)

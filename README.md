@@ -9,7 +9,7 @@ A static recompilation of four games by Amusement Vision, in one project:
 
 Each game's own PowerPC code is translated ahead of time into C++23 and compiled with a native runtime and a Vulkan 1.3 renderer. There is no interpreter, JIT or emulator underneath. The four share one runtime (`flipper/`) and come out as four programs: `supermonkeyball`, `supermonkeyball2`, `fzerogx` and `fzeroax`. The project aims at 64-bit Windows, Linux and macOS on x86-64 or ARM64, the iPad and iPhone through the Mac download, and Android.
 
-> **Nothing is released yet, and there is no download.** All four games run and play in scripted tests on Windows; nobody has played them by hand. See [Status](#status) for how far each game gets.
+> **Nothing is released yet, and there is no download.** All four games run and play in scripted tests on Windows; nobody has played them by hand. See [Status](#status) for how far each game gets, and [the player's guide](docs/playing.md) for keys, controllers, saves and settings.
 
 > **No game data is included, and none ever will be.** You need your own copy of each game. Its code is generated from your disc on your own computer and stays in your build folder.
 
@@ -109,7 +109,7 @@ build/qilin-dsp lift main.dol -o dsp_ucode.cpp             # the DSP microcode a
 | `data/<disc ID>/` | `plan.tsv`: which code is lifted, replaced natively or dropped |
 | `tools/player-kit/` | The downloads and their launcher, for every system |
 | `src/`, `tests/`, `tools/local_recomp/` | The earlier hardware probe, a side tool ([docs/probe.md](docs/probe.md)) |
-| `docs/` | [Design](docs/design.md), [sources and licences](docs/provenance.md), [names](docs/naming.md), [the Triforce board](docs/triforce.md) |
+| `docs/` | [The player's guide](docs/playing.md), [design](docs/design.md), [sources and licences](docs/provenance.md), [names](docs/naming.md), [the Triforce board](docs/triforce.md) |
 
 [AI_HANDOFF.md](AI_HANDOFF.md) says where the work stands and what comes next.
 
