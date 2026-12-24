@@ -15,6 +15,7 @@ void apply(GcPad& pad);
 void update_ui(bool settings, bool blocked);
 bool take_menu_request();  // the Settings button was touched since the last call
 bool manual_held();        // a touch control is held (main.cpp's wait after the menu)
+bool stick_held();         // the touch stick is pushed (it wins over motion control)
 // The Java side's (JNI).
 void set_input(int buttons, int x, int y, int c_x, int c_y);  // sticks -100..100
 void configure(bool touch);                                    // the launcher's "Use touch controls"

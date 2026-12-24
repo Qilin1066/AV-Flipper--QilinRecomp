@@ -14,12 +14,15 @@
 // A key or a button on an analogue control is the whole way.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
 
 #include "input.hpp"
+#include "qilin/host/joystick.hpp"
+#include "qilin/host/motion.hpp"
 #include "qilin/host/pad.hpp"
 #include "settings.hpp"
 
@@ -28,6 +31,7 @@ namespace avf {
 inline constexpr int kGcStickFull = 100, kGcCStickFull = 85, kGcStickDead = 15, kGcTriggerDead = 30, kGcTriggerFull = 220;
 
 // A binding with its key looked up (the display's key code; -1: no such key).
+// (A wheel's button is a key here: its code is Display::joystick_code's.)
 struct BoundInput {
     Binding::Kind kind = Binding::kPad;
     uint32_t pad = 0;
@@ -49,6 +53,32 @@ struct KeySource {
 // the press. `connected` is the caller's to set.
 GcPad map_gc_pad(const BoundControls& bound, const qilin::host::PadState& pad, const KeySource& keys, unsigned stick_deadzone,
                  unsigned trigger_threshold, uint8_t& clicks);
+
+// Motion control: the main stick from how the controller is tilted, against the player's level
+// (qilin/host/motion.hpp's axes), out to what a controller's own stick gives. Nothing is changed
+// while the stick is pushed past its dead zone.
+inline constexpr float kMotionDegrees = 30.0f, kMotionRestDegrees = 1.0f;
+void apply_motion(GcPad& pad, const qilin::host::Vec3& up, const std::array<int, 3>& level, const Settings& s);
+// Which way is up, as a player's motion_level.
+std::array<int, 3> motion_level(const qilin::host::Vec3& up);
+
+// A steering wheel and pedals (the settings' [wheel]) from their axes: `axis` gives a device's axis as
+// of the last poll, or false (not connected, not moved yet: at rest).
+struct WheelState {
+    float steering = 0;                // -1 full left ... 1 full right
+    float accelerator = 0, brake = 0;  // 0 ... 1
+};
+using AxisSource = std::function<bool(const std::string& device, unsigned axis, int& value)>;
+WheelState read_wheel(const Wheel& wheel, const AxisSource& axis);
+// ... onto a GameCube controller: the main stick across (straight in proportion: all of the wheel's range
+// is the stick's from the SDK's dead zone to its limit), and each pedal its control: L or R by how far
+// it is pressed, anything else past a third. `held` keeps their presses between calls (bit 0
+// the accelerator, bit 1 the brake).
+inline constexpr int kGcWheelFull = 72 + kGcStickDead;
+void apply_wheel(GcPad& pad, const WheelState& state, const Wheel& wheel, unsigned trigger_threshold, uint8_t& held);
+// The axis the player moved since `before` (Display::joystick_axes), far enough to be meant: to assign it. For
+// the steering the wheel was turned to the right; for a pedal it was pressed.
+bool moved_axis(const std::vector<qilin::host::JoystickAxis>& before, const std::vector<qilin::host::JoystickAxis>& now, bool steering, WheelAxis& out);
 
 // The console's reset button (the settings' [controls] reset): held while any
 // of its inputs is, a pad's input on any connected controller of `pads`.

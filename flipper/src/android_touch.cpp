@@ -45,6 +45,13 @@ bool manual_held() {
     touch_stick(c_x, c_y, 85.0f);
     return uint16_t(word) != 0 || x || y || c_x || c_y;
 }
+bool stick_held() {
+    if (!g_enabled.load() || !g_resumed.load()) return false;
+    const uint64_t word = g_input.load();
+    int8_t x = int8_t(word >> 16), y = int8_t(word >> 24);
+    touch_stick(x, y);
+    return x || y;
+}
 void set_input(int buttons, int x, int y, int c_x, int c_y) {
     const uint16_t before = uint16_t(g_input.load(std::memory_order_relaxed));
     if (const uint16_t pressed = uint16_t(uint16_t(buttons) & ~before)) g_taps.fetch_or(pressed, std::memory_order_acq_rel);

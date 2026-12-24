@@ -133,7 +133,11 @@ by the I/O board's name; this board has another name, so the game runs as the st
 
 ### Default bindings
 
-For the input layer (`input.*`), which owns the bindings and may be told others by the player:
+The keyboard's and the gamepad's are fixed (`input.cpp`). A steering wheel that SDL has no controller
+layout for has no defaults: the player assigns its axes and buttons in the settings menu's Controls
+page (`[wheel]` in the settings file), and the wheel column is a suggestion. Its axes go to the
+cabinet's wheel and pedal channels as they are, in proportion and without a dead zone. That was tested
+with a made-up wheel only.
 
 | Control | Keyboard | Gamepad | Wheel |
 |---|---|---|---|
@@ -156,8 +160,12 @@ and Z is a coin; Z with the C stick up is the test button, with it down the serv
 with it up are both at once, the way out of the input test page.
 
 A key drives steering as a level: ramp it over about 0.15 s, not in one step. Hold a press for at
-least one of the game's frames, since `Inputs` is read once a frame. Force feedback goes to a wheel
-as a constant force from `Outputs::wheel_force`; on a gamepad, rumble follows its size.
+least one of the game's frames, since `Inputs` is read once a frame.
+
+There is no force feedback yet. It would need SDL's haptic subsystem opened on the wheel
+(`SDL_OpenHapticFromJoystick`), one constant force along the steering axis updated from
+`Outputs::wheel_force` and stopped when the motor is off, the menu is open or the window loses the
+focus, a strength setting, and a real wheel to find which way round the force goes.
 
 ## The wheel's motor
 

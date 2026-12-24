@@ -1,12 +1,17 @@
 // The controller ports (flipper/src/input.cpp): a player's bindings applied to
 // a controller and the keyboard give the GameCube controller expected, the
 // ports hold what is put in them, and scripts read and play back.
+#include <array>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <limits>
+#include <map>
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "cabinet_pad.hpp"
@@ -475,6 +480,102 @@ int main() {
         k.mouse = true;
         check(!avf::reset_held(bound.controls[0], pads, 2, k), "other inputs don't");
         check(!avf::reset_held(avf::BoundControls{}.controls[0], pads, 2, k), "unbound, nothing holds it");
+    }
+    // ---- motion control
+    {
+        avf::Settings s = d;
+        const auto stick = [&](const host::Vec3& up, const std::array<int, 3>& level = {0, 100, 0}) {
+            GcPad p{};
+            avf::apply_motion(p, up, level, s);
+            return p;
+        };
+        const auto lean = [](float right, float forward) {  // degrees, one at a time
+            const float r = right * 0.0174533f, f = forward * 0.0174533f;
+            return host::Vec3{-std::sin(r), std::cos(r) * std::cos(f), std::sin(f)};
+        };
+        check(stick(lean(0, 0)).stick_x == 0 && stick(lean(0.8f, 0)).stick_x == 0, "held level, or nearly, the stick is at rest");
+        const GcPad right = stick(lean(15, 0)), left = stick(lean(-15, 0)), ahead = stick(lean(0, 15)), all = stick(lean(80, 0));
+        check(right.stick_x > 50 && right.stick_x < 65 && right.stick_y == 0 && left.stick_x == -right.stick_x && ahead.stick_y == right.stick_x && ahead.stick_x == 0,
+              "half the tilt is about half the stick, to the side it leans to, and forward is up");
+        check(all.stick_x == avf::kGcStickFull && all.stick_y == 0, "tilted right over it is a stick at its edge, no more");
+        const host::Vec3 held = lean(0, -40);  // the near side down, as many hold it
+        check(stick(held).stick_y == -100 && stick(held, avf::motion_level(held)).stick_y == 0 && stick(lean(0, -25), avf::motion_level(held)).stick_y > 50,
+              "set level makes the position it is held in the middle");
+        const host::Vec3 upright{0, 0, -1};
+        check(stick(upright, avf::motion_level(upright)).stick_x == 0 && stick({-0.26f, 0, -0.966f}, avf::motion_level(upright)).stick_x > 50, "even held upright");
+        s.motion_strength = 200;
+        check(stick(lean(15, 0)).stick_x == 100, "twice the strength, half the tilt");
+        s.motion_strength = 100, s.motion_invert_x = true;
+        check(stick(lean(15, 0)).stick_x == -right.stick_x && stick(lean(0, 15)).stick_y == ahead.stick_y, "either way can be turned over by itself");
+        GcPad pushed{};
+        pushed.stick_y = -20;
+        avf::apply_motion(pushed, lean(30, 0), {0, 100, 0}, d);
+        check(pushed.stick_x == 0 && pushed.stick_y == -20, "a stick that is pushed wins");
+        // A phone on its left side, its screen level towards the player: the same as a controller.
+        const host::Vec3 phone = host::phone_axes({0.5f, 0.1f, 0.8f}, 1);
+        check(phone == host::Vec3{-0.1f, 0.8f, -0.5f} && host::phone_axes({0.5f, 0.1f, 0.8f}, 3) == host::Vec3{0.1f, 0.8f, 0.5f} &&
+                  host::phone_axes({0.5f, 0.1f, 0.8f}, 0) == host::Vec3{0.5f, 0.8f, -0.1f},
+              "a phone's axes follow the way its picture is turned");
+        // The gyroscope is followed at once; the accelerometer alone settles, and takes the drift out.
+        host::UpFilter filter;
+        filter.accelerometer({0, 9.8f, 0}, 1);
+        filter.gyro({0, 0, 0}, 1);
+        for (int i = 1; i <= 100; ++i) filter.gyro({0, 0, -0.5f}, 1 + uint64_t(i) * 4000000);  // 0.2 rad clockwise in 0.4 s
+        check(std::fabs(host::tilt_between({0, 1, 0}, filter.up()).right - 11.46f) < 0.1f, "turned clockwise by the gyroscope: the right side is down");
+        for (int i = 1; i <= 1000; ++i) filter.accelerometer({0, 9.8f, 0}, 1 + uint64_t(i) * 4000000);
+        check(host::tilt_between({0, 1, 0}, filter.up()).right < 0.1f, "the accelerometer takes its drift out");
+        const host::Vec3 before = filter.up();
+        filter.accelerometer({40, 0, 0}, 5000000000u);
+        check(filter.up() == before, "a shake isn't which way is up");
+    }
+    // ---- a steering wheel and pedals
+    {
+        avf::Wheel w;
+        const auto axis = [](const std::string& device, unsigned a, int& value) {
+            static const std::map<std::pair<std::string, unsigned>, int> at = {{{"w", 0}, 16384}, {{"w", 1}, 32767}, {{"w", 2}, 0}, {{"p", 0}, 32767}};
+            const auto it = at.find({device, a});
+            if (it != at.end()) value = it->second;
+            return it != at.end();
+        };
+        check(avf::read_wheel(w, axis).steering == 0.0f && avf::read_wheel(w, axis).accelerator == 0.0f, "no wheel, nothing");
+        w.steering = {"w", 0, 0, 32767}, w.accelerator = {"w", 1, 32767, -32768}, w.brake = {"w", 2, 32767, -32768};
+        auto at = avf::read_wheel(w, axis);
+        check(std::fabs(at.steering - 0.5f) < 0.001f && at.accelerator == 0.0f && std::fabs(at.brake - 0.5f) < 0.001f, "straight in proportion, no dead zone; a pedal that rests at the far end");
+        w.range = 50;
+        check(avf::read_wheel(w, axis).steering == 1.0f, "half the range, twice the steering");
+        w.range = 100, w.deadzone = 50, w.steering.to = -32768;
+        check(avf::read_wheel(w, axis).steering == 0.0f, "a dead zone");
+        w.deadzone = 0;
+        check(avf::read_wheel(w, axis).steering < -0.49f, "turned over");
+        w.steering = {"gone", 0, 0, 32767}, w.accelerator = {"w", 9, 32767, -32768};
+        at = avf::read_wheel(w, axis);
+        check(at.steering == 0.0f && at.accelerator == 0.0f, "disconnected, or not heard of yet: at rest");
+        uint8_t pedals = 0;
+        const auto pad_of = [&](avf::WheelState state) {
+            GcPad p{};
+            avf::apply_wheel(p, state, w, d.trigger_threshold, pedals);
+            return p;
+        };
+        check(pad_of({}).stick_x == 0 && pad_of({0.02f, 0, 0}).stick_x == 16 && pad_of({0.5f, 0, 0}).stick_x == 51 && pad_of({1, 0, 0}).stick_x == 87 && pad_of({-1, 0, 0}).stick_x == -87,
+              "on a GameCube controller: from the SDK's dead zone to its limit, straight");
+        const bool pressed = (pad_of({0, 0.4f, 0}).buttons & avf::kGcA) != 0, kept = (pad_of({0, 0.3f, 0}).buttons & avf::kGcA) != 0;
+        check(pressed && kept && !(pad_of({0, 0.2f, 0}).buttons & avf::kGcA) && pad_of({0, 0, 1}).buttons == avf::kGcB, "the pedals press A and B, without a flutter");
+        w.accelerator_presses = avf::kCtlR;
+        pedals = 0;
+        const GcPad half = pad_of({0, 0.45f, 0}), whole = pad_of({0, 1, 0});
+        check(half.r > 100 && half.r < 130 && !half.buttons && whole.r == avf::kGcTriggerFull && whole.buttons == avf::kGcR, "as a trigger, by degrees");
+        const auto cabinet = avf::cabinet_from_wheel({-0.25f, 0.5f, 1});
+        check(cabinet.steering == -0.25f && cabinet.accelerator == 0.5f && cabinet.brake == 1.0f, "F-Zero AX has them as they are");
+        // Assigning.
+        using Axes = std::vector<host::JoystickAxis>;
+        const Axes before = {{"w", 0, 300, 0, true}, {"w", 1, 0, 0, false}, {"p", 0, 32767, 32767, true}};
+        avf::WheelAxis found;
+        check(!avf::moved_axis(before, before, true, found) && avf::moved_axis(before, {{"w", 0, -9000, 0, true}, {"p", 0, 32000, 32767, true}}, true, found) &&
+                  found == avf::WheelAxis{"w", 0, 0, -32768},
+              "the wheel turned to the right is found, whichever way its axis runs");
+        check(avf::moved_axis(before, {{"w", 0, 2000, 0, true}, {"w", 1, 5000, 32767, true}, {"p", 0, 30000, 32767, true}}, false, found) &&
+                  found == avf::WheelAxis{"w", 1, 32767, -32768},
+              "and a pedal that hadn't said anything, with where it rests");
     }
     // ---- F-Zero AX's cabinet
     {

@@ -40,9 +40,9 @@ const char* control_label(Control c);  // as the menu shows it: "Stick up"
 
 // One input that presses a control.
 struct Binding {
-    enum Kind { kPad, kKey, kMouse } kind = kPad;
-    uint32_t pad = 0;  // kPad: a qilin::host::PadButton bit (a button, a trigger or a stick's direction)
-    std::string key;   // kKey: the key's name, as SDL names keys ("X", "Space", "Left")
+    enum Kind { kPad, kKey, kMouse, kWheel } kind = kPad;
+    uint32_t pad = 0;  // kPad: a qilin::host::PadButton bit (a button, a trigger or a stick's direction); kWheel: joystick.hpp's input
+    std::string key;   // kKey: the key's name, as SDL names keys ("X", "Space", "Left"); kWheel: the device's key
     // A key by its name in any case, as SDL reads key names: a key written key:space in the file is
     // the menu's Space, and pressing it in the menu moves it rather than binding it twice.
     bool operator==(const Binding& o) const {
@@ -54,8 +54,8 @@ struct Binding {
         return true;
     }
 };
-// As the file writes it ("pad:A", "key:Space", "mouse"), and as the menu
-// shows it ("Pad A", "Space", "Mouse").
+// As the file writes it ("pad:A", "key:Space", "mouse", "wheel:<device>/button0", "wheel:<device>/hat0up"),
+// and as the menu shows it ("Pad A", "Space", "Mouse", "Wheel button 1", "Wheel hat up").
 std::string binding_text(const Binding& b);
 std::string binding_label(const Binding& b);
 // The pad inputs that can be bound, by the file's names.
@@ -72,6 +72,27 @@ struct Player {
     std::string controller;
     bool rumble = true;
     std::vector<Binding> controls[kControlCount];
+    // Motion control: which way is up, in percent, while this player holds the controller level (motion.hpp's axes).
+    std::array<int, 3> motion_level = {0, 100, 0};
+};
+
+// A wheel's or a pedal's axis (qilin/host/joystick.hpp): no device, none. `from` is where it rests, `to`
+// the end it is turned right or pressed down to.
+struct WheelAxis {
+    std::string device;
+    unsigned axis = 0;
+    int from = 0, to = 32767;
+    bool operator==(const WheelAxis&) const = default;
+};
+// What a wheel's buttons can be on F-Zero AX's cabinet, in cabinet_pad.hpp's order from the paddles on.
+inline constexpr std::array<const char*, 12> kWheelButtonNames = {"paddle_left", "paddle_right", "boost", "start", "view_1", "view_2",
+                                                                  "view_3", "view_4", "coin", "service", "test", "card"};
+struct Wheel {
+    WheelAxis steering, accelerator, brake;
+    unsigned range = 100;     // how much of the wheel's travel to each side is full lock, 10-100 percent
+    unsigned deadzone = 0;    // how much of it from the middle reads as straight ahead, 0-50 percent
+    Control accelerator_presses = kCtlA, brake_presses = kCtlB;  // what the pedals are on a GameCube controller
+    std::vector<Binding> buttons[kWheelButtonNames.size()];      // F-Zero AX's; elsewhere they are in the players' controls
 };
 
 // Frames a second: the game's own 59.94 (original and sixty are the same
@@ -135,6 +156,7 @@ struct Settings {
     unsigned interpolation_delay = 100;
     bool low_latency = true;          // with vsync: at most one frame waiting for the display
     std::string gpu;                  // the graphics device's name (empty: the best one)
+    unsigned menu_language = 0;       // the settings menu's own words: 0 the system's language, else 1 + its place in kLanguageNames
     bool performance_overlay = false; // frame rate, 1% and 0.1% lows and frame times in a corner (F3 switches it)
     bool match_refresh = true;        // fullscreen: a refresh that's a multiple of 60 Hz when the desktop's isn't
     bool variable_refresh = false;    // a G-Sync/FreeSync/VRR display: no mode switch, no locking to the refresh
@@ -155,6 +177,12 @@ struct Settings {
     // The console's reset button, held while one of these is (a pad's input on any controller).
     // None by default: a stray press throws away anything not yet saved.
     std::vector<Binding> reset;
+    // Motion control (Super Monkey Ball): tilting the controller or the phone tilts the main stick.
+    bool motion = false;
+    unsigned motion_strength = 100;   // 50-400 percent: at 100 a tilt of kMotionDegrees is the stick all the way
+    bool motion_invert_x = false, motion_invert_y = false;
+    std::vector<Binding> motion_set_level;  // pressed: as the controller is held now is level
+    Wheel wheel;                      // [wheel]: the F-Zero games' first player's
     Player players[kPlayers];         // [player1] to [player4]
     // [console]: what the game reads as the GameCube's own settings (its SRAM). The os layer
     // answers OSGetLanguage, OSGetSoundMode, OSGetProgressiveMode and OSGetEuRgb60Mode from these;

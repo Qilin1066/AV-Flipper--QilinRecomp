@@ -57,10 +57,11 @@ public final class LauncherActivity extends Activity {
     private static String[] pendingMessage;  // {title, text}: a result that came while no screen was shown
     private static LauncherActivity current;
     private static final Handler main = new Handler(Looper.getMainLooper());
+    // (These messages are written in English and said in the player's language where they are shown: Words.)
     private static void progress(String text) {
         main.post(() -> {
             busyStatus = text;
-            if (current != null && busy) current.status.setText(text);
+            if (current != null && busy) current.status.setText(Words.say(current, text));
         });
     }
     private static void finished(String title, String text) {
@@ -108,14 +109,12 @@ public final class LauncherActivity extends Activity {
         title.setText(getString(R.string.app_name)); title.setTextSize(24);
         title.setTypeface(null, android.graphics.Typeface.BOLD); view.addView(title);
         TextView notice = new TextView(this);
-        notice.setText("Experimental Android build\nAndroid 13+ · ARM64 · Vulkan 1.3");
+        notice.setText(R.string.notice);
         notice.setTextSize(14); notice.setPadding(0, 8, 0, pad); view.addView(notice);
         status = new TextView(this); status.setTextSize(18);
         status.setTypeface(null, android.graphics.Typeface.BOLD); view.addView(status);
         TextView instruction = new TextView(this);
-        instruction.setText(DeviceBuild.installed(this)
-            ? "Choose your own disc image of any of these games. The app copies it and tells which game it is; then build that game on this device. A game in development may stop, show errors or not start."
-            : "Choose the same disc image you used on your PC. It is saved on this phone, so allow space for a full copy.");
+        instruction.setText(DeviceBuild.installed(this) ? R.string.intro_builder : R.string.intro_personal);
         instruction.setPadding(0, 8, 0, 12); view.addView(instruction);
         choose = new Button(this); choose.setAllCaps(false); view.addView(choose);
         choose.setOnClickListener(v -> {
@@ -123,7 +122,7 @@ public final class LauncherActivity extends Activity {
             startActivityForResult(i, IMPORT);
         });
         // A copy of a large image from a slow drive takes minutes: it can be stopped, and nothing changes.
-        stop = new Button(this); stop.setText("Cancel copy"); stop.setAllCaps(false); view.addView(stop);
+        stop = new Button(this); stop.setText(R.string.cancel_copy); stop.setAllCaps(false); view.addView(stop);
         stop.setOnClickListener(v -> {
             if (!importing.get()) return;
             stopImport.set(true);
@@ -143,22 +142,15 @@ public final class LauncherActivity extends Activity {
             rows.add(new Row(game, line, play));
         }
         android.content.SharedPreferences preferences = getSharedPreferences("controls", MODE_PRIVATE);
-        CheckBox touch = new CheckBox(this); touch.setText("Use touch controls");
+        CheckBox touch = new CheckBox(this); touch.setText(R.string.use_touch);
         touch.setChecked(preferences.getBoolean("touch", true)); view.addView(touch);
         touch.setOnCheckedChangeListener((button, checked) -> preferences.edit().putBoolean("touch", checked).apply());
-        Button help = new Button(this); help.setText("Controls & setup help"); help.setAllCaps(false); view.addView(help);
-        help.setOnClickListener(v -> message("Controls and setup",
-            (DeviceBuild.installed(this)
-              ? "Disc images (ISO, GCM, CISO, GCZ, RVZ or WIA): Super Monkey Ball (USA, GMBE8P), Super Monkey Ball 2 (USA, GM2E8P), F-Zero GX (USA, GFZE01) and F-Zero AX (Japan, GFZJ8P). The app copies the image you choose, so it needs that much free space, and keeps it for its game with that game's build, settings and saves. Then tap the game's Build button, and keep the app open during the build: the screen stays on meanwhile.\n\n"
-              + "The games are in development: they play in tests on Windows, and no real phone has been tried yet.\n\n"
-              : "Game image: choose the disc image used to create this app (ISO, GCM, CISO, GCZ, RVZ or WIA).\n\n")
-            + "Touch controls: the stick is at the bottom left. A, B, X and Y sit as on a GameCube controller at the bottom right, with Z above them; L and R are at the sides and Start at the top. Drag anywhere else on the right half to move the C-stick. In F-Zero AX, Z puts in a coin, Start starts, R accelerates, L brakes, A boosts and Y puts the licence card in or takes it out.\n\n"
-            + "Tap Settings in-game for the touch-operated settings menu.\n\n"
-            + "Switch off touch controls to use a controller. Settings stays available either way.\n\n"
-            + "Android's Back opens and closes the settings menu (Quit the game is there). The game's reset and restoring a save close the game for a moment and open it again. Device testing is still needed."));
-        log = new Button(this); log.setText("Save troubleshooting log"); log.setAllCaps(false); view.addView(log);
+        Button help = new Button(this); help.setText(R.string.help); help.setAllCaps(false); view.addView(help);
+        help.setOnClickListener(v -> message(getString(R.string.help_title),
+            getString(DeviceBuild.installed(this) ? R.string.help_builder : R.string.help_personal) + "\n\n" + getString(R.string.help_controls)));
+        log = new Button(this); log.setText(R.string.save_log); log.setAllCaps(false); view.addView(log);
         log.setOnClickListener(v -> {
-            if (!logFile().isFile()) { message("No log yet", "Build or start the game first."); return; }
+            if (!logFile().isFile()) { message(getString(R.string.no_log), getString(R.string.no_log_text)); return; }
             startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain")
                 .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, logFile().getName()), EXPORT_LOG);
         });
@@ -231,14 +223,14 @@ public final class LauncherActivity extends Activity {
         for (Row row : rows) {
             boolean has = discFile(this, row.game).isFile(), ready = has && DeviceBuild.ready(this, row.game);
             if (has) ++added;
-            row.state.setText(row.game.equals(building) ? "Building" : ready ? "Ready" : has ? "Disc added, not built yet" : "Not set up: choose its disc image");
-            row.play.setText(installed && !ready ? "Build" : "Play");
+            row.state.setText(row.game.equals(building) ? R.string.state_building : ready ? R.string.state_ready : has ? R.string.state_added : R.string.state_none);
+            row.play.setText(installed && !ready ? R.string.build : R.string.play);
             row.play.setVisibility(has ? android.view.View.VISIBLE : android.view.View.GONE);
             row.play.setEnabled(!busy && supported);
         }
-        choose.setText(added == 0 ? "Choose a disc image" : installed ? "Add or change a disc image" : "Change the disc image");
-        status.setText(busy ? busyStatus : !supported ? "This device needs a Vulkan 1.3 driver to play."
-            : added == 0 ? "Choose a disc image to get started" : "Your games");
+        choose.setText(added == 0 ? R.string.choose_disc : installed ? R.string.add_disc : R.string.change_disc);
+        status.setText(busy ? Words.say(this, busyStatus)
+            : getString(!supported ? R.string.needs_vulkan : added == 0 ? R.string.get_started : R.string.your_games));
     }
     private boolean playable(String game) {
         return DeviceRecipe.games(this).contains(game) && discFile(this, game).isFile() && DeviceBuild.ready(this, game);
@@ -296,7 +288,7 @@ public final class LauncherActivity extends Activity {
     private void message(String title, String text) {
         // A build or copy can end after Android has closed this screen: no dialog on a closed screen.
         if (isFinishing() || isDestroyed()) return;
-        new AlertDialog.Builder(this).setTitle(title).setMessage(text).setPositiveButton("OK", null).show();
+        new AlertDialog.Builder(this).setTitle(Words.say(this, title)).setMessage(Words.say(this, text)).setPositiveButton(R.string.ok, null).show();
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);

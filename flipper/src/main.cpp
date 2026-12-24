@@ -57,6 +57,7 @@
 #include "latency.hpp"
 #include "card.hpp"
 #include "menu.hpp"
+#include "menu_text.hpp"
 #include "music_ring.hpp"
 #include "os.hpp"
 #include "priority.hpp"
@@ -74,7 +75,9 @@
 #include "texture.hpp"
 #include "qilin/host/audio.hpp"
 #include "qilin/host/display.hpp"
+#include "qilin/host/motion.hpp"
 #include "qilin/host/pacing.hpp"
+#include "qilin/host/pad.hpp"
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_messagebox.h>
 #include <SDL3/SDL_timer.h>
@@ -514,7 +517,10 @@ int main(int argc, char** argv) {
         const std::string text = title + " is already running with the data folder " + qilin::utf8_path(qilin::host::user_folder()) +
                                  ". Close it first: two copies would overwrite each other's saves and settings.";
         std::fprintf(stderr, "%s\n%s: %s\n", rt::build(), exe.c_str(), text.c_str());
-        if (!headless && !offscreen) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, title.c_str(), text.c_str(), nullptr);
+        if (!headless && !offscreen) {
+            avf::choose_menu_language(0);  // (the system's: the settings are the other copy's)
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, title.c_str(), avf::text::say(text).c_str(), nullptr);
+        }
         return 3;
     }
     avf::g_before_restart = [] { qilin::host::unlock_user_folder(); };
@@ -640,6 +646,7 @@ int main(int argc, char** argv) {
     const std::filesystem::path data = qilin::host::user_folder();
     std::vector<std::string> settings_problems = std::move(start_notes);  // (the settings file's lines that didn't read: said on screen once the menu is there)
     avf::Settings settings = avf::load_settings(data, &settings_problems);
+    if (!headless) avf::choose_menu_language(settings.menu_language);
     avf::enhance::set_draw_distance(settings.draw_distance);
     // What the system's sound mixer and the like call the game (before SDL starts its video or sound).
     SDL_SetHint(SDL_HINT_APP_NAME, avf::game().window_title);
@@ -685,7 +692,9 @@ int main(int argc, char** argv) {
     if (!headless && !offscreen) {
 #if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)  // (these show every fatal error already)
         // A window that closed again without a word would be worse than none: what is wrong with the disc is said in a box.
-        const auto show = [](const char* message) { SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, avf::game().title, message, nullptr); };
+        const auto show = [](const char* message) {
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, avf::game().title, avf::text::say(message).c_str(), nullptr);
+        };
 #endif
         open_window(false);
 #if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
@@ -833,6 +842,9 @@ int main(int argc, char** argv) {
     // Each port's controls, with each key's name looked up once (again when the menu changes them).
     avf::BoundControls bound[avf::kPlayers];
     std::vector<avf::BoundInput> bound_reset;  // the console's reset button
+    std::vector<avf::BoundInput> bound_level;  // motion control's Set level
+    bool level_held[avf::kPlayers] = {};
+    uint8_t pedals_held = 0;                   // apply_wheel's
     // An arcade game's: its cabinet's controls instead (cabinet_pad.hpp), of the first player's
     // keyboard and controller, with where its keys' steering has got to and when that was.
     const bool arcade = avf::build::current().triforce();
@@ -842,16 +854,31 @@ int main(int argc, char** argv) {
     const auto look_up_controls = [&] {
         if (arcade)
             cabinet = avf::cabinet_controls([&](const char* key) { return display && display->sdl_window() ? display->key_code(key) : -1; });
-        bound_reset.clear();
-        for (const avf::Binding& b : settings.reset) {
-            int key = -1;
-            if (b.kind == avf::Binding::kKey && display && display->sdl_window() && (key = display->key_code(b.key.c_str())) < 0) {
-                // (A key this keyboard layout or SDL version doesn't name: left out, not a reason to stop.)
-                rt::log("%s: [controls] reset = key:%s, but there's no key called '%s' here: left out", avf::settings_name().c_str(), b.key.c_str(), b.key.c_str());
-                continue;
+        // A wheel's button is looked up as a key is, connected or not (Display::joystick_code).
+        const auto wheel_input = [&](const avf::Binding& b) {
+            return avf::BoundInput{avf::Binding::kKey, 0, display && display->sdl_window() ? display->joystick_code(b.key, b.pad) : -1};
+        };
+        if (arcade)
+            for (size_t i = 0; i < avf::kWheelButtonNames.size(); ++i)
+                for (const avf::Binding& b : settings.wheel.buttons[i]) cabinet.controls[avf::kCabPaddleLeft + i].push_back(wheel_input(b));
+        const auto look_up_shared = [&](const std::vector<avf::Binding>& from, const char* name, std::vector<avf::BoundInput>& to) {
+            to.clear();
+            for (const avf::Binding& b : from) {
+                if (b.kind == avf::Binding::kWheel) {
+                    to.push_back(wheel_input(b));
+                    continue;
+                }
+                int key = -1;
+                if (b.kind == avf::Binding::kKey && display && display->sdl_window() && (key = display->key_code(b.key.c_str())) < 0) {
+                    // (A key this keyboard layout or SDL version doesn't name: left out, not a reason to stop.)
+                    rt::log("%s: [controls] %s = key:%s, but there's no key called '%s' here: left out", avf::settings_name().c_str(), name, b.key.c_str(), b.key.c_str());
+                    continue;
+                }
+                to.push_back({b.kind, b.pad, key});
             }
-            bound_reset.push_back({b.kind, b.pad, key});
-        }
+        };
+        look_up_shared(settings.reset, "reset", bound_reset);
+        look_up_shared(settings.motion_set_level, "motion_set_level", bound_level);
         for (unsigned p = 0; p < avf::kPlayers; ++p) {
             bound[p] = {};
             for (unsigned c = 0; c < avf::kControlCount; ++c)
@@ -863,6 +890,10 @@ int main(int argc, char** argv) {
                         continue;
                     }
                     if (b.kind != avf::Binding::kPad) bound[p].has_keys = true;
+                    if (b.kind == avf::Binding::kWheel) {
+                        bound[p].controls[c].push_back(wheel_input(b));
+                        continue;
+                    }
                     bound[p].controls[c].push_back({b.kind, b.pad, key});
                 }
         }
@@ -1039,12 +1070,12 @@ int main(int argc, char** argv) {
             dump_writer.finish();
             avf::before_exit();
             std::fflush(nullptr);
-            if (windowed) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, avf::game().title, told.c_str(), nullptr);
+            if (windowed) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, avf::game().title, avf::text::say(told).c_str(), nullptr);
             std::_Exit(1);
         }
 #if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)  // (these show every fatal error already)
         // No device, or one lost as it is made: the end, by rt::fatal; the player sees why.
-        if (windowed) rt::on_fatal([](const char*) { SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, avf::game().title, told.c_str(), nullptr); });
+        if (windowed) rt::on_fatal([](const char*) { SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, avf::game().title, avf::text::say(told).c_str(), nullptr); });
 #endif
         std::this_thread::sleep_for(std::chrono::seconds(1));  // (a driver starting again needs a moment)
         start_drawing(true);
@@ -1095,6 +1126,7 @@ int main(int argc, char** argv) {
             display->set_player_controllers(chosen);
             display->set_input_thresholds(settings.stick_threshold, settings.trigger_threshold);
             display->set_rumble_strength(settings.rumble_strength);
+            display->set_motion(settings.motion && avf::game().motion_steers);
         }
         if (audio) audio->set_volume(settings.volume, settings.mute_unfocused && display && display->sdl_window() && !display->focused());
         if (audio)  // a sound device unplugged: on to the default one
@@ -1233,7 +1265,10 @@ int main(int argc, char** argv) {
                 // for the window's focus again.)
                 int count = 0;
                 const bool* down = display->keys_down(count);
-                keys.key_down = [down, count](int code) { return down && code >= 0 && code < count && down[code]; };
+                keys.key_down = [down, count, &shown = *display](int code) {
+                    if (code >= qilin::host::Display::kJoystickCodes) return shown.key_down(code);  // a wheel's button
+                    return down && code >= 0 && code < count && down[code];
+                };
                 keys.mouse = (display->buttons() & qilin::host::kPadClick) != 0;
             }
             const double now = avf::frame_count() / 60.0;  // game time: see the top
@@ -1312,6 +1347,34 @@ int main(int argc, char** argv) {
                 if (open) wait_control_release = false, analog_waiting = false;
             }
             if (wait_control_release) reset = false;
+            // Motion control and a wheel's axes, which are never at rest to be waited for: once the gate is open.
+            if (display && !wait_control_release && settings.motion && avf::game().motion_steers) {
+                const bool steers = avf::game().motion_steers();
+                for (unsigned p = 0; p < avf::kPlayers; ++p) {
+                    // Set level: by a player's own controller, or by a key for everybody.
+                    qilin::host::PadState alone[1] = {states[p]};
+                    const bool held = avf::reset_held(bound_level, alone, 1, keys), pressed = held && !level_held[p];
+                    level_held[p] = held;
+                    const std::optional<qilin::host::Vec3> up = display->motion_up(int(p));
+                    if (!up) continue;
+                    if (pressed) {
+                        settings.players[p].motion_level = avf::motion_level(*up);
+                        rt::log("motion control: player %u's level set", p + 1);
+                        if (!avf::save_settings(data, settings)) rt::log("the settings can't be saved");
+                    }
+#if defined(QILIN_ANDROID)
+                    if (p == 0 && avf::android_touch::stick_held()) continue;  // (it is added at PADRead)
+#endif
+                    if (steers) avf::apply_motion(pads[p], *up, settings.players[p].motion_level, settings);
+                }
+            }
+            if (display && !wait_control_release) {
+                const avf::WheelState wheel = avf::read_wheel(settings.wheel, [&](const std::string& device, unsigned axis, int& value) {
+                    return display->joystick_axis(device, axis, value);
+                });
+                if (arcade) at_cabinet = avf::merge_cabinet(at_cabinet, avf::cabinet_from_wheel(wheel));
+                else avf::apply_wheel(pads[0], wheel, settings.wheel, settings.trigger_threshold, pedals_held);
+            }
             if (avf::g_reset_button.exchange(reset, std::memory_order_relaxed) != reset)
                 rt::log("the reset button %s", reset ? "pressed" : "let go");
             avf::ScriptWorld world;  // (a script's Walk and Goto)
@@ -1746,7 +1809,8 @@ char* g_args[3];
 int main(int argc, char** argv) {
     name_program();
     g_ios_log = qilin::host::ios::start();
-    qilin::rt::on_fatal(qilin::host::ios::show_fatal);  // nobody sees the log: the message is shown too
+    avf::choose_menu_language(0);  // (until the settings are read)
+    qilin::rt::on_fatal([](const char* message) { qilin::host::ios::show_fatal(avf::text::say(message).c_str()); });  // nobody sees the log: the message is shown too
     g_disc = disc_in_documents();
     if (qilin::host::ios::self_test()) {
         // What the game needs of the system before its window: the guest's
@@ -1781,8 +1845,9 @@ int main(int argc, char** argv) {  // (SDL_main: SDL's Java side gives it the di
     SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE, "0");  // the main loop parks the game and its sound in the background
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");        // the settings menu tapped and dragged as ImGui's mouse
     qilin::rt::on_fatal([](const char* message) {         // nobody sees the log: the message is shown too
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, avf::game().title, message, nullptr);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, avf::game().title, avf::text::say(message).c_str(), nullptr);
     });
+    avf::choose_menu_language(0);  // (until the settings are read)
     // SDL's thread, which Java made, has a small stack: the window, drawing and presenting on a
     // thread of 16 MB, as Windows gives the desktop game's main thread (and threads.cpp the guest's).
     struct Start {

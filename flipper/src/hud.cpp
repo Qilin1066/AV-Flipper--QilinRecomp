@@ -43,6 +43,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <numeric>
 #include <utility>
@@ -93,6 +95,15 @@ uint32_t push_like(gx::Frame& f, const gx::State& s, uint32_t from) {
     }
     return to;
 }
+
+// Of a draw's state only its parts read here are taken: a state is 5 KB, and a frame has thousands.
+// The projection, and the terms its picture's flips are told by.
+void projection_of(const gx::Frame& f, uint32_t state, gx::State& s) {
+    static_assert(offsetof(gx::State, pixel_center) == offsetof(gx::State, projection) + sizeof(gx::State::projection));
+    f.states.read(state, offsetof(gx::State, projection), sizeof s.projection + sizeof s.pixel_center, reinterpret_cast<uint8_t*>(&s) + offsetof(gx::State, projection));
+}
+// The position matrices (extent).
+void matrices_of(const gx::Frame& f, uint32_t state, gx::State& s) { f.states.read(state, offsetof(gx::State, posmtx), sizeof s.posmtx, s.posmtx); }
 
 struct Box {
     float x0, y0, x1, y1;  // EFB pixels
@@ -287,7 +298,7 @@ bool has_scene(const gx::Frame& f, float w) {
         if (vw < 0.4f * width || vh < 0.4f * height) continue;
         const float x0 = std::min(d.viewport[0], d.viewport[0] + d.viewport[2]);
         if (x0 >= lo && x0 + vw <= hi) continue;  // (inside what's found: no need to look at its state)
-        if (d.state != s_at) f.states.resolve(d.state, s), s_at = d.state;
+        if (d.state != s_at) projection_of(f, d.state, s), s_at = d.state;
         if (flat(s, d, w)) continue;
         lo = std::min(lo, x0), hi = std::max(hi, x0 + vw);
         if (hi - lo >= 0.9f * width) return true;
@@ -311,7 +322,7 @@ void narrow(gx::Frame& f, float w) {
             d.state = same->to;
             continue;
         }
-        if (d.state != s_at) f.states.resolve(d.state, s), s_at = d.state;
+        if (d.state != s_at) projection_of(f, d.state, s), s_at = d.state;
         if (flat(s, d, 1.0f) || !was_widened(s.projection[0][0], s.projection[1][1], d.viewport[2] * g_own.load(std::memory_order_relaxed), d.viewport[3], w)) continue;
         gx::State narrowed = f.states[d.state];
         for (unsigned c = 0; c < 4; ++c) narrowed.projection[0][c] *= w;
@@ -345,7 +356,10 @@ void part_draws(gx::Frame& f, bool split) {
         const uint32_t at = f.packets[pi].index;
         gx::Draw one = f.draws[at];
         if (one.pipeline.topology != 0 || one.direct || one.index_count < 6 || one.index_count > kMost) continue;
-        if (one.state != s_at) f.states.resolve(one.state, s), s_at = one.state;
+        if (one.state != s_at) {
+            projection_of(f, one.state, s), s_at = one.state;
+            if (s.projection[3][3] == 1.0f) matrices_of(f, one.state, s);
+        }
         if (s.projection[3][3] != 1.0f) continue;  // (orthographic ones alone)
         const uint32_t first = one.first_index, count = one.index_count;
         one.index_count = 3;
@@ -437,17 +451,20 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
     thread_local std::vector<Flat> flats;
     flats.clear();
     thread_local gx::State s;  // the draw's state (the frame keeps them as blocks)
-    uint32_t s_at = ~0u;
+    uint32_t s_at = ~0u, matrices_at = ~0u;
     for (uint32_t pi = 0; pi < f.packets.size(); ++pi) {
         if (f.packets[pi].kind != gx::Packet::kDraw) continue;
         const gx::Draw& d = f.draws[f.packets[pi].index];
-        if (d.state != s_at) f.states.resolve(d.state, s), s_at = d.state;
+        if (d.state != s_at) projection_of(f, d.state, s), s_at = d.state;
         if (!flat(s, d, w) || d.index_count == 0) continue;  // perspective: the cameras' business
         // An inset: a perspective picture in a viewport of its own (its extent is the viewport's).
         const bool inset = s.projection[3][3] != 1.0f && (std::fabs(d.viewport[2]) < kFills * frame_width || std::fabs(d.viewport[3]) < kFills * frame_height);
         float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
         if (inset) lo[0] = lo[1] = -1, hi[0] = hi[1] = 1;
-        else extent(f, d, s, lo, hi);
+        else {
+            if (d.state != matrices_at) matrices_of(f, d.state, s), matrices_at = d.state;
+            extent(f, d, s, lo, hi);
+        }
         if (!std::isfinite(lo[0]) || !std::isfinite(hi[0])) continue;
         Flat fl{};
         fl.draw = f.packets[pi].index;
@@ -572,10 +589,10 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
             const Flat& a = flats[i];
             const Flat& b = flats[j];
             if (a.left != b.left || a.right != b.right || a.follows || b.follows) continue;
-            if (falls_over(a, b) || falls_over(b, a)) continue;
             const float shared = std::min(a.y1, b.y1) - std::max(a.y0, b.y0);
             const float ha = a.y1 - a.y0, hb = b.y1 - b.y0;
             if (shared < 0.5f * std::min(ha, hb) || !(shared > 0) || std::max(ha, hb) > line_heights * std::min(ha, hb)) continue;
+            if (falls_over(a, b) || falls_over(b, a)) continue;
             // (Kept outside the view, waiting to be moved in: pulled in with what it doesn't touch, it would show.)
             const bool outside = a.x1 <= a.left || a.x0 >= a.right || b.x1 <= b.left || b.x0 >= b.right;
             const float between = std::max(a.x0, b.x0) - std::min(a.x1, b.x1);

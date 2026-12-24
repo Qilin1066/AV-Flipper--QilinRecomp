@@ -59,6 +59,8 @@ android {
         }
     }
     buildFeatures { buildConfig true }
+    // (app_name and qilin_game, above, are the same in every language.)
+    lint { disable 'MissingTranslation' }
     // Keep each player's existing local key, so updates preserve their app
     // data. This is a non-debuggable personal build, never a shared APK/key.
     buildTypes {

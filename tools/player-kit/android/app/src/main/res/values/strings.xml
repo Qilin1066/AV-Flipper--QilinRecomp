@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app's words. The other languages (values-de, -fr, -es, -it) are machine translations that no native
+     speaker has read yet; where the desktop launcher says the same thing, they use its words. app_name and
+     qilin_game are build.gradle's. tools/tests/android_words_test.py checks them all. -->
+<resources>
+    <string name="notice">Experimental Android build\nAndroid 13+ · ARM64 · Vulkan 1.3</string>
+    <string name="intro_builder">Choose your own disc image of any of these games. The app copies it and tells which game it is; then build that game on this device. A game in development may stop, show errors or not start.</string>
+    <string name="intro_personal">Choose the same disc image you used on your PC. It is saved on this phone, so allow space for a full copy.</string>
+    <string name="cancel_copy">Cancel copy</string>
+    <string name="use_touch">Use touch controls</string>
+    <string name="help">Controls &amp; setup help</string>
+    <string name="help_title">Controls and setup</string>
+    <string name="help_builder">Disc images (ISO, GCM, CISO, GCZ, RVZ or WIA): Super Monkey Ball (USA, GMBE8P), Super Monkey Ball 2 (USA, GM2E8P), F-Zero GX (USA, GFZE01) and F-Zero AX (Japan, GFZJ8P). The app copies the image you choose, so it needs that much free space, and keeps it for its game with that game\'s build, settings and saves. Then tap the game\'s Build button, and keep the app open during the build: the screen stays on meanwhile.\n\nThe games are in development: they play in tests on Windows, and no real phone has been tried yet.</string>
+    <string name="help_personal">Game image: choose the disc image used to create this app (ISO, GCM, CISO, GCZ, RVZ or WIA).</string>
+    <string name="help_controls">Touch controls: the stick is at the bottom left. A, B, X and Y sit as on a GameCube controller at the bottom right, with Z above them; L and R are at the sides and Start at the top. Drag anywhere else on the right half to move the C-stick. In F-Zero AX, Z puts in a coin, Start starts, R accelerates, L brakes, A boosts and Y puts the licence card in or takes it out.\n\nTap Settings in-game for the touch-operated settings menu.\n\nSwitch off touch controls to use a controller. Settings stays available either way.\n\nAndroid\'s Back opens and closes the settings menu (Quit the game is there). The game\'s reset and restoring a save close the game for a moment and open it again. Device testing is still needed.</string>
+    <string name="save_log">Save troubleshooting log</string>
+    <string name="ok">OK</string>
+    <string name="state_building">Building</string>
+    <string name="state_ready">Ready</string>
+    <string name="state_added">Disc added, not built yet</string>
+    <string name="state_none">Not set up: choose its disc image</string>
+    <string name="build">Build</string>
+    <string name="play">Play</string>
+    <string name="choose_disc">Choose a disc image</string>
+    <string name="add_disc">Add or change a disc image</string>
+    <string name="change_disc">Change the disc image</string>
+    <string name="needs_vulkan">This device needs a Vulkan 1.3 driver to play.</string>
+    <string name="get_started">Choose a disc image to get started</string>
+    <string name="your_games">Your games</string>
+    <string name="settings">Settings</string>
+    <string name="close">Close</string>
+    <string name="touch_layer">Game controls and settings</string>
+    <string name="no_log">No log yet</string>
+    <string name="no_log_text">Build or start the game first.</string>
+    <!-- Messages the code finishes in English (for the log too), found again when shown: Phrases.java. -->
+    <string name="p_stopping">Stopping…</string>
+    <string name="p_self_test">Self-test…</string>
+    <string name="p_starting_build">Starting the build…</string>
+    <string name="p_could_not_build">Could not build the game</string>
+    <string name="p_starting">Starting %1$s…</string>
+    <string name="p_could_not_start">Could not start the game</string>
+    <string name="p_still_closing">The last game is still closing. Try again in a moment.</string>
+    <string name="p_under_way">A copy is under way</string>
+    <string name="p_under_way_text">The game image chosen before is still being copied. Wait for it to finish, then choose again.</string>
+    <string name="p_copying_start">Copying disc image…</string>
+    <string name="p_exporting_log">Exporting log…</string>
+    <string name="p_cannot_open">Cannot open the selected file.</string>
+    <string name="p_checking_which">Checking which game it is…</string>
+    <string name="p_cannot_write_log">Cannot write the log.</string>
+    <string name="p_copy_stopped">Copy stopped</string>
+    <string name="p_could_not_use">Could not use this game image</string>
+    <string name="p_could_not_save_log">Could not save the log</string>
+    <string name="p_copy_cancelled">The copy was stopped. Nothing was changed.</string>
+    <string name="p_copy_short">The copy stopped after %1$s of %2$s MB. If the image is on a cloud drive, download it to the phone first, then choose it again.</string>
+    <string name="p_copy_grew">The file grew while it was copied (%1$s MB, not the %2$s MB it was): if it is still being downloaded or written, wait until that has finished, then choose it again.</string>
+    <string name="p_copying_of">Copying the disc image… %1$s of %2$s MB copied</string>
+    <string name="p_copying">Copying the disc image… %1$s MB copied</string>
+    <string name="p_no_room">This phone has %1$s MB free, and the game image needs %2$s MB. Free some space, then choose it again.</string>
+    <string name="p_full_copy">The phone ran out of space while copying the game image. Free some space (the copy needs as much as the image itself), then choose it again.</string>
+    <string name="p_tool_memory">%1$s was stopped by Android: the phone ran out of memory. Close other apps, then tap Build again: what is already compiled is kept.</string>
+    <string name="p_tool_failed">%1$s failed (%2$s). See the build log.</string>
+    <string name="p_full_build">The phone ran out of space while building the game. Free some space (the build needs room for its compiler and the game\'s code besides the game image), then tap Build again.</string>
+    <string name="p_no_permission">Android didn\'t let the app read that file (its permission may have run out). Choose it again; if it is in another app\'s storage, copy it to Downloads first.</string>
+    <string name="p_file_gone">The chosen file can\'t be opened: it may have been moved or deleted since it was chosen. Choose it again.</string>
+    <string name="p_already_running">A build is already running.</string>
+    <string name="p_no_code">The recompiler did not generate game code.</string>
+    <string name="p_compiling_of">Compiling %1$s of %2$s files…</string>
+    <string name="p_compiling_failed">Compiling the game failed: %1$s</string>
+    <string name="p_compiling">Compiling %1$s</string>
+    <string name="p_linking">Linking the game runtime…</string>
+    <string name="p_native_linker">Native linker</string>
+    <string name="p_recompiler_step">Recompiler, step %1$s</string>
+    <string name="p_checking_image">Checking your game image…</string>
+    <string name="p_preparing">Preparing compiler files…</string>
+    <string name="p_recompiling">Recompiling your game image…</string>
+    <string name="p_image_changed">The game image changed during compilation.</string>
+    <string name="p_read_only">Could not make the game runtime read-only.</string>
+    <string name="p_bad_kit">Invalid path in the compiler kit</string>
+    <string name="p_unknown_game">Unknown game %1$s.</string>
+    <string name="p_games_damaged">The app\'s description of the games is damaged. Reinstall the app.</string>
+    <string name="p_no_steps">No build steps for %1$s. Reinstall the app.</string>
+    <string name="p_check_failed">The disc check failed (%1$s). See the troubleshooting log.</string>
+    <string name="p_app_is_for">This app is for:</string>
+    <string name="p_another_game">This is %1$s (%2$s), another game.</string>
+    <string name="p_a_disc">a disc</string>
+    <string name="p_download_for">This download is for %1$s.</string>
+    <string name="p_this_is_disc">This is %1$s, disc %2$s revision %3$s.</string>
+    <string name="p_revision">This download is for revision %1$s of that disc.</string>
+    <string name="p_changed_disc">This is disc %1$s revision %2$s, but its main.dol isn\'t that disc\'s (SHA-256 %3$s): it may have been changed or damaged.</string>
+    <string name="p_make_again">Make the image from your disc again.</string>
+    <string name="p_reinstall">%1$s Reinstall the app.</string>
+    <string-array name="phrases">
+        <item>@string/p_stopping</item>
+        <item>@string/p_self_test</item>
+        <item>@string/p_starting_build</item>
+        <item>@string/p_could_not_build</item>
+        <item>@string/p_starting</item>
+        <item>@string/p_could_not_start</item>
+        <item>@string/p_still_closing</item>
+        <item>@string/p_under_way</item>
+        <item>@string/p_under_way_text</item>
+        <item>@string/p_copying_start</item>
+        <item>@string/p_exporting_log</item>
+        <item>@string/p_cannot_open</item>
+        <item>@string/p_checking_which</item>
+        <item>@string/p_cannot_write_log</item>
+        <item>@string/p_copy_stopped</item>
+        <item>@string/p_could_not_use</item>
+        <item>@string/p_could_not_save_log</item>
+        <item>@string/p_copy_cancelled</item>
+        <item>@string/p_copy_short</item>
+        <item>@string/p_copy_grew</item>
+        <item>@string/p_copying_of</item>
+        <item>@string/p_copying</item>
+        <item>@string/p_no_room</item>
+        <item>@string/p_full_copy</item>
+        <item>@string/p_tool_memory</item>
+        <item>@string/p_tool_failed</item>
+        <item>@string/p_full_build</item>
+        <item>@string/p_no_permission</item>
+        <item>@string/p_file_gone</item>
+        <item>@string/p_already_running</item>
+        <item>@string/p_no_code</item>
+        <item>@string/p_compiling_of</item>
+        <item>@string/p_compiling_failed</item>
+        <item>@string/p_compiling</item>
+        <item>@string/p_linking</item>
+        <item>@string/p_native_linker</item>
+        <item>@string/p_recompiler_step</item>
+        <item>@string/p_checking_image</item>
+        <item>@string/p_preparing</item>
+        <item>@string/p_recompiling</item>
+        <item>@string/p_image_changed</item>
+        <item>@string/p_read_only</item>
+        <item>@string/p_bad_kit</item>
+        <item>@string/p_unknown_game</item>
+        <item>@string/p_games_damaged</item>
+        <item>@string/p_no_steps</item>
+        <item>@string/p_check_failed</item>
+        <item>@string/p_app_is_for</item>
+        <item>@string/p_another_game</item>
+        <item>@string/p_a_disc</item>
+        <item>@string/p_download_for</item>
+        <item>@string/p_this_is_disc</item>
+        <item>@string/p_revision</item>
+        <item>@string/p_changed_disc</item>
+        <item>@string/p_make_again</item>
+        <item>@string/p_reinstall</item>
+    </string-array>
+</resources>

@@ -20,7 +20,7 @@ final class TouchControls extends View {
     private boolean menu;
     TouchControls(Context context, boolean enabled) {
         super(context); this.enabled=enabled;
-        setContentDescription("Game controls and settings");
+        setContentDescription(context.getString(R.string.touch_layer));
         setFocusable(false);
         setVisibility(enabled ? VISIBLE : INVISIBLE);
     }

@@ -248,14 +248,34 @@ private:
     std::vector<uint8_t> prev_still_, cur_still_;  // each load: not turned by the tick that ended at its frame (0: turned, or not known)
     struct Candidate {
         float d;        // squared distance apart (0 on one spot)
-        float like;     // how alike their axes are, for those as near
+        float like;     // how alike their axes are, for those as near (once `known`)
         uint32_t i, j;  // in the group: the newer frame's, the older's
         bool other;     // on the older's spot, but another copy
+        bool known;     // `like` has been worked out
+    };
+    struct Older {  // of a group's in the older frame, what each of the newer's is held against
+        float t[3];
+        uint32_t load;
+        uint16_t view;
+        int side;  // its handedness
+    };
+    struct Row {  // one of the newer frame's: its candidates, first .. end
+        uint32_t first = 0, end = 0;
+        uint32_t tries = 0;  // how many of them were another's when their turn came
+    };
+    struct Spot {  // the first of a kind on a spot (its place among them)
+        float t[3];
+        uint16_t view;
+        uint32_t at;
     };
     static constexpr uint32_t kNone = 0xFFFFFFFFu;
     static constexpr uint32_t kNew = kNone - 1;  // match_: come into view where another copy stood
     static constexpr size_t kNearestMost = 1u << 16;  // larger groups pair n-th with n-th
     std::vector<Candidate> candidates_;
+    std::vector<Older> olders_;
+    std::vector<Row> rows_;
+    std::vector<uint32_t> nearest_;  // a heap of candidates: each row's first still free
+    std::vector<Spot> spots_;
     std::vector<uint32_t> match_, cur_spot_, prev_spot_;
     std::vector<uint8_t> taken_;
     std::vector<Prepared> prepared_;  // one for each of cur's loads

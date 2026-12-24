@@ -37,7 +37,7 @@ public final class GameActivity extends SDLActivity {
             if (controls == null || isFinishing()) return;
             boolean open = (nativeUiState() & 1) != 0;
             controls.setState(open);
-            String caption=open ? "Close" : "Settings";
+            String caption=getString(open ? R.string.close : R.string.settings);
             if (!caption.contentEquals(settings.getText())) settings.setText(caption);
             handler.postDelayed(this,33);
         }
@@ -50,10 +50,11 @@ public final class GameActivity extends SDLActivity {
         controls = new TouchControls(this, enabled);
         mLayout.addView(controls, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         float density=getResources().getDisplayMetrics().density;
-        settings=new Button(this); settings.setText("Settings"); settings.setAllCaps(false); settings.setTextSize(12);
+        settings=new Button(this); settings.setText(R.string.settings); settings.setAllCaps(false); settings.setTextSize(12);
         settings.setFocusable(false); settings.setTextColor(Color.WHITE);
         settings.setBackgroundTintList(ColorStateList.valueOf(Color.argb(185,24,28,35)));
-        RelativeLayout.LayoutParams position=new RelativeLayout.LayoutParams(Math.round(96*density),Math.round(48*density));
+        RelativeLayout.LayoutParams position=new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,Math.round(48*density));  // (as wide as its word: "Einstellungen")
+        settings.setMinWidth(Math.round(96*density)); settings.setSingleLine(true);
         position.addRule(RelativeLayout.ALIGN_PARENT_TOP); position.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
         position.topMargin=Math.round(8*density); position.rightMargin=Math.round(12*density);
         mLayout.addView(settings,position);

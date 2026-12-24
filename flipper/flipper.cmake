@@ -326,6 +326,12 @@ if(BUILD_TESTING)
     target_link_libraries(qilin_padtest PRIVATE qilin_host SDL3::SDL3-static qilin_warnings)
     add_test(NAME qilin_padtest COMMAND qilin_padtest)
     set_tests_properties(qilin_padtest PROPERTIES SKIP_RETURN_CODE 77)
+    # Motion sensors, wheels and pedals through SDL's virtual devices, without a window.
+    add_executable(qilin_devices_test host/tests/devices_test.cpp)
+    target_include_directories(qilin_devices_test PRIVATE host/src)
+    target_link_libraries(qilin_devices_test PRIVATE qilin_host SDL3::SDL3-static qilin_warnings)
+    add_test(NAME qilin_devices_test COMMAND qilin_devices_test)
+    set_tests_properties(qilin_devices_test PROPERTIES SKIP_RETURN_CODE 77)
     # Frame times, the retrace rate a display is followed at, the next vblank, the surround decoder;
     # and a stick's dead zone and the press thresholds (no window, no GPU).
     add_executable(qilin_frame_times_test host/tests/frame_times_test.cpp)
@@ -442,6 +448,14 @@ if(BUILD_TESTING)
     add_executable(flipper_folder_lock_test flipper/tests/folder_lock_test.cpp)
     target_link_libraries(flipper_folder_lock_test PRIVATE qilin_host qilin_warnings)
     add_test(NAME flipper_folder_lock_test COMMAND flipper_folder_lock_test)
+
+    # The settings menu's words in five languages: a phrase in the code without a translation, places that
+    # don't match, a letter the menu's font doesn't have, a label too wide for a phone. Named one by one.
+    add_executable(flipper_menu_text_test flipper/tests/menu_text_test.cpp)
+    target_include_directories(flipper_menu_text_test PRIVATE ${avf_src})
+    target_link_libraries(flipper_menu_text_test PRIVATE qilin_imgui qilin_warnings)
+    add_test(NAME flipper_menu_text_test COMMAND flipper_menu_text_test ${CMAKE_CURRENT_SOURCE_DIR}/flipper/src)
+    set_tests_properties(flipper_menu_text_test PROPERTIES TIMEOUT 60)
 
     # F-Zero AX's cabinet: its boards, controls, card reader and saved memories, without the game.
     add_executable(flipper_triforce_test flipper/tests/triforce_test.cpp ${avf_triforce_sources} ${avf_src}/save_history.cpp)

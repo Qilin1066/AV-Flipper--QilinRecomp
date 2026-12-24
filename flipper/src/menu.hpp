@@ -31,12 +31,17 @@
 #include <vector>
 
 #include "qilin/host/display.hpp"
+#include "qilin/host/joystick.hpp"
 #include "qilin/host/later.hpp"
 #include "card.hpp"
 #include "settings.hpp"
 #include "save_history.hpp"
 
 namespace avf {
+
+// The language of the menu, its notices and the message boxes (menu_text.hpp), from
+// Settings::menu_language: 0 the system's, else the one chosen.
+void choose_menu_language(unsigned setting);
 
 class Menu {
 public:
@@ -112,6 +117,13 @@ private:
     bool save();  // false (and said) if the settings file couldn't be written
     void draw_menu();
     void controls_page();
+    void motion_section();   // the Controls page's: Super Monkey Ball's motion control
+    void wheel_section();    // the F-Zero games' steering wheel and pedals
+    // A list of inputs that a press adds to, as a table's row: what it is, the inputs (a click
+    // removes one) and Add. `press`: what to press, with the seconds left as %u.
+    void inputs_row(const char* label, std::vector<Binding>& list, int capture, const char* press);
+    void begin_capture(int capture);
+    void capture_wheel();    // the wheel's part of setting a control, once a tick
     void display_page();
     void game_page();
     void cards_section();
@@ -155,7 +167,10 @@ private:
     // Setting a control by pressing it.
     unsigned player_ = 0;        // whose controls the page shows
     int capture_ = -1;           // the Control being set (kCaptureReset: the reset button), or -1
-    static constexpr int kCaptureReset = int(kControlCount);
+    static constexpr int kCaptureReset = int(kControlCount), kCaptureLevel = kCaptureReset + 1;
+    // The wheel's axes (steering, accelerator, brake), then F-Zero AX's buttons on it: only a wheel's inputs set these.
+    static constexpr int kCaptureAxis = kCaptureLevel + 1, kCaptureCabinet = kCaptureAxis + 3;
+    std::vector<qilin::host::JoystickAxis> capture_axes_;  // where every axis was as it began
     uint64_t capture_until_ = 0;
     uint32_t capture_held_ = 0;  // the pad's buttons held when it began (they don't count)
     bool wait_release_ = false;  // after a pad button was taken: gamepad navigation back once it's let go

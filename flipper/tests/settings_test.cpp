@@ -1,5 +1,6 @@
 // The settings file (flipper/src/settings.cpp): what it writes reads back
 // the same, edits are read, and mistakes are reported with their line.
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <clocale>
@@ -17,6 +18,7 @@
 #include <vector>
 
 #include "settings.hpp"
+#include "qilin/host/joystick.hpp"
 #include "qilin/host/pad.hpp"
 
 namespace {
@@ -39,11 +41,18 @@ bool same(const avf::Settings& a, const avf::Settings& b) {
         a.variable_refresh != b.variable_refresh || a.volume != b.volume || a.mute_unfocused != b.mute_unfocused ||
         a.sound_output != b.sound_output || a.sound_device != b.sound_device || a.sound_latency_ms != b.sound_latency_ms || a.sound_exclusive != b.sound_exclusive || a.stick_deadzone != b.stick_deadzone ||
         a.stick_threshold != b.stick_threshold || a.trigger_threshold != b.trigger_threshold ||
-        a.rumble_strength != b.rumble_strength || a.language != b.language || a.sound != b.sound ||
+        a.rumble_strength != b.rumble_strength || a.menu_language != b.menu_language || a.language != b.language || a.sound != b.sound ||
         a.eu_rgb60 != b.eu_rgb60 || a.reset != b.reset ||
-        a.texture_dump != b.texture_dump || a.texture_load != b.texture_load)
+        a.texture_dump != b.texture_dump || a.texture_load != b.texture_load || a.motion != b.motion || a.motion_strength != b.motion_strength ||
+        a.motion_invert_x != b.motion_invert_x || a.motion_invert_y != b.motion_invert_y || a.motion_set_level != b.motion_set_level ||
+        a.wheel.steering != b.wheel.steering || a.wheel.accelerator != b.wheel.accelerator || a.wheel.brake != b.wheel.brake ||
+        a.wheel.range != b.wheel.range || a.wheel.deadzone != b.wheel.deadzone || a.wheel.accelerator_presses != b.wheel.accelerator_presses ||
+        a.wheel.brake_presses != b.wheel.brake_presses)
         return false;
+    for (size_t i = 0; i < avf::kWheelButtonNames.size(); ++i)
+        if (a.wheel.buttons[i] != b.wheel.buttons[i]) return false;
     for (unsigned p = 0; p < avf::kPlayers; ++p) {
+        if (a.players[p].motion_level != b.players[p].motion_level) return false;
         if (a.players[p].controller != b.players[p].controller || a.players[p].rumble != b.players[p].rumble) return false;
         for (unsigned c = 0; c < avf::kControlCount; ++c)
             if (a.players[p].controls[c] != b.players[p].controls[c]) return false;
@@ -175,7 +184,7 @@ int main(int argc, char** argv) {
           "an unknown control is reported with its line");
     check(error_of("[player1]\na = pad:Q\n").rfind("line 2: 'Q' isn't a pad input", 0) == 0, "an unknown pad input");
     check(error_of("[player1]\na = Z\n").rfind("line 2: 'Z' isn't an input", 0) == 0, "an input without its kind");
-    check(error_of("[player1]\na = wheel:3\n").rfind("line 2: 'wheel' isn't a kind of input", 0) == 0, "an unknown kind of input");
+    check(error_of("[player1]\na = paddle:3\n").rfind("line 2: 'paddle' isn't a kind of input", 0) == 0, "an unknown kind of input");
     check(error_has("[player1]\na = key:\n", "needs a key's name"), "a key without a name");
     {  // the comma key, as the menu binds it (SDL names it ","), is written key:, and read back
         avf::Settings s = avf::default_settings(), back;
@@ -562,13 +571,14 @@ int main(int argc, char** argv) {
         s.fsr3 = avf::Fsr3::balanced, s.fsr3_frame_generation = true;
         s.scanlines = 80, s.mask = 0, s.scale = 5, s.anisotropy = 8, s.draw_distance = 16, s.msaa = 8, s.true_color = false, s.vsync = false;
         s.frame_rate = avf::FrameRate::unlimited, s.low_latency = false, s.gpu = "AMD Radeon RX 6600", s.performance_overlay = true;
-        s.match_refresh = false, s.variable_refresh = true;
+        s.match_refresh = false, s.variable_refresh = true, s.menu_language = 3;
         s.texture_dump = true, s.texture_load = false;
         s.volume = 65, s.mute_unfocused = true, s.sound_output = host::SoundOutput::device, s.sound_device = "Speakers (Realtek Audio) #2"; s.sound_latency_ms = 15, s.sound_exclusive = true;
         s.stick_deadzone = 5, s.stick_threshold = 20, s.trigger_threshold = 30, s.rumble_strength = 45;
         s.lod_bias = -3; s.interpolation_delay = 25;
         for (unsigned p = 0; p < avf::kPlayers; ++p) {  // every control of every player away from its default
             s.players[p].rumble = false;
+            s.players[p].motion_level = {int(p) - 3, 80, 60};
             for (unsigned c = 0; c < avf::kControlCount; ++c) s.players[p].controls[c] = {{Binding::kKey, 0, "Keypad " + std::to_string(100 * p + c)}};
         }
         s.players[2].controller = "guid:n:70616433:0";
@@ -580,6 +590,13 @@ int main(int argc, char** argv) {
         s.players[2].controls[avf::kCtlStart].clear();
         s.sound = 0, s.language = 3, s.eu_rgb60 = true;
         s.reset = {{Binding::kKey, 0, "Right Ctrl"}, {Binding::kPad, host::kPadGuide, {}}, {Binding::kMouse, 0, {}}};
+        s.motion = true, s.motion_strength = 150, s.motion_invert_x = s.motion_invert_y = true;
+        s.motion_set_level = {{Binding::kPad, host::kPadL3, {}}};
+        s.wheel.steering = {"guid:n:7768656c:0", 0, 0, -32768}, s.wheel.accelerator = {"guid:n:7768656c:0", 2, 32767, -32768};
+        s.wheel.brake = {"guid:s:70#:1", 3, -32768, 32767}, s.wheel.range = 40, s.wheel.deadzone = 3;
+        s.wheel.accelerator_presses = avf::kCtlR, s.wheel.brake_presses = avf::kCtlL;
+        for (size_t i = 0; i < avf::kWheelButtonNames.size(); ++i)
+            s.wheel.buttons[i] = {{Binding::kWheel, unsigned(i), "guid:n:7768656c:0"}, {Binding::kWheel, host::kJoystickHat + 4 + unsigned(i % 4), "guid:s:70#:1"}};
         avf::Settings back;
         std::string e;
         check(avf::parse_settings(avf::settings_text(s), back, e) && same(back, s), "every setting reads back as written");
@@ -602,6 +619,49 @@ int main(int argc, char** argv) {
             if (!written.contains(key) || written.at(key) == value) unchanged += " " + key;
         check(!defaults.empty() && unchanged.empty(), ("every key of the file is in that check (unchanged:" + unchanged + ")").c_str());
         check(avf::settings_text(back) == avf::settings_text(s), "and every one is written back as it was read");
+    }
+    {
+        // A file from before motion control and wheels, its bindings the player's own: read without a
+        // word against it, nothing new switched on, and every line of it written back as it was.
+        std::string old =
+            "[display]\nfullscreen = true\naspect = 16:9\n[sound]\nvolume = 65\n"
+            "[controls]\nstick_deadzone = 7\nstick_threshold = 40\ntrigger_threshold = 35\nrumble_strength = 60\nreset = key:F2, pad:Guide\n";
+        for (int p = 1; p <= 4; ++p) {
+            old += "[player" + std::to_string(p) + "]\ncontroller = " + (p == 2 ? "030000005e040000:n:58626f78:1" : "") + "\nrumble = false\n";
+            for (unsigned c = 0; c < avf::kControlCount; ++c)
+                old += std::string(avf::control_name(avf::Control(c))) + " = " + (p == 1 ? "pad:LSUp, key:Keypad " + std::to_string(c) : c % 2 ? "pad:P1" : "mouse") + "\n";
+        }
+        old += "[console]\nlanguage = french\nsound = mono\npal60 = true\n";
+        avf::Settings s;
+        std::string e;
+        check(avf::parse_settings(old, s, e) && e.empty(), "an older settings file reads");
+        check(!s.motion && s.motion_set_level.empty() && s.wheel.steering.device.empty() && s.wheel.accelerator.device.empty() && s.wheel.brake.device.empty() &&
+                  std::all_of(std::begin(s.wheel.buttons), std::end(s.wheel.buttons), [](const auto& list) { return list.empty(); }),
+              "with motion control off and no wheel");
+        const std::string now = avf::settings_text(s);
+        std::string section, lost;
+        std::istringstream lines(old);
+        for (std::string l; std::getline(lines, l);) {
+            if (l.front() == '[') {
+                section = l;
+                continue;
+            }
+            while (l.back() == ' ') l.pop_back();
+            const size_t from = now.find("\n" + section + "\n"), to = now.find("\n[", from + 1), at = now.find("\n" + l, from);
+            const size_t end = at == std::string::npos ? at : now.find_first_not_of(' ', at + 1 + l.size());
+            if (from == std::string::npos || at == std::string::npos || at > to || now[end] != '\n') lost += " " + section + l;
+        }
+        check(lost.empty(), ("and every line of it is written back as it was (lost:" + lost + ")").c_str());
+    }
+    {
+        check(error_has("[controls]\nmotion_strength = 10\n", "50 to 400") && error_has("[player1]\nmotion_level = 0 0 0\n", "motion_level is three") &&
+                  error_has("[player1]\nmotion_level = 0 100\n", "motion_level is three"),
+              "motion control's settings say what they take");
+        check(error_has("[wheel]\nsteering = dev axis 0 5 5\n", "a device's axis") && error_has("[wheel]\nsteering = dev 0\n", "a device's axis") &&
+                  error_has("[wheel]\nboost = pad:A\n", "takes a wheel's buttons") && error_has("[wheel]\nhorn = wheel:dev/button0\n", "[wheel] has no 'horn'") &&
+                  error_has("[wheel]\nboost = wheel:dev/button256\n", "isn't a wheel's input") && error_has("[player1]\na = wheel:dev\n", "isn't a wheel's input") &&
+                  error_of("[wheel]\nboost = wheel:dev/button255, wheel:dev/hat31right\n").empty(),
+              "and the wheel's");
     }
     {
         // Names from drivers can end in a tab: quoted, so reading doesn't trim it (found by fuzzing

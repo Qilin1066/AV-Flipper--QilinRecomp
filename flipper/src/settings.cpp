@@ -1,6 +1,7 @@
 #include "settings.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cerrno>
 #include <cmath>
@@ -11,9 +12,13 @@
 #include <set>
 #include <span>
 #include <sstream>
+#include <string>
 #include <system_error>
+#include <utility>
+#include <vector>
 
 #include "qilin/host/cache_file.hpp"
+#include "qilin/host/joystick.hpp"
 #include "qilin/host/pad.hpp"
 #include "qilin/path.hpp"
 #include "qilin/rt/file.hpp"
@@ -52,6 +57,8 @@ constexpr PadName kPadNames[] = {
 constexpr const char* kPadList =
     "Up Down Left Right A B X Y Start Back Guide LB RB LT RT L3 R3 LSUp LSDown LSLeft LSRight RSUp RSDown RSLeft RSRight Misc P1 P2 P3 "
     "P4 Touchpad";
+
+constexpr const char* kHatWays[] = {"up", "down", "left", "right"};  // joystick.hpp's order
 
 std::string trim(const std::string& s) {
     size_t a = 0, b = s.size();
@@ -99,8 +106,58 @@ bool parse_binding(const std::string& text, Binding& b, std::string& why) {
         b = {Binding::kKey, 0, name};
         return true;
     }
-    why = "'" + kind + "' isn't a kind of input (pad, key, mouse)";
+    if (kind == "wheel") {
+        // wheel:<device>/button<n>, wheel:<device>/hat<n>up. (The device's key has no slash.)
+        const size_t slash = name.rfind('/');
+        const std::string input = slash == std::string::npos ? std::string() : lower(name.substr(slash + 1));
+        const auto number = [&](size_t from, size_t to, unsigned most, unsigned& n) {
+            if (from >= to || to - from > 3) return false;
+            n = 0;
+            for (size_t i = from; i < to; ++i) {
+                if (!std::isdigit(static_cast<unsigned char>(input[i]))) return false;
+                n = n * 10 + unsigned(input[i] - '0');
+            }
+            return n < most;
+        };
+        unsigned n = 0;
+        if (slash != std::string::npos && slash > 0) {
+            if (input.starts_with("button") && number(6, input.size(), host::kJoystickHat, n)) {
+                b = {Binding::kWheel, n, name.substr(0, slash)};
+                return true;
+            }
+            if (input.starts_with("hat"))
+                for (unsigned way = 0; way < 4; ++way)
+                    if (const std::string w = kHatWays[way]; input.ends_with(w) && number(3, input.size() - w.size(), host::kJoystickHats, n)) {
+                        b = {Binding::kWheel, host::kJoystickHat + 4 * n + way, name.substr(0, slash)};
+                        return true;
+                    }
+        }
+        why = "wheel:" + name + " isn't a wheel's input (wheel:<device>/button<number> or wheel:<device>/hat<number>up, down, left or right)";
+        return false;
+    }
+    why = "'" + kind + "' isn't a kind of input (pad, key, mouse, wheel)";
     return false;
+}
+
+// A wheel's axis: "<device> axis <number> <from> <to>", or nothing for none.
+bool parse_wheel_axis(const std::string& value, WheelAxis& out) {
+    if (trim(value).empty()) {
+        out = {};
+        return true;
+    }
+    std::istringstream in(value);
+    in.imbue(std::locale::classic());
+    WheelAxis a;
+    std::string word, more;
+    if (!(in >> a.device >> word >> a.axis >> a.from >> a.to) || in >> more || word != "axis" || a.axis >= 64 || a.from < -32768 || a.from > 32767 ||
+        a.to < -32768 || a.to > 32767 || std::abs(a.to - a.from) < 1000)
+        return false;
+    out = std::move(a);
+    return true;
+}
+std::string wheel_axis_text(const WheelAxis& a) {
+    if (a.device.empty()) return {};
+    return a.device + " axis " + std::to_string(a.axis) + " " + std::to_string(a.from) + " " + std::to_string(a.to);
 }
 
 // A list of inputs split at its commas. The comma key is written key:, (the settings menu binds it
@@ -179,6 +236,9 @@ std::string binding_text(const Binding& b) {
     switch (b.kind) {
         case Binding::kMouse: return "mouse";
         case Binding::kKey: return "key:" + b.key;
+        case Binding::kWheel:
+            if (b.pad < host::kJoystickHat) return "wheel:" + b.key + "/button" + std::to_string(b.pad);
+            return "wheel:" + b.key + "/hat" + std::to_string((b.pad - host::kJoystickHat) / 4) + kHatWays[b.pad % 4];
         case Binding::kPad:
             if (const char* n = pad_button_name(b.pad)) return std::string("pad:") + n;
     }
@@ -189,6 +249,11 @@ std::string binding_label(const Binding& b) {
     switch (b.kind) {
         case Binding::kMouse: return "Mouse";
         case Binding::kKey: return b.key;
+        case Binding::kWheel: {  // (counted from 1, as the buttons are labelled where they are)
+            if (b.pad < host::kJoystickHat) return "Wheel button " + std::to_string(b.pad + 1);
+            const unsigned hat = (b.pad - host::kJoystickHat) / 4;
+            return "Wheel hat " + (hat ? std::to_string(hat + 1) + " " : std::string()) + kHatWays[b.pad % 4];
+        }
         case Binding::kPad:
             for (const PadName& p : kPadNames)
                 if (p.bit == b.pad) return p.label;
@@ -416,9 +481,9 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
         if (line.front() == '[') {
             if (line.back() != ']') return fail("a section is written [name]");
             section = lower(trim(line.substr(1, line.size() - 2)));
-            if (section != "display" && section != "sound" && section != "controls" && section != "console" &&
+            if (section != "display" && section != "sound" && section != "controls" && section != "console" && section != "wheel" &&
                 !(section.size() == 7 && section.starts_with("player") && section[6] >= '1' && section[6] <= '4'))
-                return fail("there's no section [" + section + "] (display, sound, controls, player1 to player4, console)");
+                return fail("there's no section [" + section + "] (display, sound, controls, wheel, player1 to player4, console)");
             return true;
         }
         const size_t eq = line.find('=');
@@ -593,6 +658,12 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
                 if (!boolean(s.low_latency)) return false;
             } else if (name == "gpu") {
                 s.gpu = value;
+            } else if (name == "menu_language") {
+                bool known = v == "system";
+                if (known) s.menu_language = 0;
+                for (unsigned i = 0; i < kLanguageNames.size(); ++i)
+                    if (v == kLanguageNames[i]) s.menu_language = i + 1, known = true;
+                if (!known) return fail("menu_language is system, english, german, french, spanish or italian");
             } else if (name == "performance_overlay") {
                 if (!boolean(s.performance_overlay)) return false;
             } else if (name == "match_refresh") {
@@ -607,7 +678,7 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
                 return fail("[display] has no '" + name +
                             "' (fullscreen monitor window aspect hud hud_placement hud_inset_x hud_inset_y scaling smooth smaa fsr sharpness fsr3 "
                             "fsr3_frame_generation look scanlines mask "
-                            "render_resolution anisotropy msaa draw_distance texture_lod_bias true_color vsync low_latency frame_rate interpolation_delay gpu performance_overlay "
+                            "render_resolution anisotropy msaa draw_distance texture_lod_bias true_color vsync low_latency frame_rate interpolation_delay gpu menu_language performance_overlay "
                             "match_refresh variable_refresh texture_dump texture_load)");
             }
             return true;
@@ -664,12 +735,58 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             } else if (name == "reset") {
                 std::string why;
                 if (!parse_bindings(value, s.reset, why)) return fail(why);
+            } else if (name == "motion") {
+                if (!boolean(s.motion)) return false;
+            } else if (name == "motion_strength") {
+                if (!number(s.motion_strength, 50, 400, "%")) return false;
+            } else if (name == "motion_invert_x") {
+                if (!boolean(s.motion_invert_x)) return false;
+            } else if (name == "motion_invert_y") {
+                if (!boolean(s.motion_invert_y)) return false;
+            } else if (name == "motion_set_level") {
+                std::string why;
+                if (!parse_bindings(value, s.motion_set_level, why)) return fail(why);
             } else {
                 return fail("[controls] has no '" + name +
-                            "' (stick_deadzone stick_threshold trigger_threshold rumble_strength reset; a player's controls are in "
+                            "' (stick_deadzone stick_threshold trigger_threshold rumble_strength reset motion motion_strength "
+                            "motion_invert_x motion_invert_y motion_set_level; a player's controls are in "
                             "[player1] to [player4])");
             }
             return true;
+        }
+        if (section == "wheel") {
+            const auto axis = [&](WheelAxis& to) {
+                return parse_wheel_axis(value, to) || fail(name + " is a device's axis: its identity, axis, a number, and from where to where it goes "
+                                                                  "(-32768 to 32767), as the settings menu writes it; or nothing");
+            };
+            const auto control = [&](Control& to) {
+                for (unsigned c = 0; c < kControlCount; ++c)
+                    if (v == kControlNames[c]) {
+                        to = Control(c);
+                        return true;
+                    }
+                return fail(name + " is one of a GameCube controller's controls (a b x y z l r start ...)");
+            };
+            Wheel& w = s.wheel;
+            if (name == "steering") return axis(w.steering);
+            if (name == "accelerator") return axis(w.accelerator);
+            if (name == "brake") return axis(w.brake);
+            if (name == "range") return number(w.range, 10, 100, "%");
+            if (name == "deadzone") return number(w.deadzone, 0, 50, "%");
+            if (name == "accelerator_presses") return control(w.accelerator_presses);
+            if (name == "brake_presses") return control(w.brake_presses);
+            for (size_t i = 0; i < kWheelButtonNames.size(); ++i) {
+                if (name != kWheelButtonNames[i]) continue;
+                std::string why;
+                std::vector<Binding> list;
+                if (!parse_bindings(value, list, why)) return fail(why);
+                for (const Binding& b : list)
+                    if (b.kind != Binding::kWheel) return fail(name + " takes a wheel's buttons (wheel:<device>/button<number>)");
+                w.buttons[i] = std::move(list);
+                return true;
+            }
+            return fail("[wheel] has no '" + name + "' (steering accelerator brake range deadzone accelerator_presses brake_presses, and F-Zero "
+                        "AX's paddle_left paddle_right boost start view_1 view_2 view_3 view_4 coin service test card)");
         }
         // [player1] to [player4]
         Player& p = s.players[section[6] - '1'];
@@ -681,11 +798,22 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             if (!boolean(p.rumble)) return false;
             return true;
         }
+        if (name == "motion_level") {
+            std::istringstream in_level(v);
+            in_level.imbue(std::locale::classic());
+            std::array<int, 3> up{};
+            std::string more;
+            if (!(in_level >> up[0] >> up[1] >> up[2]) || in_level >> more ||
+                std::any_of(up.begin(), up.end(), [](int x) { return x < -100 || x > 100; }) || (!up[0] && !up[1] && !up[2]))
+                return fail("motion_level is three whole numbers from -100 to 100, not all 0, as Set level writes them");
+            p.motion_level = up;
+            return true;
+        }
         unsigned c = 0;
         while (c < kControlCount && name != kControlNames[c]) ++c;
         if (c == kControlCount)
             return fail("'" + name + "' isn't one of a GameCube controller's controls (a b x y z l r start up down left right "
-                        "stick_up stick_down stick_left stick_right c_up c_down c_left c_right), controller or rumble");
+                        "stick_up stick_down stick_left stick_right c_up c_down c_left c_right), controller, rumble or motion_level");
         std::string why;
         if (!parse_bindings(value, p.controls[c], why)) return fail(why);
         return true;
@@ -749,6 +877,12 @@ std::string settings_text(const Settings& s) {
         for (char ch : v) out += ch == '"' ? std::string("\"\"") : std::string(1, ch);
         return out + "\"";
     };
+    const auto inputs = [&](const std::vector<Binding>& from) {  // " pad:A, key:X", or nothing
+        std::string list;
+        for (size_t i = 0; i < from.size(); ++i) list += (i ? ", " : "") + binding_text(from[i]);
+        return list.empty() ? std::string() : " " + q(list);
+    };
+    const auto axis = [&](const WheelAxis& a) { return a.device.empty() ? std::string() : " " + q(wheel_axis_text(a)); };
     std::string t =
         "# AV-Flipper QilinRecomp settings. The settings menu (F1 or Esc in the game) changes these and saves\n"
         "# them here; any text editor works too. Delete the file to get the defaults back.\n"
@@ -829,6 +963,9 @@ std::string settings_text(const Settings& s) {
         "interpolation_delay = " + std::to_string(s.interpolation_delay) + "\n"
         "# The graphics device, by name (empty: the best one).\n"
         "gpu = " + q(s.gpu) + "\n"
+        "# The language of the settings menu and its messages: system (the system's own), english, german, french,\n"
+        "# spanish or italian. (The game's is language, under [console].)\n"
+        "menu_language = " + std::string(s.menu_language >= 1 && s.menu_language <= kLanguageNames.size() ? kLanguageNames[s.menu_language - 1] : "system") + "\n"
         "# Frame rate, 1% and 0.1% lows and recent frame times in a corner (F3 switches it).\n"
         "performance_overlay = " + b(s.performance_overlay) + "\n"
         "# Fullscreen on a display whose refresh isn't a multiple of 60 Hz (75, 144, 165 Hz): switch to the\n"
@@ -876,11 +1013,17 @@ std::string settings_text(const Settings& s) {
         "# reset: the console's reset button, held while any of these inputs is (written as a player's controls\n"
         "# are, below; a pad's input on any controller). The game's own reset follows: back to its start. None\n"
         "# by default, as a stray press loses anything not yet saved.\n"
-        "reset =" + [&] {
-            std::string list;
-            for (size_t i = 0; i < s.reset.size(); ++i) list += (i ? ", " : "") + binding_text(s.reset[i]);
-            return list.empty() ? std::string() : " " + q(list);
-        }() + "\n"
+        "reset =" + inputs(s.reset) + "\n"
+        "# Super Monkey Ball: motion = true, and tilting the controller (one with motion sensors) or the phone tilts\n"
+        "# the main stick; the stick itself still works, and wins while it is pushed. motion_strength, 50-400\n"
+        "# percent: how much a tilt does (at 100 a tilt of 30 degrees is the stick all the way). motion_invert_x\n"
+        "# and _y turn left and right, and forward and back, over. motion_set_level: inputs that make the position\n"
+        "# the controller is in when they are pressed the level one (each player's motion_level, below).\n"
+        "motion = " + b(s.motion) + "\n"
+        "motion_strength = " + std::to_string(s.motion_strength) + "\n"
+        "motion_invert_x = " + b(s.motion_invert_x) + "\n"
+        "motion_invert_y = " + b(s.motion_invert_y) + "\n"
+        "motion_set_level =" + inputs(s.motion_set_level) + "\n"
         "\n"
         "# The four controller ports. controller: which controller plays the port: empty, automatic (the\n"
         "# controllers take the ports in the order each first has a button pressed); a device's identity, as\n"
@@ -895,6 +1038,8 @@ std::string settings_text(const Settings& s) {
         "#   key:<name>    a key, as SDL names it: A-Z, 0-9, Up, Down, Left, Right, Space, Return, Backspace,\n"
         "#                 Tab, Left Shift, Right Ctrl, F2 ... (not Escape, F1, F3, F9 or F11: the program's)\n"
         "#   mouse         the mouse's left button\n"
+        "#   wheel:<device>/<input>  a steering wheel's or another joystick's button (button0, button1 ...) or hat\n"
+        "#                 (hat0up, hat0down, hat0left, hat0right), as the settings menu writes it\n"
         "# A stick or a trigger bound to the stick's directions, the C-stick's or L and R is analogue; a key or\n"
         "# a button there presses all the way. A port with keys is always connected; the others while their\n"
         "# controller is.\n";
@@ -903,14 +1048,26 @@ std::string settings_text(const Settings& s) {
         t += "\n[player" + std::to_string(p + 1) + "]\n";
         t += "controller = " + q(pl.controller) + "\n";
         t += std::string("rumble = ") + b(pl.rumble) + "\n";
-        for (unsigned c = 0; c < kControlCount; ++c) {
-            std::string list;
-            for (size_t i = 0; i < pl.controls[c].size(); ++i) list += (i ? ", " : "") + binding_text(pl.controls[c][i]);
-            t += kControlNames[c];
-            t += list.empty() ? " =" : " = " + q(list);  // (a key can be called #)
-            t += "\n";
-        }
+        for (unsigned c = 0; c < kControlCount; ++c) t += kControlNames[c] + (" =" + inputs(pl.controls[c])) + "\n";  // (a key can be called #)
+        t += "motion_level = " + std::to_string(pl.motion_level[0]) + " " + std::to_string(pl.motion_level[1]) + " " + std::to_string(pl.motion_level[2]) + "\n";
     }
+    const Wheel& w = s.wheel;
+    t += "\n"
+         "[wheel]\n"
+         "# F-Zero GX and AX: a steering wheel and pedals that aren't a controller to SDL. steering, accelerator and\n"
+         "# brake: each an axis (the device's identity, axis, its number, where it rests and the end it is turned right\n"
+         "# or pressed to), as the settings menu's Controls page writes it. range, 10-100 percent: how much of the\n"
+         "# wheel's travel to each side is full lock. deadzone, 0-50 percent. F-Zero GX: accelerator_presses and\n"
+         "# brake_presses are the GameCube controller's control each pedal is, and the wheel's buttons are assigned in\n"
+         "# [player1]. F-Zero AX: the cabinet's own pedals, and its buttons below (as wheel:<device>/<input>).\n"
+         "steering =" + axis(w.steering) + "\n"
+         "accelerator =" + axis(w.accelerator) + "\n"
+         "brake =" + axis(w.brake) + "\n"
+         "range = " + std::to_string(w.range) + "\n"
+         "deadzone = " + std::to_string(w.deadzone) + "\n"
+         "accelerator_presses = " + kControlNames[w.accelerator_presses] + "\n"
+         "brake_presses = " + kControlNames[w.brake_presses] + "\n";
+    for (size_t i = 0; i < kWheelButtonNames.size(); ++i) t += kWheelButtonNames[i] + (" =" + inputs(w.buttons[i])) + "\n";
     t += "\n"
          "[console]\n"
          "# What the game reads as the GameCube's own settings, from the next start.\n"

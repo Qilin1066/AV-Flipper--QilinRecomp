@@ -14,10 +14,13 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "qilin/host/joystick.hpp"
+#include "qilin/host/motion.hpp"
 #include "qilin/host/pad.hpp"
 #include "qilin/host/frame_times.hpp"
 #include "qilin/host/picture.hpp"
@@ -70,6 +73,22 @@ public:
     std::string player_controller_key(int place) const;  // its Controller::key; empty: none there
     // The controller at a place, as of the last poll (not connected: at rest).
     PadState pad_state(int place) const;
+    // Motion sensors, read only while asked for (they cost a wireless controller battery). Which way
+    // is up for the controller at a place, in its own axes (motion.hpp), as of the last poll; on a
+    // phone or tablet, for the first place without such a controller, for the phone itself. None
+    // without sensors, before their first reading and while another window has the focus.
+    void set_motion(bool on);
+    bool has_motion(int place) const;
+    std::optional<Vec3> motion_up(int place) const;
+    // Steering wheels, pedals and other joysticks that are no controllers (joystick.hpp). An axis by
+    // its device's key, as of the last poll: false while the device isn't there or hasn't said
+    // where the axis is. A button or a hat's direction by the code joystick_code gives it, for key_down.
+    std::vector<Joystick> joysticks() const;
+    std::vector<JoystickAxis> joystick_axes() const;
+    bool joystick_axis(const std::string& device, unsigned axis, int& value) const;
+    std::optional<JoystickPress> joystick_press() const;  // one newly pressed in the last poll
+    static constexpr int kJoystickCodes = 0x10000;        // the first such code: every key's is below
+    int joystick_code(const std::string& device, unsigned input);
     bool focused() const;
     // iPadOS and iOS: the app isn't in front (the system's "will enter the
     // background" until "did enter the foreground", as of the last poll).

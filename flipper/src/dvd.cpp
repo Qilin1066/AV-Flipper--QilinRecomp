@@ -362,7 +362,7 @@ std::string how_to_check([[maybe_unused]] const std::string& image) {
 // A read that can't be had, however often it was tried: the drive's fatal error (cbForStateError's end).
 void fail_drive(Cpu& c, uint32_t length, uint32_t offset, const std::string& why) {
     const std::string image = image_name();
-    std::string problem = "The disc image " + image + " can't be read.\nIt is damaged, or was removed, or the drive it is on stopped answering.\n";  // (short lines: the menu doesn't wrap them)
+    std::string problem = "The disc image " + image + " can't be read.\nIt is damaged, or was removed, or the drive it is on stopped answering.\n";  // (whole sentences: each is a phrase of menu_phrases.inc)
     problem += how_to_check(image);
     char where[64];
     std::snprintf(where, sizeof where, " (%u bytes at %08X: ", length, offset);
@@ -405,7 +405,7 @@ bool read_stream(uint64_t offset, uint8_t* out, size_t bytes) {
             static_cast<unsigned long long>(offset), image.c_str(), read.error().c_str());
     const std::lock_guard lock(g_problem_lock);
     if (g_problem.empty() && !g_problem_stays)  // (a failed read's word is the weightier one, and stays on the screen once taken)
-        g_problem_stays = false, g_problem = "A part of the music can't be read from the disc image " + image + ":\nit is silent there, and the game goes on.\n" + how_to_check(image);
+        g_problem_stays = false, g_problem = "A part of the music can't be read from the disc image " + image + ".\nIt is silent there, and the game goes on.\n" + how_to_check(image);
     return false;
 }
 // Whether the game has taken note, so its own message is up. Super Monkey Ball asks once and then

@@ -17,13 +17,17 @@ struct Cameras {
     // Story mode's choice of a stage (and its name entry): a drawing from edge to edge, over a dish the
     // camera draws. And the game has a wide picture of its own (game_OwnWide), which cuts the 4:3 one's
     // top and bottom: under it the cameras are left as they are.
-    static bool flat_mode() {
-        static const build::Data own_wide("game_OwnWide"), submode("game_Submode");
+    static bool choosing() {
+        static const build::Data submode("game_Submode");
         constexpr uint32_t kScenario[] = {0x57, 0x58, 0x59, 0x5E};
         const uint32_t now = qilin::rt::peek32(submode());
         for (const uint32_t s : kScenario)
             if (now == s) return true;
-        return *qilin::rt::guest_ptr(own_wide()) != 0;
+        return false;
+    }
+    static bool flat_mode() {
+        static const build::Data own_wide("game_OwnWide");
+        return choosing() || *qilin::rt::guest_ptr(own_wide()) != 0;
     }
     static uint32_t mode() {
         static const build::Data place("game_Mode");
@@ -39,6 +43,12 @@ struct Cameras {
         for (const uint32_t s : kTogether)
             if (now == s) return true;
         return mode() == kMenus;
+    }
+    // Whether a stage, and not a menu, is there to be tilted (before the game's own module is linked: nothing).
+    static bool stage() {
+        constexpr uint32_t kMenus = 1;
+        static const build::Data place("game_Mode");
+        return place.linked() && mode() != kMenus && !choosing();
     }
     // In the main game the clock in the middle is no part of the score's line, nor in Monkey Shot the
     // letters of GO, which fall past it.
@@ -73,6 +83,7 @@ const Game supermonkeyball2 = {
     .window_title = "Super Monkey Ball 2",
     .disc_id = "GM2E8P",
     .hooks = MonkeyBallCameras<Cameras>::hooks,
+    .motion_steers = Cameras::stage,
 };
 
 }  // namespace avf::games

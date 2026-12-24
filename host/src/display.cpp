@@ -18,6 +18,7 @@
 #include <chrono>
 #include <map>
 #include <cmath>
+#include <optional>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -27,6 +28,7 @@
 
 #include "qilin/host/pacing.hpp"
 #include "qilin/host/vulkan.hpp"
+#include "devices.hpp"
 #include "post.hpp"
 #include "shaders.inc"
 
@@ -133,8 +135,9 @@ void list_controllers() {
         const char* name = SDL_GetJoystickNameForID(ids[i]);
         say("controllers: \"%s\" (vendor %04x, product %04x)%s", name ? name : "?", SDL_GetJoystickVendorForID(ids[i]),
             SDL_GetJoystickProductForID(ids[i]),
-            SDL_IsGamepad(ids[i]) ? "" : ": SDL doesn't know its button layout, so it can't be used as a pad (its line in a "
-                                         "gamecontrollerdb.txt next to the program gives it one)");
+            SDL_IsGamepad(ids[i]) ? "" : ": SDL doesn't know its button layout, so it isn't used as a pad (its line in a "
+                                         "gamecontrollerdb.txt next to the program gives it one); its buttons, and in the F-Zero "
+                                         "games its axes, can be assigned in the settings menu");
     }
     SDL_free(ids);
 }
@@ -285,6 +288,7 @@ struct Display::Impl {
         uint32_t tapped = 0;
         int trigger_peak_l = 0, trigger_peak_r = 0;
         std::array<uint32_t, 4> faces{kPadA, kPadB, kPadX, kPadY};  // south, east, west, north (pad_faces)
+        PadMotion motion;
     };
     // A button's input on this controller: the face buttons by its letters (pad_faces), the rest
     // as kGamepadButtons has them. Every reading of the buttons goes through here, so that the
@@ -299,6 +303,9 @@ struct Display::Impl {
         }
     }
     std::vector<Pad> pads;                // every controller, as opened
+    Joysticks sticks{controller_key};     // wheels, pedals and the like
+    PhoneMotion phone;
+    bool motion = false;                  // set_motion
     unsigned stick_threshold = 50, trigger_threshold = 50, rumble_strength = 100;
     std::array<std::string, kPlayerPlaces> selected;
     std::vector<std::string> joined;   // in the order each first had a button pressed
@@ -315,16 +322,7 @@ struct Display::Impl {
             say("controllers: can't open \"%s\": %s", SDL_GetGamepadNameForID(id) ? SDL_GetGamepadNameForID(id) : "?", SDL_GetError());
             return;
         }
-        char guid[33]{};
-        SDL_GUIDToString(SDL_GetGamepadGUIDForID(id), guid, sizeof guid);
-        const char* identity = SDL_GetGamepadSerial(pad);
-        std::string key = std::string(guid) + ":s:";
-        if (!identity || !*identity) { identity = SDL_GetGamepadName(pad); key = std::string(guid) + ":n:"; }
-        // Hex keeps serials/paths safe in the ini format, including #, commas and spaces.
-        constexpr char hex[] = "0123456789abcdef";
-        if (identity) for (const unsigned char* at = reinterpret_cast<const unsigned char*>(identity); *at; ++at) {
-            key += hex[*at >> 4]; key += hex[*at & 15];
-        }
+        std::string key = device_family(SDL_GetGamepadGUIDForID(id), SDL_GetGamepadSerial(pad), SDL_GetGamepadName(pad));
         std::vector<std::string> open;
         for (const Pad& existing : pads) open.push_back(existing.key);
         const char* path = SDL_GetGamepadPath(pad);
@@ -333,6 +331,7 @@ struct Display::Impl {
         Pad entry;
         entry.pad = pad; entry.id = id; entry.key = key;
         entry.faces = pad_faces(pad);
+        entry.motion.set(pad, motion);
         pads.push_back(std::move(entry));
         const char* name = SDL_GetGamepadName(pad);
         say("controllers: \"%s\" connected (press a button to check it)", name ? name : "a controller");
@@ -897,6 +896,7 @@ Display::Display(const Options& options) : impl_(std::make_unique<Impl>()) {
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) die("SDL can't start: %s", SDL_GetError());
         d.log_input = std::getenv("AVF_INPUT_LOG") != nullptr;
         list_controllers();
+        d.sticks.open_all();
         d.open_all_pads();  // those already connected (not only the ones SDL announces later)
         const SDL_DisplayID on = display_named(options.monitor);
         SDL_PropertiesID props = SDL_CreateProperties();
@@ -1002,6 +1002,8 @@ Display::~Display() {
 #endif
     d.gpu.destroy();
     while (!d.pads.empty()) d.close_pad(d.pads.back().id);
+    d.sticks.close_all();
+    d.phone.set(false);
     if (d.window) {
         SDL_DestroyWindow(d.window);
         // Only what this display started: SDL_Quit would also end the sound
@@ -1016,6 +1018,7 @@ bool Display::poll() {
     d.menu_pad_buttons = 0;
     for (Impl::Pad& pad : d.pads) pad.menu_tapped = pad.tapped = 0, pad.trigger_peak_l = pad.trigger_peak_r = 0;
     d.menu_mouse_buttons = 0;
+    d.sticks.begin();
     d.tapped_keys.fill(false);
     SDL_MouseButtonFlags mouse_pressed = 0;
     const SDL_WindowID keyboard_window = SDL_GetWindowID(d.window);
@@ -1024,6 +1027,17 @@ bool Display::poll() {
     const SDL_WindowID window_id = SDL_GetWindowID(d.window);
     while (SDL_PollEvent(&e)) {
         if (!accepts_event(e, window_id)) continue;
+        if (e.type == SDL_EVENT_GAMEPAD_SENSOR_UPDATE) {
+            for (Impl::Pad& pad : d.pads)
+                if (pad.id == e.gsensor.which) pad.motion.take(e.gsensor);
+            continue;
+        }
+        if (e.type == SDL_EVENT_SENSOR_UPDATE) {
+            const SDL_DisplayID on = SDL_GetDisplayForWindow(d.window);
+            d.phone.take(e.sensor, quarter_turns(SDL_GetNaturalDisplayOrientation(on), SDL_GetCurrentDisplayOrientation(on)));
+            continue;
+        }
+        if (e.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN && accepts_keys) d.sticks.take(e.jbutton);
         if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND || e.type == SDL_EVENT_DID_ENTER_BACKGROUND ||
             (e.type == SDL_EVENT_WINDOW_FOCUS_LOST && e.window.windowID == keyboard_window)) {
             d.tapped_keys.fill(false);
@@ -1063,7 +1077,10 @@ bool Display::poll() {
             say("the app is in front again: the game goes on");
         }
 #endif
-        if (e.type == SDL_EVENT_JOYSTICK_ADDED && !SDL_IsGamepad(e.jdevice.which)) list_controllers();  // say why it isn't used
+        if (e.type == SDL_EVENT_JOYSTICK_ADDED && !SDL_IsGamepad(e.jdevice.which) && d.sticks.open(e.jdevice.which))
+            list_controllers();  // say why it isn't used as one
+        if (e.type == SDL_EVENT_JOYSTICK_REMOVED)
+            if (const auto name = d.sticks.close(e.jdevice.which)) say("controllers: \"%s\" disconnected", name->c_str());
         if (e.type == SDL_EVENT_GAMEPAD_ADDED) d.open_pad(e.gdevice.which);
         if (e.type == SDL_EVENT_GAMEPAD_REMOVED) d.close_pad(e.gdevice.which);
         if (e.type == SDL_EVENT_GAMEPAD_REMAPPED) d.remap_pad(e.gdevice.which);
@@ -1142,6 +1159,7 @@ bool Display::poll() {
     const bool* held_keys = SDL_GetKeyboardState(&key_count);
     for (int i = 0; i < SDL_SCANCODE_COUNT; ++i)
         d.game_keys[i] = d.tapped_keys[i] || (held_keys && i < key_count && held_keys[i] && !d.consumed_keys[i]);
+    d.sticks.read(focused());
     if (!focused()) {  // nothing is held while another window has the focus
         d.buttons = 0;
         for (Impl::Pad& pad : d.pads) pad.analog_held = 0, pad.state = PadState{true, 0, 0, 0, 0, 0, 0, 0};
@@ -1226,6 +1244,7 @@ int Display::key_code(const char* name) const {
     return sc == SDL_SCANCODE_UNKNOWN ? -1 : static_cast<int>(sc);
 }
 bool Display::key_down(int code) const {
+    if (code >= kJoystickCodes) return impl_->sticks.down(code, kJoystickCodes);  // (all let go without the focus)
     int n = 0;
     const bool* k = keys_down(n);
     return k && code >= 0 && code < n && k[code];
@@ -1278,6 +1297,32 @@ PadState Display::pad_state(int place) const {
     const Impl::Pad* p = impl_->pad_at(place);
     return p ? p->state : PadState{};
 }
+
+void Display::set_motion(bool on) {
+    Impl& d = *impl_;
+    if (on == d.motion || !d.window) return;
+    d.motion = on;
+    for (Impl::Pad& pad : d.pads) pad.motion.set(pad.pad, on);
+#if defined(QILIN_IOS) || defined(QILIN_ANDROID)  // (a PC's own sensors aren't in the player's hands)
+    d.phone.set(on);
+#endif
+}
+bool Display::has_motion(int place) const {
+    const Impl::Pad* p = impl_->pad_at(place);
+    return (p && PadMotion::has(p->pad)) || (place == 0 && impl_->phone.has());
+}
+std::optional<Vec3> Display::motion_up(int place) const {
+    if (!focused()) return std::nullopt;
+    const Impl::Pad* p = impl_->pad_at(place);
+    if (p && PadMotion::has(p->pad)) return p->motion.up();
+    return place == 0 ? impl_->phone.up() : std::nullopt;
+}
+
+std::vector<Joystick> Display::joysticks() const { return impl_->sticks.list(); }
+std::vector<JoystickAxis> Display::joystick_axes() const { return impl_->sticks.axes(); }
+bool Display::joystick_axis(const std::string& device, unsigned axis, int& value) const { return impl_->sticks.axis(device, axis, value); }
+std::optional<JoystickPress> Display::joystick_press() const { return impl_->sticks.press(); }
+int Display::joystick_code(const std::string& device, unsigned input) { return impl_->sticks.code(device, input, kJoystickCodes); }
 
 // SDL's rumble runs for a set time: each call asks for a quarter of a second,
 // renewed every 100 ms while it's on, so a program that stops stops the rumble.

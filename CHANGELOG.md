@@ -15,9 +15,12 @@ Nothing has been released. All four games run and play in scripted tests on Wind
 - The Android app compiles several files at once, as many as the phone's cores and free memory allow, and says once what a disc it can't use is.
 - The Android APK is always signed, so that it installs: with the release key, or as a test build with the building computer's own.
 - A wide picture and pictures between frames for all four games. The F-Zero games' own 16:9 picture is used from 16:9 on.
+- Motion control for both Super Monkey Balls: tilting a controller with motion sensors, or the phone, tilts the stage. Off until it is switched on in the settings menu's Controls page, with its strength, either direction turned over, and a level position set by a button. Tested with made-up controllers only, not yet with a real one or a phone.
+- Steering wheels and pedals for F-Zero GX and AX, also ones that aren't a controller to the system: the axes and buttons are assigned in the Controls page. No force feedback. Tested with a made-up wheel only, not yet with a real one.
 - F-Zero GX's staff roll shows the pictures of a cup's races.
 - Music that a busy PC interrupted goes on as it should, in all four games: it could stop for good in the Super Monkey Balls and stutter to its end in the F-Zeros.
 - The launcher of the family's other projects as it is now (28): five languages, a read-only folder explained, no cut titles.
+- The settings menu, its notices, the message boxes and the Android app speak English, German, French, Spanish and Italian, in the system's language; the Game page has a setting for the game's menu. They are machine translations that no native speaker has read yet.
 - Memory cards in the settings menu: the saves on each card listed, copied out to a `.gci` file, brought in (`.gci`, `.gcs`, `.sav`) or deleted, and card B put in or taken out while the game runs.
 - The settings menu's Game page saves a screenshot or a bug report by a button, for touch and controllers; on Android each goes where you choose. Neither holds the menu, and neither makes the game wait for the disk.
 - The first build of a game waits less for one large file on a PC with many cores: the C++ is split into files of like size. The Android app keeps what it has compiled, so a build that was stopped goes on from there and an app update compiles only what changed.

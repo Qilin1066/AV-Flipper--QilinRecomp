@@ -49,6 +49,7 @@ Not done: play by hand in any game, listening, a game started on Android, the ot
 - Every address belongs in a build's description (`recomp/src/builds_<id>.inc`), found in that game's own code. A shape match is a candidate, not a fact.
 - Record where facts came from in [docs/provenance.md](docs/provenance.md). Don't copy GPL code. `smb-decomp` has no licence: names and addresses only.
 - Runtime code: no `std::format`. CI builds with GCC 14, Clang 19, Apple Clang and MSVC, with warnings as errors on all but GCC.
+- A text the player sees is written in English in the code and gets its line in `flipper/src/menu_phrases.inc` (the settings menu, notices, message boxes; `menu_text.hpp` says how) or in the Android app's `res/values*/strings.xml`: whole sentences, values as numbered places. `flipper_menu_text_test` and `tools/tests/android_words_test.py` name what is missing. Log lines, file names and settings keys stay English.
 - Comments and documents say what is true now.
 
 ## Commands
@@ -117,6 +118,7 @@ The older probe ([docs/probe.md](docs/probe.md)): `-DAVF_PROBE=ON`, target `avf_
 
 ## Not verified
 
+- The German, French, Spanish and Italian of the menu and the Android app are machine translations that no native speaker has read.
 - GCC, macOS, Linux and Android builds of the new tree: CI has not run on it yet.
 - F-Zero AX: the lamps' numbering, the card reader's printing, linked cabinets, and the arcade revision letter of the disc.
 - F-Zero AX stopped by itself in two of about thirty speeded-up test runs on a busy PC, and neither stop came again: once "the decoder has lost its place" in a display list, in a race at 12 times normal speed; once a C++ exception on the main thread at 8 times, which the crash report didn't name then and does now. The causes aren't known. Since then: the game's clock stands still for a late GPU counted from the moment a frame is handed to it, and for as long as it takes (`hold_for_gpu`, `flipper_fifo_test`), a way to the first kind of stop that was found by reading and isn't shown to be that run's; its message says what was last loaded into the list's memory, and `AVF_BAD_COMMAND_MEM=<file>` keeps the memory. Memory the system refuses is asked for again for two seconds (`qilin_crash_report_test_memory`), and the threads started while a game runs can be done without. Twelve more speeded-up runs, six of them past the place in the race, showed neither.

@@ -39,6 +39,10 @@ struct CabinetRamp {
 // `seconds`: since the last call.
 triforce::Inputs map_cabinet(const CabinetControls& bound, const qilin::host::PadState& pad, const KeySource& keys, unsigned stick_deadzone,
                              double seconds, CabinetRamp& ramp);
+// The settings' wheel buttons are in its order, from the paddles on.
+static_assert(kCabPaddleLeft + kWheelButtonNames.size() == kCabinetControls);
+// A steering wheel and its pedals, as they are (their buttons are bound as keys are).
+triforce::Inputs cabinet_from_wheel(const WheelState& state);
 // The same from a GameCube controller, for the input scripts (AVF_INPUT) and the touch controls, which
 // make one: the stick steers, R and L are the pedals, the C stick the paddles, A boosts, Start, the D-pad
 // is the view, Z a coin, Y the card, and Z with the C stick up the test button (with

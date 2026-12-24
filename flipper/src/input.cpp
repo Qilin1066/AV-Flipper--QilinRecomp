@@ -2,6 +2,7 @@
 #include "input.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -14,6 +15,8 @@
 #include "cabinet_pad.hpp"
 #include "input_map.hpp"
 #include "qilin/host/analog.hpp"
+#include "qilin/host/joystick.hpp"
+#include "qilin/host/motion.hpp"
 #include "qilin/host/script_timing.hpp"
 #include "qilin/rt/options.hpp"
 
@@ -175,6 +178,96 @@ GcPad map_gc_pad(const BoundControls& bound, const host::PadState& pad, const Ke
     return out;
 }
 
+// ---- motion control
+void apply_motion(GcPad& pad, const host::Vec3& up, const std::array<int, 3>& level, const Settings& s) {
+    if (pad.stick_x || pad.stick_y) return;
+    const host::Tilt tilt = host::tilt_between({float(level[0]), float(level[1]), float(level[2])}, up);
+    const float degrees = std::sqrt(tilt.right * tilt.right + tilt.forward * tilt.forward);
+    if (degrees <= kMotionRestDegrees) return;  // (a hand held still isn't quite)
+    const float full = std::max(kMotionDegrees * 100.0f / float(std::clamp(s.motion_strength, 50u, 400u)), kMotionRestDegrees + 1.0f);
+    const float far = std::min((degrees - kMotionRestDegrees) / (full - kMotionRestDegrees), 1.0f) / degrees;
+    gc_stick((s.motion_invert_x ? -far : far) * tilt.right, (s.motion_invert_y ? -far : far) * tilt.forward, pad.stick_x, pad.stick_y, kGcStickFull);
+}
+std::array<int, 3> motion_level(const host::Vec3& up) {
+    std::array<int, 3> out{};
+    for (size_t i = 0; i < out.size(); ++i) out[i] = std::clamp(int(std::lround(up[i] * 100.0f)), -100, 100);
+    return out[0] || out[1] || out[2] ? out : std::array<int, 3>{0, 100, 0};
+}
+
+// ---- a wheel and pedals
+WheelState read_wheel(const Wheel& wheel, const AxisSource& axis) {
+    // How far from where it rests to its end, or past the rest to the other side below 0.
+    const auto travel = [&](const WheelAxis& a) {
+        int value = 0;
+        if (a.device.empty() || a.to == a.from || !axis || !axis(a.device, a.axis, value)) return 0.0f;
+        return float(value - a.from) / float(a.to - a.from);
+    };
+    WheelState out;
+    const float turned = travel(wheel.steering), zone = float(std::min(wheel.deadzone, 50u)) / 100.0f;
+    const float range = float(std::clamp(wheel.range, 10u, 100u)) / 100.0f;
+    const float far = std::clamp((std::fabs(turned) / range - zone) / (1.0f - zone), 0.0f, 1.0f);
+    out.steering = turned < 0 ? -far : far;
+    out.accelerator = std::clamp(travel(wheel.accelerator), 0.0f, 1.0f);
+    out.brake = std::clamp(travel(wheel.brake), 0.0f, 1.0f);
+    return out;
+}
+
+void apply_wheel(GcPad& pad, const WheelState& state, const Wheel& wheel, unsigned trigger_threshold, uint8_t& held) {
+    const long across = std::lround(std::fabs(state.steering) * float(kGcWheelFull - kGcStickDead));
+    const int x = across > 0 ? int(across) + kGcStickDead : 0;
+    if (x > std::abs(int{pad.stick_x})) pad.stick_x = int8_t(state.steering < 0 ? -x : x);
+    const auto pedal = [&](float far, Control control, uint8_t bit) {
+        const bool trigger = control == kCtlL || control == kCtlR;
+        const float press = trigger ? float(std::clamp(trigger_threshold, 5u, 95u)) / 100.0f : 1.0f / 3.0f;
+        if (far > ((held & bit) ? host::axis_release(press, 1.0f) : press)) held = uint8_t(held | bit);
+        else held = uint8_t(held & ~bit);
+        const bool down = (held & bit) != 0;
+        if (trigger) {
+            uint8_t& value = control == kCtlL ? pad.l : pad.r;
+            if (far >= 0.02f) value = std::max(value, uint8_t(std::lround(float(kGcTriggerDead) + far * float(kGcTriggerFull - kGcTriggerDead))));
+            if (down) pad.buttons |= control == kCtlL ? kGcL : kGcR;
+            return;
+        }
+        if (!down) return;
+        for (const auto& b : kButtons)
+            if (b.control == control) pad.buttons |= b.bit;
+        const auto push = [](int8_t& to, int full) { to = int8_t(full); };
+        switch (control) {
+        case kCtlStickUp: push(pad.stick_y, kGcStickFull); break;
+        case kCtlStickDown: push(pad.stick_y, -kGcStickFull); break;
+        case kCtlStickLeft: push(pad.stick_x, -kGcStickFull); break;
+        case kCtlStickRight: push(pad.stick_x, kGcStickFull); break;
+        case kCtlCUp: push(pad.c_y, kGcCStickFull); break;
+        case kCtlCDown: push(pad.c_y, -kGcCStickFull); break;
+        case kCtlCLeft: push(pad.c_x, -kGcCStickFull); break;
+        case kCtlCRight: push(pad.c_x, kGcCStickFull); break;
+        default: break;
+        }
+    };
+    pedal(state.accelerator, wheel.accelerator_presses, 1);
+    pedal(state.brake, wheel.brake_presses, 2);
+}
+
+bool moved_axis(const std::vector<host::JoystickAxis>& before, const std::vector<host::JoystickAxis>& now, bool steering, WheelAxis& out) {
+    int furthest = steering ? 8000 : 16000;
+    bool found = false;
+    for (const host::JoystickAxis& a : now) {
+        if (!a.known) continue;
+        // Where it was as the assigning began; one that had said nothing yet, the first it said.
+        int rest = a.first;
+        for (const host::JoystickAxis& b : before)
+            if (b.device == a.device && b.axis == a.axis && b.known) rest = b.value;
+        const int moved = a.value - rest;
+        if (std::abs(moved) <= furthest) continue;
+        furthest = std::abs(moved), found = true;
+        out.device = a.device, out.axis = a.axis;
+        // A pedal rests at one end of its axis, or in the middle of one it shares with another pedal.
+        out.from = steering || std::abs(rest) < 6000 ? 0 : rest > 24000 ? 32767 : rest < -24000 ? -32768 : rest;
+        out.to = moved > 0 ? 32767 : -32768;
+    }
+    return found;
+}
+
 // ---- F-Zero AX's cabinet (cabinet_pad.hpp)
 namespace {
 constexpr struct {
@@ -257,6 +350,12 @@ triforce::Inputs map_cabinet(const CabinetControls& bound, const host::PadState&
     in.service = button(kCabService);
     in.test = button(kCabTest);
     in.card = button(kCabCard);
+    return in;
+}
+
+triforce::Inputs cabinet_from_wheel(const WheelState& state) {
+    triforce::Inputs in;
+    in.steering = state.steering, in.accelerator = state.accelerator, in.brake = state.brake;
     return in;
 }
 

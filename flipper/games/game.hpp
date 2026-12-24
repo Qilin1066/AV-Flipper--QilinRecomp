@@ -34,6 +34,9 @@ struct Game {
     // none. Read from the game's memory on the caller's thread, unsynchronised.
     bool (*camera_heading)(float& x, float& z) = nullptr;
     bool (*player_position)(float& x, float& z) = nullptr;
+    // Motion control (the settings' motion): whether tilting the controller tilts the main stick now.
+    // Null: this game has none. Read as the two above are.
+    bool (*motion_steers)() = nullptr;
 };
 
 // This program's game (select.cpp).

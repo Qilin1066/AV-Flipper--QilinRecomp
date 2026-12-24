@@ -49,6 +49,7 @@ const Game supermonkeyball = {
     .window_title = "Super Monkey Ball",
     .disc_id = "GMBE8P",
     .hooks = MonkeyBallCameras<Cameras>::hooks,
+    .motion_steers = [] { return !Cameras::flat_mode(); },  // (not in the menus, whose choice would run off)
 };
 
 }  // namespace avf::games

@@ -23,6 +23,7 @@
 #include <mutex>
 #include <ctime>
 #include <new>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -30,7 +31,11 @@
 
 #include "card.hpp"
 #include "enhance.hpp"
+#include "menu_text.hpp"
+#include "menu_widgets.hpp"
 #include "../games/game.hpp"
+#include "input.hpp"
+#include "input_map.hpp"
 #include "os.hpp"
 #include "save_history.hpp"
 #include "video.hpp"
@@ -47,6 +52,8 @@
 
 namespace avf {
 namespace host = qilin::host;
+namespace ImGui = avf::widgets;  // its words in the player's language (menu_text.hpp says how to add one)
+using text::filled;
 
 namespace {
 
@@ -230,31 +237,42 @@ bool ask_picker(Picker::Asked what, SDL_Window* window, uint32_t slot, bool repl
 bool copy_file(const std::string& from, const std::string& to, size_t most, std::string& error) {
     SDL_IOStream* in = SDL_IOFromFile(from.c_str(), "rb");
     if (!in) {
-        error = std::string("it can't be read: ") + SDL_GetError();
+        error = filled("it can't be read: {0}", {SDL_GetError()});
         return false;
     }
     SDL_IOStream* out = SDL_IOFromFile(to.c_str(), "wb");
-    if (!out) error = std::string("it can't be written there: ") + SDL_GetError();
+    if (!out) error = filled("it can't be written there: {0}", {SDL_GetError()});
     std::vector<uint8_t> bytes(size_t{256} << 10);
     size_t size = 0;
     while (error.empty()) {
         const size_t got = SDL_ReadIO(in, bytes.data(), bytes.size());
         size += got;
         if (got == 0) {
-            if (SDL_GetIOStatus(in) != SDL_IO_STATUS_EOF) error = std::string("it can't be read: ") + SDL_GetError();
+            if (SDL_GetIOStatus(in) != SDL_IO_STATUS_EOF) error = filled("it can't be read: {0}", {SDL_GetError()});
             break;
         }
         if (most && size > most) error = "it is larger than a whole card";
-        else if (SDL_WriteIO(out, bytes.data(), got) != got) error = std::string("it can't be written there: ") + SDL_GetError();
+        else if (SDL_WriteIO(out, bytes.data(), got) != got) error = filled("it can't be written there: {0}", {SDL_GetError()});
     }
     SDL_CloseIO(in);
     // (Closed whatever happened; a full disk or a lost connection may only show there.)
-    if (out && !SDL_CloseIO(out) && error.empty()) error = std::string("it can't be written there: ") + SDL_GetError();
+    if (out && !SDL_CloseIO(out) && error.empty()) error = filled("it can't be written there: {0}", {SDL_GetError()});
     return error.empty();
 }
 #endif
 
 }  // namespace
+
+void choose_menu_language(unsigned setting) {
+    std::optional<text::Language> language;
+    if (setting >= 1 && setting <= text::kLanguages.size()) language = static_cast<text::Language>(setting - 1);
+    int count = 0;
+    SDL_Locale** wanted = language ? nullptr : SDL_GetPreferredLocales(&count);
+    for (int i = 0; wanted && !language && i < count; ++i)
+        if (wanted[i]->language) language = text::language_of(wanted[i]->language);
+    SDL_free(wanted);
+    text::g_language.store(language.value_or(text::Language::English), std::memory_order_relaxed);
+}
 
 Menu::Menu(host::Display& display, Settings& settings, std::filesystem::path folder)
     : display_(display), s_(settings), folder_(std::move(folder)) {
@@ -467,7 +485,7 @@ bool Menu::save() {
         qilin::rt::log("the settings can't be saved to %s", where.c_str());
         // On screen too: a full disk, or the file held by a sync client or a virus scanner, and the player thought the
         // changes kept (as Toy Commander's).
-        notify("The settings couldn't be saved to " + where + ": they last until the game closes. Change one again to retry.");
+        notify(filled("The settings couldn't be saved to {0}: they last until the game closes. Change one again to retry.", {where}));
         return false;
     }
     return true;
@@ -492,12 +510,13 @@ bool Menu::handle(const void* event) {
             const char* name = SDL_GetScancodeName(e.key.scancode);
             if (e.key.scancode == SDL_SCANCODE_ESCAPE) {
                 capture_ = -1, wait_release_ = true, note_.clear();
+            } else if (capture_ >= kCaptureAxis) {
+                note_ = "That is a key: this one is set by the wheel or its pedals (Esc: cancel).";
             } else if (name && *name && !key_reserved(name)) {
                 bind({Binding::kKey, 0, name});
             } else if (name && *name) {
                 // (Said: the press was taken in silence, and the countdown went on as if nothing had happened.)
-                note_ = std::string(name) + " is kept for the program (F1 and Esc: this menu, F3: frame times, F9: a capture, "
-                                            "F11: full screen): press another key.";
+                note_ = filled("{0} is kept for the program (F1 and Esc: this menu, F3: frame times, F9: a capture, F11: full screen): press another key.", {name});
             }
         }
         return true;
@@ -525,7 +544,8 @@ bool Menu::handle(const void* event) {
             // F12: a screenshot, unless the player has made it a control (it isn't kept for the program).
             if (!e.key.repeat && e.key.scancode == SDL_SCANCODE_F12) {
                 const auto f12 = [](const Binding& b) { return b.kind == Binding::kKey && SDL_GetScancodeFromName(b.key.c_str()) == SDL_SCANCODE_F12; };
-                bool bound = std::any_of(s_.reset.begin(), s_.reset.end(), f12);
+                bool bound = std::any_of(s_.reset.begin(), s_.reset.end(), f12) ||
+                             std::any_of(s_.motion_set_level.begin(), s_.motion_set_level.end(), f12);
                 for (const Player& pl : s_.players)
                     for (const auto& list : pl.controls) bound = bound || std::any_of(list.begin(), list.end(), f12);
                 if (!bound) {
@@ -608,7 +628,15 @@ void Menu::close() {
 // inputs are any controller's, so they leave every player's controls.
 void Menu::bind(const Binding& b) {
     note_.clear();
-    const bool reset = capture_ == kCaptureReset;
+    if (capture_ >= kCaptureCabinet) {  // F-Zero AX's buttons on a wheel, a table of their own
+        for (auto& list : s_.wheel.buttons) std::erase(list, b);
+        s_.wheel.buttons[capture_ - kCaptureCabinet].push_back(b);
+        controls_changed_ = true;
+        capture_ = -1;
+        wait_release_ = true;
+        return;
+    }
+    const bool reset = capture_ == kCaptureReset || capture_ == kCaptureLevel;  // everybody's
     for (unsigned p = 0; p < kPlayers; ++p) {
         if (b.kind == Binding::kPad && p != player_ && !reset) continue;
         for (unsigned c = 0; c < kControlCount; ++c) {
@@ -616,18 +644,21 @@ void Menu::bind(const Binding& b) {
             const auto it = std::find(list.begin(), list.end(), b);
             if (it == list.end()) continue;
             if (p != player_ || int(c) != capture_) {
-                note_ = input_label(b) + " moved here from " + control_label(Control(c));
-                if (p != player_) note_ += " (player " + std::to_string(p + 1) + ")";
-                note_ += ".";
+                note_ = p == player_ ? filled("{0} moved here from {1}.", {input_label(b), control_label(Control(c))})
+                                     : filled("{0} moved here from {1} (player {2}).", {input_label(b), control_label(Control(c)), std::to_string(p + 1)});
             }
             list.erase(it);
         }
     }
     if (const auto it = std::find(s_.reset.begin(), s_.reset.end(), b); it != s_.reset.end()) {
-        if (!reset) note_ = input_label(b) + " moved here from Reset (console button).";
+        if (capture_ != kCaptureReset) note_ = filled("{0} moved here from {1}.", {input_label(b), "Reset (console button)"});
         s_.reset.erase(it);
     }
-    (reset ? s_.reset : s_.players[player_].controls[capture_]).push_back(b);
+    if (const auto it = std::find(s_.motion_set_level.begin(), s_.motion_set_level.end(), b); it != s_.motion_set_level.end()) {
+        if (capture_ != kCaptureLevel) note_ = filled("{0} moved here from {1}.", {input_label(b), "Set level"});
+        s_.motion_set_level.erase(it);
+    }
+    (capture_ == kCaptureLevel ? s_.motion_set_level : reset ? s_.reset : s_.players[player_].controls[capture_]).push_back(b);
     controls_changed_ = true;
     capture_ = -1;
     wait_release_ = true;
@@ -646,10 +677,11 @@ void Menu::tick() {
 #endif
     say_pictures();
     ImGuiIO& io = ImGui::GetIO();
+    if (open_ && capture_ >= 0) capture_wheel();
     if (open_ && capture_ >= 0) {
         // A pad's button, stick or trigger, or a click, pressed since it began sets the control.
         const uint32_t held = display_.buttons_for_menu();
-        const uint32_t fresh = held & ~capture_held_;
+        const uint32_t fresh = capture_ >= kCaptureAxis ? 0 : held & ~capture_held_;
         capture_held_ &= held;  // let go, a button counts again
         if (fresh) {
             const uint32_t bit = lowest_bit(fresh);
@@ -788,10 +820,10 @@ void Menu::finish_capture() {
             std::string text = info + "frames captured: " + std::to_string(report->frames.size()) + state;
             if (report->lost) text += "pictures left out for lack of memory: " + std::to_string(report->lost) + "\n";
             tar.add_text(name + "/info.txt", text);
-            if (tar.close()) said = "Captured for a report: " + qilin::utf8_path(file), written = file;
-            else said = "The capture couldn't be written to " + qilin::utf8_path(file);
+            if (tar.close()) said = filled("Captured for a report: {0}", {qilin::utf8_path(file)}), written = file;
+            else said = filled("The capture couldn't be written to {0}", {qilin::utf8_path(file)});
         } catch (const std::exception& e) {  // (out of memory, above all: no reason to end the game)
-            said = std::string("The capture couldn't be saved: ") + e.what();
+            said = filled("The capture couldn't be saved: {0}", {e.what()});
         }
         picture_done(std::move(said), std::move(written));
     });
@@ -836,13 +868,13 @@ void Menu::take_screenshot() {
                 const std::filesystem::path file = dir / ((n == 1 ? base : base + "-" + std::to_string(n)) + ".png");
                 const host::NewPng made = host::save_new_png(file, w, h, rgba.data(), error);
                 if (made == host::NewPng::kept) continue;  // (one this second already: the next name)
-                said = made == host::NewPng::written ? "Screenshot: " + qilin::utf8_path(file)
-                                                     : "The screenshot couldn't be saved to " + qilin::utf8_path(file) + ": " + error;
+                said = made == host::NewPng::written ? filled("Screenshot: {0}", {qilin::utf8_path(file)})
+                                                     : filled("The screenshot couldn't be saved to {0}: {1}", {qilin::utf8_path(file), error});
                 if (made == host::NewPng::written) written = file;
                 break;
             }
         } catch (const std::exception& e) {  // (out of memory, above all: no reason to end the game)
-            said = std::string("The screenshot couldn't be saved: ") + e.what();
+            said = filled("The screenshot couldn't be saved: {0}", {e.what()});
         }
         picture_done(std::move(said), std::move(written));
     });
@@ -1037,6 +1069,188 @@ void Menu::draw_menu() {
     ImGui::End();
 }
 
+void Menu::begin_capture(int capture) {
+    capture_ = capture;
+    capture_until_ = SDL_GetTicks() + kCaptureMs;
+    capture_held_ = display_.buttons_for_menu();
+    capture_axes_ = display_.joystick_axes();
+    note_.clear();
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags = (io.ConfigFlags & ~ImGuiConfigFlags_NavEnableGamepad) | ImGuiConfigFlags_NoMouse;
+}
+
+// A wheel's button sets whatever is being set, an axis an axis.
+void Menu::capture_wheel() {
+    if (capture_ >= kCaptureAxis && capture_ < kCaptureCabinet) {
+        const bool steering = capture_ == kCaptureAxis;
+        WheelAxis moved;
+        if (!moved_axis(capture_axes_, display_.joystick_axes(), steering, moved)) return;
+        (steering ? s_.wheel.steering : capture_ == kCaptureAxis + 1 ? s_.wheel.accelerator : s_.wheel.brake) = moved;
+        capture_ = -1;
+        wait_release_ = true;
+        note_.clear();
+    } else if (const auto press = display_.joystick_press()) {
+        bind({Binding::kWheel, press->input, press->device});
+    }
+}
+
+void Menu::inputs_row(const char* label, std::vector<Binding>& list, int capture, const char* press) {
+    ImGui::PushID(label);
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    ImGui::TableNextColumn();
+    if (capture_ == capture) {
+        const uint64_t left = capture_until_ > SDL_GetTicks() ? (capture_until_ - SDL_GetTicks() + 999) / 1000 : 0;
+        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), press, unsigned(left));
+    } else {
+        if (list.empty()) ImGui::TextDisabled("unused");
+        for (size_t i = 0; i < list.size(); ++i) {
+            const std::string text = input_label(list[i]);
+            ImGui::PushID(int(i));
+            if (i) beside(text.c_str(), button_width());
+            const bool remove = ImGui::SmallButton(text.c_str());
+            ImGui::PopID();
+            if (!remove) continue;
+            list.erase(list.begin() + std::ptrdiff_t(i));
+            controls_changed_ = true;
+            note_.clear();
+            break;
+        }
+    }
+    ImGui::TableNextColumn();
+    ImGui::BeginDisabled(capture_ >= 0);
+    if (ImGui::SmallButton("Add")) begin_capture(capture);
+    ImGui::EndDisabled();
+    ImGui::PopID();
+}
+
+void Menu::motion_section() {
+    ImGui::SeparatorText("Motion control");
+    ImGui::Checkbox("Tilt the stage by tilting the controller", &s_.motion);
+    display_.set_motion(s_.motion);
+    ImGui::TextWrapped("For controllers with motion sensors (DualSense, DualShock 4, Switch controllers and others), and for the phone itself. "
+                       "The stick still works, and wins while it is pushed. The game's menus are worked by the stick or the D-pad.");
+    if (!s_.motion) return;
+    int strength = int(s_.motion_strength);
+    if (ImGui::SliderInt("Tilt strength", &strength, 50, 400, "%d%%", ImGuiSliderFlags_AlwaysClamp)) s_.motion_strength = unsigned(strength);
+    ImGui::Checkbox("Invert left and right", &s_.motion_invert_x);
+    ImGui::Checkbox("Invert forward and back", &s_.motion_invert_y);
+    for (unsigned p = 0; p < kPlayers; ++p) {
+        if (!display_.has_motion(int(p))) {
+            if (p == 0) ImGui::TextDisabled("Player 1: no motion sensors found.");
+            continue;
+        }
+        ImGui::PushID(int(p));
+        const auto up = display_.motion_up(int(p));
+        ImGui::BeginDisabled(!up);
+        if (ImGui::Button("Set level") && up) s_.players[p].motion_level = motion_level(*up);
+        ImGui::EndDisabled();
+        if (up) {
+            GcPad pad{};
+            apply_motion(pad, *up, s_.players[p].motion_level, s_);
+            explain(filled("Player {0}: the stick would be at {1} across, {2} up",
+                           {std::to_string(p + 1), std::to_string(int(pad.stick_x)), std::to_string(int(pad.stick_y))}).c_str());
+        } else {
+            explain("Waiting for the motion sensors.");
+        }
+        ImGui::PopID();
+    }
+    ImGui::TextWrapped("Set level: hold the controller as you like to play, then press it.");
+    if (ImGui::BeginTable("motion", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch, 0.28f);
+        ImGui::TableSetupColumn("Pressed by", ImGuiTableColumnFlags_WidthStretch, 0.57f);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Add").x + button_width() + 2 * ImGui::GetStyle().CellPadding.x);
+        inputs_row("Set level (while playing)", s_.motion_set_level, kCaptureLevel, "Press a key, or a pad's button... (%u s)");
+        ImGui::EndTable();
+    }
+}
+
+void Menu::wheel_section() {
+    const bool cabinet = std::string_view(game().exe) == "fzeroax";
+    ImGui::SeparatorText("Steering wheel and pedals");
+    const auto devices = display_.joysticks();
+    if (devices.empty()) ImGui::TextWrapped("None connected. One listed above as a controller is played as a controller.");
+    for (const auto& device : devices) ImGui::TextWrapped("%s", device.name.c_str());
+    Wheel& w = s_.wheel;
+    if (devices.empty() && w.steering.device.empty() && w.accelerator.device.empty() && w.brake.device.empty()) return;
+    const WheelState now = read_wheel(w, [&](const std::string& device, unsigned axis, int& value) { return display_.joystick_axis(device, axis, value); });
+    if (ImGui::BeginTable("wheel", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("Axis", ImGuiTableColumnFlags_WidthStretch, 0.28f);
+        ImGui::TableSetupColumn("Now", ImGuiTableColumnFlags_WidthStretch, 0.42f);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch, 0.30f);
+        const struct {
+            const char* name;
+            const char* press;
+            WheelAxis& axis;
+            float at;
+        } rows[] = {{"Steering", "Turn the wheel to the right... (%u s)", w.steering, now.steering},
+                    {"Accelerator", "Press the accelerator... (%u s)", w.accelerator, now.accelerator},
+                    {"Brake", "Press the brake... (%u s)", w.brake, now.brake}};
+        for (int i = 0; i < 3; ++i) {
+            const auto& row = rows[i];
+            ImGui::PushID(i);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(row.name);
+            ImGui::TableNextColumn();
+            if (capture_ == kCaptureAxis + i) {
+                const uint64_t left = capture_until_ > SDL_GetTicks() ? (capture_until_ - SDL_GetTicks() + 999) / 1000 : 0;
+                ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), row.press, unsigned(left));
+            } else if (row.axis.device.empty()) {
+                ImGui::TextDisabled("unused");
+            } else {
+                const bool there = std::any_of(devices.begin(), devices.end(), [&](const auto& d) { return d.key == row.axis.device; });
+                if (there) ImGui::Text("Axis %u: %d%%", row.axis.axis + 1, int(row.at * 100.0f));
+                else ImGui::TextDisabled("Axis %u (disconnected)", row.axis.axis + 1);
+            }
+            ImGui::TableNextColumn();
+            ImGui::BeginDisabled(capture_ >= 0);
+            if (ImGui::SmallButton("Set")) begin_capture(kCaptureAxis + i);
+            if (!row.axis.device.empty()) {
+                beside("Remove", button_width());
+                if (ImGui::SmallButton("Remove")) row.axis = {};
+            }
+            ImGui::EndDisabled();
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    const auto percent = [](const char* label, unsigned& value, int lo, int hi) {
+        int v = int(value);
+        if (ImGui::SliderInt(label, &v, lo, hi, "%d%%", ImGuiSliderFlags_AlwaysClamp)) value = unsigned(v);
+    };
+    percent("Steering range", w.range, 10, 100);
+    ImGui::TextWrapped("How much of the wheel's travel is full lock. Less: the machine turns further for the same turn of the wheel.");
+    percent("Steering dead zone", w.deadzone, 0, 50);
+    if (!cabinet) {
+        const auto presses = [](const char* label, Control& value) {
+            if (!ImGui::BeginCombo(label, control_label(value))) return;
+            for (unsigned c = 0; c < kControlCount; ++c)
+                if (ImGui::Selectable(control_label(Control(c)), value == Control(c))) value = Control(c);
+            ImGui::EndCombo();
+        };
+        presses("The accelerator is", w.accelerator_presses);
+        presses("The brake is", w.brake_presses);
+        ImGui::TextWrapped("The wheel's buttons are assigned below, like any controller's.");
+        return;
+    }
+    if (ImGui::BeginTable("cabinet", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("The cabinet's", ImGuiTableColumnFlags_WidthStretch, 0.28f);
+        ImGui::TableSetupColumn("The wheel's button", ImGuiTableColumnFlags_WidthStretch, 0.57f);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Add").x + button_width() + 2 * ImGui::GetStyle().CellPadding.x);
+        ImGui::TableHeadersRow();
+        constexpr const char* kLabels[kWheelButtonNames.size()] = {"Left paddle", "Right paddle", "Boost", "Start", "View 1 (up)", "View 2 (down)",
+                                                                   "View 3 (left)", "View 4 (right)", "Coin", "Service credit", "Test menu", "Licence card"};
+        for (size_t i = 0; i < kWheelButtonNames.size(); ++i) inputs_row(kLabels[i], w.buttons[i], kCaptureCabinet + int(i), "Press a button on the wheel... (%u s)");
+        ImGui::EndTable();
+    }
+    ImGui::TextWrapped("The keyboard's and the controller's own controls work besides. After assigning a wheel, the game's adjustment of the wheel's "
+                       "and pedals' ends can be done again from its test menu.");
+}
+
 void Menu::controls_page() {
     ImGui::SeparatorText("Controllers");
     auto devices = display_.controllers();
@@ -1052,10 +1266,13 @@ void Menu::controls_page() {
     for (const auto& device : devices) ImGui::BulletText("%s", device.name.c_str());
     // The four ports: who plays each.
     if (ImGui::BeginTable("ports", 4, ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("Port", ImGuiTableColumnFlags_WidthStretch, 0.12f);
+        // (The words' own width at the sides, whatever the language; the names share the rest.)
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const float pad = 2 * st.CellPadding.x;
+        ImGui::TableSetupColumn("Port", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Player 4").x + pad);
         ImGui::TableSetupColumn("Controller", ImGuiTableColumnFlags_WidthStretch, 0.40f);
         ImGui::TableSetupColumn("Now", ImGuiTableColumnFlags_WidthStretch, 0.33f);
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch, 0.15f);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, tick_width() + ImGui::CalcTextSize("Rumble").x + pad);
         for (unsigned p = 0; p < kPlayers; ++p) {
             Player& pl = s_.players[p];
             ImGui::PushID(int(p));
@@ -1085,14 +1302,14 @@ void Menu::controls_page() {
             ImGui::TableNextColumn();
             bool keys = false;
             for (unsigned c = 0; c < kControlCount; ++c)
-                for (const Binding& b : pl.controls[c]) keys = keys || b.kind != Binding::kPad;
-            const bool pad = display_.pad_connected(int(p));
+                for (const Binding& b : pl.controls[c]) keys = keys || b.kind == Binding::kKey || b.kind == Binding::kMouse;
+            const bool connected = display_.pad_connected(int(p));
             ImGui::AlignTextToFramePadding();
             std::string now_name = display_.player_controller_name(int(p));
             for (const auto& device : devices)
-                if (pad && device.key == display_.player_controller_key(int(p))) now_name = device.name;
-            if (pad) ImGui::Text("%s%s", now_name.c_str(), keys ? " + keyboard" : "");
-            else ImGui::TextDisabled(keys ? "The keyboard" : "Not connected");
+                if (connected && device.key == display_.player_controller_key(int(p))) now_name = device.name;
+            if (connected) ImGui::Text(keys ? "%s + keyboard" : "%s", now_name.c_str());
+            else ImGui::TextDisabled("%s", keys ? "The keyboard" : "Not connected");
             ImGui::TableNextColumn();
             ImGui::Checkbox("Rumble", &pl.rumble);
             ImGui::PopID();
@@ -1118,10 +1335,13 @@ void Menu::controls_page() {
     percent("Rumble strength", s_.rumble_strength, 0, 100);
     display_.set_input_thresholds(s_.stick_threshold, s_.trigger_threshold);
 
+    if (game().motion_steers) motion_section();
+    if (std::string_view(game().exe).starts_with("fzero")) wheel_section();
+
     ImGui::SeparatorText("The GameCube controller's controls");
     for (unsigned p = 0; p < kPlayers; ++p) {
-        char label[16];
-        std::snprintf(label, sizeof label, "Player %u", p + 1);
+        const std::string name = filled("Player {0}", {std::to_string(p + 1)});
+        const char* label = name.c_str();
         if (p) beside(label, tick_width());
         ImGui::BeginDisabled(capture_ >= 0);
         if (ImGui::RadioButton(label, player_ == p)) player_ = p, note_.clear();
@@ -1132,7 +1352,7 @@ void Menu::controls_page() {
     if (ImGui::BeginTable("bindings", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch, 0.28f);
         ImGui::TableSetupColumn(kRemove, ImGuiTableColumnFlags_WidthStretch, 0.57f);
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch, 0.15f);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Add").x + button_width() + 2 * ImGui::GetStyle().CellPadding.x);
         ImGui::TableHeadersRow();
         for (unsigned c = 0; c < kControlCount; ++c) {
             ImGui::PushID(int(c));
@@ -1179,7 +1399,7 @@ void Menu::controls_page() {
     if (ImGui::BeginTable("console", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("Console", ImGuiTableColumnFlags_WidthStretch, 0.28f);
         ImGui::TableSetupColumn("Pressed by", ImGuiTableColumnFlags_WidthStretch, 0.57f);
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch, 0.15f);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Add").x + button_width() + 2 * ImGui::GetStyle().CellPadding.x);
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         ImGui::AlignTextToFramePadding();
@@ -1220,11 +1440,12 @@ void Menu::controls_page() {
         // (Keys the first player's defaults name leave whoever had them: a key presses one control.)
         default_controls(s_, player_);
         // The reset button too: a default (Return is Start) left on it as well would reset the game at a press.
-        std::erase_if(s_.reset, [&](const Binding& b) {
-            for (unsigned k = 0; k < kControlCount; ++k)
-                if (std::find(controls[k].begin(), controls[k].end(), b) != controls[k].end()) return true;
-            return false;
-        });
+        for (auto* shared : {&s_.reset, &s_.motion_set_level})
+            std::erase_if(*shared, [&](const Binding& b) {
+                for (unsigned k = 0; k < kControlCount; ++k)
+                    if (std::find(controls[k].begin(), controls[k].end(), b) != controls[k].end()) return true;
+                return false;
+            });
         for (unsigned p = 0; p < kPlayers; ++p)
             for (unsigned c = 0; p != player_ && c < kControlCount; ++c)
                 std::erase_if(s_.players[p].controls[c], [&](const Binding& b) {
@@ -1634,7 +1855,7 @@ void Menu::take_picked_file() {
     }
     if (asked == Picker::Asked::picture_to) {
         if (uri.empty()) {
-            picture_note_ = error.empty() ? "Not saved: no place was chosen." : "Not saved: " + error;
+            picture_note_ = error.empty() ? "Not saved: no place was chosen." : filled("Not saved: {0}", {error});
             std::error_code gone;
             std::filesystem::remove(file, gone);
             return;
@@ -1646,7 +1867,7 @@ void Menu::take_picked_file() {
             const bool ok = copy_file(qilin::utf8_path(file), uri, 0, why);
             std::error_code gone;
             std::filesystem::remove(file, gone);
-            picture_done(ok ? "Saved " + name + " to the place you chose." : name + " wasn't saved: " + why, {});
+            picture_done(ok ? filled("Saved {0} to the place you chose.", {name}) : filled("{0} wasn't saved: {1}", {name, why}), {});
         });
         return;
     }
@@ -1656,10 +1877,10 @@ void Menu::take_picked_file() {
     if (!uri.empty() && !out && !open_) {
         // (The menu made again after a lost device, closed: the game runs, and the cards are its thread's.)
         uri.clear(), error = "the settings menu had closed: open it and import again";
-        notify("Not imported: " + error);
+        notify(filled("Not imported: {0}", {error}));
     }
     if (!uri.empty() && out) {
-        if (copy_file(qilin::utf8_path(file), uri, kMost, error)) card_note_ = "Exported " + name + " to the place you chose.";
+        if (copy_file(qilin::utf8_path(file), uri, kMost, error)) card_note_ = filled("Exported {0} to the place you chose.", {name});
     } else if (!uri.empty()) {
         // (The card's reader goes by the name's ending, which the picker doesn't tell: by what each kind starts with.)
         std::error_code ec;
@@ -1675,12 +1896,12 @@ void Menu::take_picked_file() {
                 std::filesystem::path(file).replace_extension(head.starts_with("GCSAVE") ? ".gcs" : head.starts_with("DATELGC_SAVE") ? ".sav" : ".gci");
             std::string said;
             std::filesystem::rename(file, named, ec);
-            if (ec) error = "its copy can't be named (" + ec.message() + ")";
+            if (ec) error = filled("its copy can't be named ({0})", {ec.message()});
             else if (card_import(slot, named, replace, said, error)) card_note_ = said, card_restart_offered_ = true, error.clear();
         }
         cards_loaded_ = false, history_loaded_ = false;
     }
-    if (!error.empty()) card_note_ = (out ? "Not exported: " : "Not imported: ") + error;
+    if (!error.empty()) card_note_ = filled(out ? "Not exported: {0}" : "Not imported: {0}", {error});
     if (!error.empty() || !uri.empty()) qilin::rt::log("saves: %s", card_note_.c_str());
     std::error_code ec;
     if (out) std::filesystem::remove(file, ec);
@@ -1742,11 +1963,11 @@ void Menu::cards_section() {
         const char letter = char('A' + slot);
         if (!card_present(slot)) {
             ImGui::AlignTextToFramePadding();
-            ImGui::Text("Card %c: not in%s.", letter, slot == 0 ? " (its folder is missing)" : "");
+            ImGui::Text(slot == 0 ? "Card %c: not in (its folder is missing)." : "Card %c: not in.", letter);
             ImGui::SameLine();
             if (slot == 1 && button("Put card B in", true)) {
                 std::string error;
-                card_note_ = set_card_inserted(slot, true, error) ? "Card B is in (the game sees it the next time it looks at the slot)." : "Card B: " + error;
+                card_note_ = set_card_inserted(slot, true, error) ? "Card B is in (the game sees it the next time it looks at the slot)." : filled("Card B: {0}", {error});
                 changed();
             }
             ImGui::PopID();
@@ -1756,8 +1977,9 @@ void Menu::cards_section() {
         uint32_t used = 0;
         for (const CardSave& entry : saves) used += entry.blocks;
         if (expand_) ImGui::SetNextItemOpen(true);
-        const bool open = ImGui::TreeNode("card", "Card %c: %u save%s, %u of 251 blocks free", letter, unsigned(saves.size()), saves.size() == 1 ? "" : "s",
-                                          used < kCardBlocks ? kCardBlocks - used : 0u);
+        const unsigned free = used < kCardBlocks ? kCardBlocks - used : 0u;
+        const bool open = saves.size() == 1 ? ImGui::TreeNode("card", "Card %c: 1 save, %u of 251 blocks free", letter, free)
+                                            : ImGui::TreeNode("card", "Card %c: %u saves, %u of 251 blocks free", letter, unsigned(saves.size()), free);
         if (slot == 1) {
             ImGui::SameLine();
             if (button("Take card B out", true)) {
@@ -1766,9 +1988,9 @@ void Menu::cards_section() {
 #if defined(QILIN_ANDROID)
                                  ? std::string("Card B is out. Its saves are kept until it goes back in.")
 #else
-                                 ? "Card B is out: its folder is now " + qilin::utf8_path(card_folder(slot)) + ".removed, kept as it is until it goes back in."
+                                 ? filled("Card B is out: its folder is now {0}, kept as it is until it goes back in.", {qilin::utf8_path(card_folder(slot)) + ".removed"})
 #endif
-                                 : "Card B: " + error;
+                                 : filled("Card B: {0}", {error});
                 changed();
             }
         }
@@ -1811,12 +2033,12 @@ void Menu::cards_section() {
 #if defined(QILIN_ANDROID)
                         // (A copy first: the game may write the save while its place is chosen.)
                         std::error_code ec;
-                        if (!card_export(entry.file, sharing_folder(folder_), written, error)) card_note_ = "Not exported: " + error;
+                        if (!card_export(entry.file, sharing_folder(folder_), written, error)) card_note_ = filled("Not exported: {0}", {error});
                         else if (ask_picker(Picker::Asked::export_to, static_cast<SDL_Window*>(display_.sdl_window()), slot, false, written)) card_note_.clear();
                         else std::filesystem::remove(written, ec);  // (a place is being chosen already)
 #else
-                        card_note_ = card_export(entry.file, typed_path(export_folder_), written, error) ? "Exported to " + qilin::utf8_path(written) + "."
-                                                                                                         : "Not exported: " + error;
+                        card_note_ = card_export(entry.file, typed_path(export_folder_), written, error) ? filled("Exported to {0}.", {qilin::utf8_path(written)})
+                                                                                                         : filled("Not exported: {0}", {error});
 #endif
                     }
                     ImGui::SameLine();
@@ -1825,7 +2047,8 @@ void Menu::cards_section() {
                                                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove)) {
                         // (Wrapped within the screen: the window sizes itself to its text, which ran past a narrow one's edge.)
                         ImGui::PushTextWrapPos(std::min(ImGui::GetFontSize() * 32.0f, ImGui::GetIO().DisplaySize.x * 0.85f));
-                        ImGui::Text("Delete %s (%s) from card %c?", entry.name.c_str(), entry.this_game ? "this game's" : entry.game.c_str(), letter);
+                        if (entry.this_game) ImGui::Text("Delete this game's save %s from card %c?", entry.name.c_str(), letter);
+                        else ImGui::Text("Delete %s (%s) from card %c?", entry.name.c_str(), entry.game.c_str(), letter);
                         ImGui::TextUnformatted("A copy is kept in the previous saves (Save recovery, below), to restore it from.");
                         ImGui::PopTextWrapPos();
                         // (A controller's back button keeps it too, as in the quit question: only the keyboard's Esc did.)
@@ -1837,10 +2060,10 @@ void Menu::cards_section() {
                         if (button("Delete")) {
                             std::string error;
                             if (card_delete(slot, entry.file, error)) {
-                                card_note_ = "Deleted " + entry.name + " from card " + letter + ".";
+                                card_note_ = filled("Deleted {0} from card {1}.", {entry.name, std::string(1, letter)});
                                 if (entry.this_game) card_restart_offered_ = true;
                             } else {
-                                card_note_ = "Not deleted: " + error;
+                                card_note_ = filled("Not deleted: {0}", {error});
                             }
                             changed();
                             ImGui::CloseCurrentPopup();
@@ -1866,8 +2089,7 @@ void Menu::cards_section() {
     explain("(the one it replaces is kept in the previous saves)");
     for (uint32_t slot = 0; slot < 2; ++slot) {
         if (!card_present(slot)) continue;
-        char label[32];
-        std::snprintf(label, sizeof label, "Import onto card %c", char('A' + slot));
+        const char* label = slot == 0 ? "Import onto card A" : "Import onto card B";
         if (slot) beside(label, button_width());
 #if defined(QILIN_ANDROID)
         if (button(label) && ask_picker(Picker::Asked::import_from, static_cast<SDL_Window*>(display_.sdl_window()), slot, import_replace_,
@@ -1881,7 +2103,7 @@ void Menu::cards_section() {
                 card_note_ = said;
                 card_restart_offered_ = true;
             } else {
-                card_note_ = "Not imported: " + error;
+                card_note_ = filled("Not imported: {0}", {error});
             }
             changed();
         }
@@ -1908,6 +2130,17 @@ void Menu::game_page() {
     pictures_section();
 
     ImGui::SeparatorText("Sound and language");
+    {
+        // The menu's own words, at once. Each language by its own name: who can't read the menu finds theirs.
+        const unsigned now = s_.menu_language < text::kLanguages.size() + 1 ? s_.menu_language : 0;
+        if (ImGui::BeginCombo("Language", now ? text::kLanguages[now - 1].name : "As the system")) {
+            if (ImGui::Selectable("As the system", now == 0)) s_.menu_language = 0;
+            for (unsigned i = 0; i < text::kLanguages.size(); ++i)
+                if (ImGui::Selectable(text::kLanguages[i].name, now == i + 1)) s_.menu_language = i + 1;
+            ImGui::EndCombo();
+            if (s_.menu_language != now) choose_menu_language(s_.menu_language);
+        }
+    }
     int volume = int(s_.volume);
     if (ImGui::SliderInt("Volume", &volume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) s_.volume = unsigned(volume);
 #if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)  // (there the game is paused when another app is in front)
@@ -1942,7 +2175,7 @@ void Menu::game_page() {
         const qilin::Build* disc = qilin::running_build();
         const auto offered = [&](unsigned code) { return disc ? disc->offers_language(code) : code == 0; };
         const unsigned now = s_.language < kLanguageNames.size() && offered(s_.language) ? s_.language : 0;
-        if (ImGui::BeginCombo("Language (from the next start)", kShown[now])) {
+        if (ImGui::BeginCombo("The game's language (from the next start)", kShown[now])) {
             for (unsigned code = 0; code < kLanguageNames.size(); ++code)
                 if (offered(code) && ImGui::Selectable(kShown[code], code == now)) s_.language = code;
             ImGui::EndCombo();

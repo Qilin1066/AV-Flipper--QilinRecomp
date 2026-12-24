@@ -535,15 +535,19 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
     const auto spots = [&](const std::vector<Key>& keys, size_t first, size_t count, const auto& model, const auto& view, std::vector<uint32_t>& out) {
         out.resize(count);
         std::iota(out.begin(), out.end(), 0u);
-        if (count * count > kNearestMost) return;
-        for (size_t i = 1; i < count; ++i) {
+        if (count < 2 || count * count > kNearestMost) return;
+        spots_.clear();
+        for (size_t i = 0; i < count; ++i) {
             const uint32_t a = keys[first + i].index;
-            for (size_t j = 0; j < i; ++j) {
-                const uint32_t b = keys[first + j].index;
-                if (out[j] != j || view(a) != view(b) || !(apart2(model(a), model(b)) <= kSpot * kSpot)) continue;
-                out[i] = uint32_t(j);
-                break;
-            }
+            const float* at = model(a);
+            const uint16_t in = view(a);
+            const auto same = std::find_if(spots_.begin(), spots_.end(), [&](const Spot& s) {
+                float d = 0;
+                for (int k = 0; k < 3; ++k) d += (at[4 * k + 3] - s.t[k]) * (at[4 * k + 3] - s.t[k]);
+                return s.view == in && d <= kSpot * kSpot;
+            });
+            if (same != spots_.end()) out[i] = same->at;
+            else spots_.push_back({{at[3], at[7], at[11]}, in, uint32_t(i)});
         }
     };
     size_t p = 0;
@@ -561,10 +565,19 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
         // match_[i]: the older frame's key paired with cur_keys_[c + i] (or none).
         match_.assign(n, kNone);
         if (m > 0) {
-            candidates_.clear();
+            candidates_.clear(), rows_.assign(n, {});
             const bool nearest = n * m <= kNearestMost;
             spots(cur_keys_, c, n, cur_model, [&](uint32_t l) { return cur.loads[l].view; }, cur_spot_);
             spots(prev_keys_, p, m, prev_model, [&](uint32_t l) { return prev.loads[l].view; }, prev_spot_);
+            olders_.clear();
+            for (size_t j = 0; j < m; ++j) {
+                const uint32_t pj = prev_keys_[p + j].index;
+                const float* m0 = prev_model(pj);
+                olders_.push_back({{m0[3], m0[7], m0[11]}, pj, prev.loads[pj].view, handedness(m0)});
+            }
+            // (Sprites about one point: by how far each is from there, which hardly changes in a tick
+            // where the point goes along with them, further than one jet is from the next.)
+            const auto alike = [&](uint32_t ci, uint32_t pj) { return is_sprite(ci) ? 1.0f - middles_apart2(ci, pj) : likeness(cur_model(ci), prev_model(pj)); };
             for (size_t i = 0; i < n; ++i) {
                 const uint32_t ci = cur_keys_[c + i].index;
                 const uint16_t view = cur.loads[ci].view;
@@ -572,34 +585,70 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
                 const float most = reach(view);
                 const float* m1 = cur_model(ci);
                 const int side = handedness(m1);
+                rows_[i].first = uint32_t(candidates_.size());
                 for (size_t j = nearest ? 0 : i; j < (nearest ? m : std::min(i + 1, m)); ++j) {
-                    const uint32_t pj = prev_keys_[p + j].index;
-                    if (prev.loads[pj].view != older_view_[view]) continue;
-                    const float* m0 = prev_model(pj);
-                    const float own = apart2(m1, m0);
+                    const Older& o = olders_[j];
+                    if (o.view != older_view_[view]) continue;
+                    float own = 0;
+                    for (int k = 0; k < 3; ++k) own += (m1[4 * k + 3] - o.t[k]) * (m1[4 * k + 3] - o.t[k]);
                     if (!(own <= most * most)) continue;
                     // Never across a mirror. And what stood still and is turned far on the same spot a
                     // tick later is another copy. (One already turning, or not seen before, turns.)
-                    const bool here = own <= kSpot * kSpot, mirrored = side * handedness(m0) < 0;
+                    const bool here = own <= kSpot * kSpot, mirrored = side * o.side < 0;
                     if (mirrored && !here) continue;
-                    // (Sprites about one point: by how far each is from there, which hardly changes in a tick
-                    // where the point goes along with them, further than one jet is from the next.)
-                    const float like = mirrored ? -1.0f : is_sprite(ci) ? 1.0f - middles_apart2(ci, pj) : likeness(m1, m0);
-                    const bool other = mirrored || (here && !is_sprite(ci) && like < kTurned && prev_still_[pj]);
+                    const float like = mirrored ? -1.0f : here ? alike(ci, o.load) : 0.0f;
+                    const bool other = mirrored || (here && !is_sprite(ci) && like < kTurned && prev_still_[o.load]);
                     // Those on one spot are all as far from another: then the most alike.
-                    const float d = here ? 0.0f : apart2(cur_model(cur_keys_[c + cur_spot_[i]].index), prev_model(prev_keys_[p + prev_spot_[j]].index));
-                    candidates_.push_back({d, like, uint32_t(i), uint32_t(j), other});
+                    const bool alone = cur_spot_[i] == i && prev_spot_[j] == j;
+                    const float d = here ? 0.0f : alone ? own : apart2(cur_model(cur_keys_[c + cur_spot_[i]].index), prev_model(prev_keys_[p + prev_spot_[j]].index));
+                    candidates_.push_back({d, like, uint32_t(i), uint32_t(j), other, here});
                 }
+                rows_[i].end = uint32_t(candidates_.size());
             }
-            std::sort(candidates_.begin(), candidates_.end(), [](const Candidate& a, const Candidate& b) {
-                return a.d != b.d ? a.d < b.d : a.like != b.like ? a.like > b.like : a.i != b.i ? a.i < b.i : a.j < b.j;
-            });
+            // Nearest pairs first; of those as near, the most alike (worked out only for them).
+            const auto like_of = [&](Candidate& k) {
+                if (!k.known) k.like = alike(cur_keys_[c + k.i].index, olders_[k.j].load), k.known = true;
+                return k.like;
+            };
+            const auto sooner = [&](Candidate& a, Candidate& b) {
+                if (a.d != b.d) return a.d < b.d;
+                const float x = like_of(a), y = like_of(b);
+                return x != y ? x > y : a.i != b.i ? a.i < b.i : a.j < b.j;
+            };
+            // Each one's own nearest is looked for alone, and the next only where that one was another's:
+            // most find themselves at once, and all pairs in order would be hundreds to each.
+            const auto later = [&](uint32_t a, uint32_t b) { return sooner(candidates_[b], candidates_[a]); };
             taken_.assign(m, 0);
-            for (const Candidate& k : candidates_) {
-                if (match_[k.i] != kNone) continue;
+            const auto offer = [&](Row& r) {
+                uint32_t best = kNone;
+                if (r.tries < 2) {
+                    for (uint32_t k = r.first; k < r.end; ++k)
+                        if ((candidates_[k].other || !taken_[candidates_[k].j]) && (best == kNone || sooner(candidates_[k], candidates_[best]))) best = k;
+                } else {
+                    if (r.tries == 2) {
+                        for (uint32_t k = r.first; k < r.end; ++k) like_of(candidates_[k]);
+                        std::sort(candidates_.begin() + r.first, candidates_.begin() + r.end, [](const Candidate& a, const Candidate& b) {
+                            return a.d != b.d ? a.d < b.d : a.like != b.like ? a.like > b.like : a.j < b.j;
+                        });
+                    }
+                    while (r.first < r.end && !candidates_[r.first].other && taken_[candidates_[r.first].j]) ++r.first;
+                    if (r.first < r.end) best = r.first;
+                }
+                ++r.tries;
+                if (best != kNone) nearest_.push_back(best);
+                return best != kNone;
+            };
+            nearest_.clear();
+            for (Row& r : rows_) offer(r);
+            std::make_heap(nearest_.begin(), nearest_.end(), later);
+            while (!nearest_.empty()) {
+                std::pop_heap(nearest_.begin(), nearest_.end(), later);
+                const Candidate k = candidates_[nearest_.back()];
+                nearest_.pop_back();
                 // (Its spot was another copy's: it has just come into view, and isn't one further off either.)
                 if (k.other) match_[k.i] = kNew;
                 else if (!taken_[k.j]) match_[k.i] = k.j, taken_[k.j] = 1;
+                else if (offer(rows_[k.i])) std::push_heap(nearest_.begin(), nearest_.end(), later);
             }
         }
         for (size_t i = 0; i < n; ++i) {

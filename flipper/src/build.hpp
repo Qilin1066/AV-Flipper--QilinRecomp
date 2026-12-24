@@ -75,6 +75,7 @@ public:
             qilin::rt::fatal(nullptr, "%08X is asked for while %s isn't linked", address_, std::string(current().modules[size_t(module_)].path).c_str());
         return address_ + qilin::rt::g_rel_delta[2 * module_ + 1];
     }
+    bool linked() const { return module_ < 0 || qilin::rt::g_rel_linked[module_]; }
 
 private:
     uint32_t address_;
