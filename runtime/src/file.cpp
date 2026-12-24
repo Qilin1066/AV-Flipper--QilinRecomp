@@ -22,6 +22,17 @@
 
 namespace qilin::rt {
 
+FILE* open_file_waiting(const std::filesystem::path& path, const char* mode) {
+    FILE* file = open_file(path, mode);
+#if defined(_WIN32)
+    for (int tries = 0; !file && tries < 100 && (_doserrno == ERROR_SHARING_VIOLATION || _doserrno == ERROR_LOCK_VIOLATION); ++tries) {
+        Sleep(10);
+        file = open_file(path, mode);
+    }
+#endif
+    return file;
+}
+
 void rename_file(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& ec) {
 #if defined(_WIN32)
     ec.clear();
@@ -128,7 +139,7 @@ bool read_file(const std::filesystem::path& path, std::string& bytes) {
     struct Close {
         void operator()(std::FILE* file) const { std::fclose(file); }
     };
-    std::unique_ptr<std::FILE, Close> in(open_file(path, "rb"));
+    std::unique_ptr<std::FILE, Close> in(open_file_waiting(path, "rb"));
     if (!in) return false;
     std::string text;
     char buffer[4096];

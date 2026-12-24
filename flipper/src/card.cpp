@@ -172,14 +172,7 @@ bool first_time(const std::string& what) {
     return true;
 }
 
-FILE* open_file(const fs::path& p, const char* mode) {
-#if defined(_WIN32)
-    const std::wstring wide(mode, mode + std::strlen(mode));
-    return _wfopen(p.c_str(), wide.c_str());
-#else
-    return std::fopen(p.c_str(), mode);
-#endif
-}
+FILE* open_file(const fs::path& p, const char* mode) { return rt::open_file_waiting(p, mode); }
 bool read_whole(const fs::path& p, std::vector<uint8_t>& out) {
     FILE* f = open_file(p, "rb");
     if (!f) return false;
@@ -276,11 +269,13 @@ std::string host_name(const Entry& f) {
 // A card file's entry, read from its host file, or why it isn't one: one that can't be read, or
 // whose size isn't what its entry says (cut short by a download, or another format with a header
 // of its own), for a player who dropped a save in.
-std::optional<Entry> read_entry(const fs::path& p, std::string& why) {
+// `held` (if given): whether it couldn't even be opened, so that nothing is known of what it holds.
+std::optional<Entry> read_entry(const fs::path& p, std::string& why, bool* held = nullptr) {
     Entry f;
     f.host = p;
     FILE* in = open_file(p, "rb");
     const bool in_opened = in != nullptr;
+    if (held) *held = !in_opened;
     const bool read = in && std::fread(f.e.data(), 1, kEntrySize, in) == kEntrySize;
     if (in) std::fclose(in);
     std::error_code ec;
@@ -365,8 +360,13 @@ void scan(uint32_t slot) {
         // of the save dropped in under the same name, a restore) was used with its old entry, whose
         // size no longer matched, and every read and write of it failed.
         std::string why;
-        std::optional<Entry> now = read_entry(f->host, why);
-        if (!now) {
+        bool held = false;
+        std::optional<Entry> now = read_entry(f->host, why, &held);
+        if (!now && held) {
+            // Another program has it for itself: still on the card as last seen. Dropped, the game found
+            // no save and made a new one beside it.
+            rt::log("saves: %s can't be opened now: it stays on the card as last seen", qilin::utf8_path(f->host).c_str());
+        } else if (!now) {
             say_not_a_card_file(f->host, why);
             f.reset();
         } else if (now->e != f->e) {
@@ -1007,6 +1007,19 @@ Outcome do_create(Cpu& c, uint32_t slot, const std::string& name, uint32_t size,
     put16(f, kBlocks, static_cast<uint16_t>(size / kCardSectorSize));
     put16(f, 0x3A, 0xFFFF);
     put32(f, kCommentAddr, 0xFFFFFFFFu);
+    // A save of that name there, but not on the card as it can't be opened (held by another program since
+    // the start): a new one beside it was left out at the next mount in favour of it, with all played since.
+    std::error_code ec;
+    if (const fs::path own = card_folder(slot) / (host_name(f) + kSuffix); fs::is_regular_file(own, ec)) {
+        std::string why;
+        bool held = false;
+        if (!read_entry(own, why, &held) && held) {
+            rt::log("saves: %s is there but can't be opened: no new save is made beside it", qilin::utf8_path(own).c_str());
+            tell_player("The save couldn't be written to " + qilin::utf8_path(own) +
+                        " (a full disk, or the file held by another program?): the save before it is kept.");
+            return refuse(kIoError);
+        }
+    }
     f.host = free_host_name(card_folder(slot), host_name(f));
     f.kept = true;  // nothing before it to keep
     const auto no = static_cast<uint32_t>(free - k->dir.begin());
@@ -1298,6 +1311,7 @@ int32_t settle_once(UnderWay& u) {
     }
     return u.result;
 }
+bool ended(const std::shared_ptr<UnderWay>& u) { return std::find(g_under_way.begin(), g_under_way.end(), u) == g_under_way.end(); }
 void finish(Cpu& c, uint32_t slot, const Outcome& o, const char* who) {
     int32_t result = o.result;
     std::shared_ptr<UnderWay> waited;
@@ -1309,13 +1323,19 @@ void finish(Cpu& c, uint32_t slot, const Outcome& o, const char* who) {
         change_begins(o.commit);
         waited = std::make_shared<UnderWay>(UnderWay{slot, o});
         g_under_way.push_back(waited);
-        run_after(o.ticks, [slot](Cpu& cc) {
+        // The change is made as the card's time ends, not once the sleeping thread runs again: OSResetSystem
+        // waits for the card with the other threads stopped, saw it free, and reset without that save; and a
+        // thread ended in its sleep left its change under way for good.
+        run_after(o.ticks, [slot, waited](Cpu& cc) {
             end_transfer(g_cards[slot]);
+            settle_once(*waited);
+            std::erase(g_under_way, waited);
             wake_all(cc, kWaitKey + slot);
         });
-        while (k.busy) wait_on(c, kWaitKey + slot);
+        // (Its own call's end: another thread may have the card again by the time this one runs.)
+        while (!ended(waited)) wait_on(c, kWaitKey + slot);
     }
-    if (waited) result = settle_once(*waited), std::erase(g_under_way, waited);
+    if (waited) result = waited->result;
     else if (o.transfer) result = settle(slot, o);
     // CARDGetResultCode's answer: what the SDK keeps in the control block, which CARDProbeEx leaves alone.
     if (slot < kSlots && o.held && std::strcmp(who, "CARDProbeEx") != 0) g_cards[slot].result = result;

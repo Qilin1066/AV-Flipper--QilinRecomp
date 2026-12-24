@@ -775,6 +775,9 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             if (name == "deadzone") return number(w.deadzone, 0, 50, "%");
             if (name == "accelerator_presses") return control(w.accelerator_presses);
             if (name == "brake_presses") return control(w.brake_presses);
+            if (name == "force_feedback") return boolean(w.force_feedback);
+            if (name == "force_strength") return number(w.force_strength, 5, 100, "%");
+            if (name == "force_reverse") return boolean(w.force_reverse);
             for (size_t i = 0; i < kWheelButtonNames.size(); ++i) {
                 if (name != kWheelButtonNames[i]) continue;
                 std::string why;
@@ -786,7 +789,7 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
                 return true;
             }
             return fail("[wheel] has no '" + name + "' (steering accelerator brake range deadzone accelerator_presses brake_presses, and F-Zero "
-                        "AX's paddle_left paddle_right boost start view_1 view_2 view_3 view_4 coin service test card)");
+                        "AX's force_feedback force_strength force_reverse paddle_left paddle_right boost start view_1 view_2 view_3 view_4 coin service test card)");
         }
         // [player1] to [player4]
         Player& p = s.players[section[6] - '1'];
@@ -1059,14 +1062,19 @@ std::string settings_text(const Settings& s) {
          "# or pressed to), as the settings menu's Controls page writes it. range, 10-100 percent: how much of the\n"
          "# wheel's travel to each side is full lock. deadzone, 0-50 percent. F-Zero GX: accelerator_presses and\n"
          "# brake_presses are the GameCube controller's control each pedal is, and the wheel's buttons are assigned in\n"
-         "# [player1]. F-Zero AX: the cabinet's own pedals, and its buttons below (as wheel:<device>/<input>).\n"
+         "# [player1]. F-Zero AX: the cabinet's own pedals, its buttons below (as wheel:<device>/<input>), and\n"
+         "# force_feedback: the cabinet's wheel motor on your wheel, force_strength, 5-100 percent, and force_reverse\n"
+         "# for a wheel that is pushed the wrong way. Not tested with a real wheel: begin weak, hands clear.\n"
          "steering =" + axis(w.steering) + "\n"
          "accelerator =" + axis(w.accelerator) + "\n"
          "brake =" + axis(w.brake) + "\n"
          "range = " + std::to_string(w.range) + "\n"
          "deadzone = " + std::to_string(w.deadzone) + "\n"
          "accelerator_presses = " + kControlNames[w.accelerator_presses] + "\n"
-         "brake_presses = " + kControlNames[w.brake_presses] + "\n";
+         "brake_presses = " + kControlNames[w.brake_presses] + "\n"
+         "force_feedback = " + b(w.force_feedback) + "\n"
+         "force_strength = " + std::to_string(w.force_strength) + "\n"
+         "force_reverse = " + b(w.force_reverse) + "\n";
     for (size_t i = 0; i < kWheelButtonNames.size(); ++i) t += kWheelButtonNames[i] + (" =" + inputs(w.buttons[i])) + "\n";
     t += "\n"
          "[console]\n"

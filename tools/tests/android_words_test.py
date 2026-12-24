@@ -32,6 +32,12 @@ for folder in ('values-de', 'values-fr', 'values-es', 'values-it'):
 problems += [f'values: phrases names {name}, which is not there' for name in phrases if name not in english]
 problems += [f'values: {name} is missing from phrases' for name in english if name.startswith('p_') and name not in phrases]
 
+# The launcher's texts are set when it is made: a new language has to make it again (what it is doing is the process's).
+ANDROID = '{http://schemas.android.com/apk/res/android}'
+for activity in ET.parse(ROOT / 'AndroidManifest.xml').getroot().iter('activity'):
+    if activity.get(ANDROID + 'name', '').endswith('LauncherActivity') and 'locale' in activity.get(ANDROID + 'configChanges', '').split('|'):
+        problems.append('AndroidManifest.xml: LauncherActivity takes locale itself, and its texts would stay in the old language')
+
 known = [english[name].replace("\\'", "'").replace('\\"', '"') for name in phrases if name in english]
 patterns = [re.compile('.+?'.join(map(re.escape, PLACE.split(text))) + '$', re.S) for text in known]
 

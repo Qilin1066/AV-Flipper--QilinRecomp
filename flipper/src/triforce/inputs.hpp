@@ -33,6 +33,7 @@ struct Outputs {
     std::array<bool, kViewButtons> view_lamps = {};
     bool wheel_motor = false;  // the wheel's motor is switched on
     float wheel_force = 0;     // -1 pushes the wheel full left ... 1 full right; 0 with the motor off
+    uint32_t packets = 0;      // the game's exchanges with the board so far: no more of them, and these are old
 };
 
 }  // namespace avf::triforce

@@ -15,7 +15,14 @@
 #include <random>
 #include <string>
 #include <vector>
-#if !defined(_WIN32)
+#include <thread>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <unistd.h>
 #endif
 
@@ -735,7 +742,54 @@ int main() {
         });
         check(call("CARDWrite", info, buffer, 8192, 0) == 0 && made == 1 && written && !avf::card_saving(0) && avf::card_finish_now() == 0,
               "a write whose caller sleeps is made by the reset too, once, and ends as ever");
+        // The game's own reset waits for the card with the other threads stopped: the change is made as the card
+        // is done, before the sleeping caller runs.
+        std::memset(rt::guest_ptr(buffer), 0x6D, 8192);
+        avf::run_after(ms(100), [](rt::Cpu&) {
+            avf::run_after(ms(200), [](rt::Cpu&) {
+                std::ifstream in(sync_save, std::ios::binary);
+                in.seekg(64);
+                written = !avf::card_busy() && in.get() == 0x6D;
+            });
+        });
+        written = false;
+        check(call("CARDWrite", info, buffer, 8192, 0) == 0 && written, "a write whose caller sleeps is made as the card is done, not when the caller runs again");
     }
+#if defined(_WIN32)
+    {   // the save held by another program without sharing it, as the game looks at the card
+        const fs::path held_save = folder / "card-a" / "GFZJ8P-f_zero.dat.gci";
+        const auto hold = [&] { return CreateFileW(held_save.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr); };
+        const auto let_go = [](HANDLE h) { return std::thread([h] { Sleep(200), CloseHandle(h); }); };
+        call("CARDUnmount", 0);
+        for (const char* what : {"mount", "write"}) {
+            const HANDLE h = hold();
+            std::thread releasing = let_go(h);
+            const bool mounted = *what == 'm' ? call("CARDMount", 0, buffer2, 0) == 0 && call("CARDOpen", 0, name, info) == 0
+                                              : call("CARDWrite", info, buffer, 8192, 0) == 0;
+            releasing.join();
+            check(h != INVALID_HANDLE_VALUE && mounted, *what == 'm' ? "a save held for a moment is still on the card" : "and is written once let go, its copy kept first");
+        }
+        HANDLE h = hold();
+        call("CARDUnmount", 0);
+        check(call("CARDMount", 0, buffer2, 0) == 0 && call("CARDOpen", 0, name, info) == 0, "one held longer stays on the card as last seen");
+        CloseHandle(h);
+        // Held since before the card was first looked at: as after a start.
+        const fs::path aside = folder / "aside.gci";
+        fs::rename(held_save, aside);
+        call("CARDUnmount", 0), call("CARDMount", 0, buffer2, 0);
+        fs::rename(aside, held_save);
+        h = hold();
+        call("CARDUnmount", 0), call("CARDMount", 0, buffer2, 0);
+        const auto files = [&] { return std::distance(fs::directory_iterator(folder / "card-a"), fs::directory_iterator()); };
+        const auto files_before = files();
+        check(call("CARDOpen", 0, name, info) == -4 && call("CARDCreate", 0, name, 3 * 8192, info) == -5 && files() == files_before,
+              "no new save is made beside one that can't be opened");
+        CloseHandle(h);
+        call("CARDUnmount", 0), call("CARDMount", 0, buffer2, 0);
+        check(call("CARDOpen", 0, name, info) == 0, "which is on the card again at the next look");
+        avf::take_card_problem();
+    }
+#endif
     const auto permission = [&] { return static_cast<uint8_t>(bytes(folder / "card-a" / "GFZJ8P-f_zero.dat.gci")[0x34]); };
     check(permission() == 4 && wait(call("CARDSetAttributesAsync", 0, rt::peek32(info + 4), 0x18, done), 0) == 0 && permission() == 0x18 &&
               call("CARDSetAttributes", 0, rt::peek32(info + 4), 4) == 0 && permission() == 4 && call("CARDSetAttributes", 0, 99, 4) == -4,

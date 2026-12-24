@@ -3,17 +3,22 @@
 // SDL has no layout for. No window. Skips (77) where SDL has no virtual joysticks.
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
+#include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "devices.hpp"
 #include "qilin/host/display.hpp"
 #include "qilin/host/joystick.hpp"
 #include "qilin/host/motion.hpp"
+#include "qilin/host/wheel_force.hpp"
 
 namespace {
 namespace host = qilin::host;
@@ -21,6 +26,60 @@ int g_failures = 0;
 void check(bool ok, const char* what) {
     std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
     if (!ok) ++g_failures;
+}
+// A made-up wheel's motor, and what it was last told. Two at most are ever open here, one after another.
+struct Told {
+    float level = 0;
+    bool pushing = false, open = false, refuses = false;
+    int renewed = 0, stops = 0;
+} g_told;
+struct MadeUpForce final : host::ForceDevice {
+    MadeUpForce() { g_told.open = true; }
+    ~MadeUpForce() override { g_told.open = g_told.pushing = false; }
+    bool push(float level, bool renew) override {
+        if (g_told.refuses) return false;
+        g_told.level = level, g_told.pushing = true, g_told.renewed += renew;
+        return true;
+    }
+    void stop() override { g_told.pushing = false, ++g_told.stops; }
+};
+std::unique_ptr<host::ForceDevice> open_made_up(SDL_Joystick*) { return std::make_unique<MadeUpForce>(); }
+
+void test_force() {
+    MadeUpForce motor;
+    host::WheelForce force;
+    uint64_t now = 1000;
+    float most = 0, jump = 0;
+    const auto run = [&](std::optional<float> asked, unsigned ms, unsigned strength = 100, bool reverse = false) {
+        most = jump = 0;
+        for (unsigned i = 0; i < ms; i += 5, now += 5) {
+            const float before = g_told.pushing ? g_told.level : 0;
+            force.update(now, &motor, asked, strength, reverse);
+            const float after = g_told.pushing ? g_told.level : 0;
+            most = std::max(most, std::fabs(after)), jump = std::max(jump, std::fabs(after - before));
+        }
+        return g_told.pushing ? g_told.level : 0;
+    };
+    const auto is = [](float a, float b) { return std::fabs(a - b) < 0.001f; };
+    check(is(run(1.0f, 500), 0.5f) && jump <= 0.021f && g_told.renewed == 5, "the full force is half the wheel's, comes on gradually, and is renewed");
+    check(is(run(-1.0f, 500), -0.5f) && jump <= 0.021f && most <= 0.5f, "over to the other side as gradually");
+    check(is(run(1000.0f, 500), 0.5f) && jump <= 0.021f && is(run(1000.0f, 500, 900), 0.5f), "a wrong value or strength gives no more");
+    check(is(run(1.0f, 500, 40, true), -0.2f), "strength and reverse");
+    check(run(std::nullopt, 5) == 0 && !g_told.pushing && g_told.stops == 1, "the motor off: stopped at once");
+    run(1.0f, 500);
+    check(run(std::numeric_limits<float>::quiet_NaN(), 5) == 0 && !g_told.pushing, "not a number is no force");
+    run(1.0f, 500);
+    now += 5000;
+    check(run(1.0f, 5) == 0 && g_told.pushing, "after a pause longer than a push it starts from none");
+    g_told.refuses = true;
+    run(1.0f, 500);
+    check(!force.on(), "a wheel that refuses is stopped");
+    g_told.refuses = false;
+    run(1.0f, 1200);
+    check(force.on(), "and asked again later");
+    const int stops = g_told.stops;
+    force.update(now, nullptr, 1.0f, 100, false);
+    check(!force.on() && g_told.stops == stops, "with the wheel gone nothing is sent");
 }
 }  // namespace
 
@@ -138,6 +197,43 @@ int main() {
         check(sticks.connected(key), "plugged in again, it is the same device");
         sticks.close_all();
         SDL_DetachVirtualJoystick(again);
+    }
+    // ---- force feedback: SDL's virtual wheel has no motor, so it is given one here
+    test_force();
+    {
+        SDL_VirtualJoystickDesc other = desc;
+        other.name = "Virtual wheel #2";
+        const SDL_JoystickID one = SDL_AttachVirtualJoystick(&desc), two = SDL_AttachVirtualJoystick(&other);
+        host::Joysticks wheels(host::controller_key, open_made_up);
+        wheels.open(one), wheels.open(two);
+        const auto all = wheels.list();
+        check(all.size() == 2 && !wheels.takes_force(all[0].key), "SDL says such a wheel takes no force");
+        if (all.size() == 2) {
+            const auto ask = [&](const std::string& key) { wheels.force(SDL_GetTicks(), key, 1.0f, 100, false); };
+            g_told = {};
+            ask("");
+            check(!g_told.open, "switched off, the wheel isn't touched");
+            ask(all[0].key);
+            check(g_told.open && g_told.pushing, "switched on, it is opened and pushed");
+            wheels.stop_force();
+            check(g_told.open && !g_told.pushing, "the menu open: stopped");
+            ask(all[0].key), ask(all[1].key);
+            check(g_told.open && g_told.stops == 2, "the steering set to another wheel: the first is stopped");
+            wheels.close(two);
+            check(!g_told.open, "unplugged, it is let go of");
+            ask(all[1].key);
+            check(!g_told.open, "and not opened again while it is away");
+            ask(all[0].key);
+            std::thread ending([] { host::g_force_guard.end(); });  // (the game ends the program on its own thread)
+            while (!host::g_force_guard.ended()) std::this_thread::yield();
+            ask(all[0].key);
+            ending.join();
+            check(!g_told.open, "the program ending: let go of");
+            ask(all[0].key);
+            check(!g_told.open, "for good");
+        }
+        wheels.close_all();
+        SDL_DetachVirtualJoystick(one), SDL_DetachVirtualJoystick(two);
     }
     SDL_CloseJoystick(joystick);
     SDL_CloseGamepad(pad);

@@ -30,6 +30,10 @@ inline FILE* open_file(const std::filesystem::path& path, const char* mode) {
     return file;
 #endif
 }
+// open_file, for a file of the player's (a save, the settings): on Windows, one another program holds for
+// a moment without sharing it (a virus scanner, a sync client, a backup) is tried again for up to a
+// second, as rename_file does. Taken at once for one that can't be read, a save was missing from its card.
+FILE* open_file_waiting(const std::filesystem::path& path, const char* mode);
 inline bool seek_file(FILE* file, int64_t offset, int whence) {
 #if defined(_WIN32)
     return _fseeki64(file, offset, whence) == 0;

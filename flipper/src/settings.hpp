@@ -92,6 +92,9 @@ struct Wheel {
     unsigned range = 100;     // how much of the wheel's travel to each side is full lock, 10-100 percent
     unsigned deadzone = 0;    // how much of it from the middle reads as straight ahead, 0-50 percent
     Control accelerator_presses = kCtlA, brake_presses = kCtlB;  // what the pedals are on a GameCube controller
+    bool force_feedback = false;                                 // F-Zero AX's wheel motor on the player's wheel
+    unsigned force_strength = 30;                                // 5-100 percent (of wheel_force.hpp's kForceMost)
+    bool force_reverse = false;                                  // for a wheel that pushes the other way
     std::vector<Binding> buttons[kWheelButtonNames.size()];      // F-Zero AX's; elsewhere they are in the players' controls
 };
 

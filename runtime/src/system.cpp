@@ -459,6 +459,12 @@ void set_thread_role(const char* role) {
 #endif
 }
 
+static std::atomic<void (*)()> g_on_end{nullptr};
+void on_end(void (*run)()) { g_on_end.store(run, std::memory_order_release); }
+static void run_on_end() {  // (once: what it runs may crash too)
+    if (const auto run = g_on_end.exchange(nullptr, std::memory_order_acq_rel)) run();
+}
+
 void report_crash(const char* what) {
     tl_last_words = true;
     emit("flipper: crashed: %s\n", what);
@@ -471,6 +477,7 @@ void report_crash(const char* what) {
     if (const char* build = g_build.load(std::memory_order_acquire)) emit("  build: %s\n", build);
     if (!g_log_path.empty()) emit("  this is in the log: %s\n", g_log_path.c_str());
     flush_all();
+    run_on_end();
 }
 
 void on_fatal(void (*show)(const char* message)) { g_show_fatal.store(show, std::memory_order_release); }
@@ -513,6 +520,7 @@ void fatal(Cpu* c, const char* format, ...) {
     if (const char* build = g_build.load(std::memory_order_acquire)) emit("  build: %s\n", build);
     if (!g_log_path.empty()) emit("  this is in the log: %s\n", g_log_path.c_str());
     std::fflush(nullptr);
+    run_on_end();
     if (show) show(text);
     std::_Exit(70);  // EX_SOFTWARE; other guest threads may be parked: no static destructors
 }

@@ -78,6 +78,7 @@
 #include "qilin/host/motion.hpp"
 #include "qilin/host/pacing.hpp"
 #include "qilin/host/pad.hpp"
+#include "qilin/host/wheel_force.hpp"
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_messagebox.h>
 #include <SDL3/SDL_timer.h>
@@ -747,8 +748,10 @@ int main(int argc, char** argv) {
         avf::triforce::start(data);
         avf::triforce::set_input_source(avf::cabinet_inputs);
         avf::g_before_exit = [] {
+            qilin::host::g_force_guard.end();
             if (!avf::triforce::flush()) rt::log("the cabinet's memories couldn't all be written to the data folder");
         };
+        rt::on_end([] { qilin::host::g_force_guard.end(); });
     }
     avf::build::check_described();
 
@@ -844,7 +847,10 @@ int main(int argc, char** argv) {
     std::vector<avf::BoundInput> bound_reset;  // the console's reset button
     std::vector<avf::BoundInput> bound_level;  // motion control's Set level
     bool level_held[avf::kPlayers] = {};
+    bool stick_wins[avf::kPlayers] = {};       // apply_motion's
     uint8_t pedals_held = 0;                   // apply_wheel's
+    uint32_t force_packets = 0;                // the arcade board's exchanges when last looked at, and when they last went on
+    uint64_t force_at = 0;
     // An arcade game's: its cabinet's controls instead (cabinet_pad.hpp), of the first player's
     // keyboard and controller, with where its keys' steering has got to and when that was.
     const bool arcade = avf::build::current().triforce();
@@ -1002,9 +1008,23 @@ int main(int argc, char** argv) {
             if (menu && menu->is_open()) menu->close_now();
             return;
         }
-        if (quit_by && avf::card_saving(kCardQuietNs) && std::chrono::steady_clock::now() < *quit_by) return;
-        if (quit_by) rt::log(avf::card_saving(kCardQuietNs) ? "the save didn't finish in time: leaving anyway" : "the save is done");
-        else rt::log("%s", why);
+        if (quit_by && avf::card_saving(kCardQuietNs)) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now < *quit_by) {
+                if (menu && menu->is_open()) menu->close_now();  // (opened again meanwhile: the save would stand still)
+                return;
+            }
+            // A change to the card still under way (a large save) is made whole with the game parked, as a
+            // restart from the menu does it: left so, it was dropped.
+            avf::request_background_pause(true);
+            if (!avf::game_parked() && now < *quit_by + std::chrono::seconds(2)) return;
+            const unsigned made = avf::game_parked() ? avf::card_finish_now() : 0;
+            rt::log("the save didn't finish in time: leaving anyway (%u memory card change%s under way made first)", made, made == 1 ? "" : "s");
+        } else if (quit_by) {
+            rt::log("the save is done");
+        } else {
+            rt::log("%s", why);
+        }
         // The window's size kept for the next start.
         if (remember_window_size() && !(menu && menu->is_open()) && !avf::save_settings(data, settings))
             rt::log("the settings can't be saved");
@@ -1013,6 +1033,7 @@ int main(int argc, char** argv) {
         if (menu && menu->is_open()) menu->close_now();
         dump_writer.finish();
         if (menu) menu->finish_screenshots();
+        if (display) display->wheel_force_end();
         avf::before_exit();
         std::fflush(nullptr);
         std::_Exit(0);  // guest threads are parked on host threads: no static destructors
@@ -1039,6 +1060,7 @@ int main(int argc, char** argv) {
         losses.push_back(now);
         rt::log("%s: VK_ERROR_DEVICE_LOST: the graphics driver stopped or reset the GPU (%zu in the last two minutes)", call, losses.size());
         main_doing("starting to draw again after the graphics device was lost");
+        if (display) display->wheel_force_off();
         qilin::host::throw_lost(false);  // (no second one is caught while what is left of the first is cleared)
         avf::gx::set_rendering(false);   // the game's frames are dropped, so nothing of it waits here
         waiting_frame.reset(), first_held = false;
@@ -1056,6 +1078,8 @@ int main(int argc, char** argv) {
         avf::request_background_pause(true);
         if (audio) audio->set_paused(true);
         pass_until(std::chrono::seconds(2), [] { return avf::game_parked(); });
+        // (One that takes longer is made now: the program may end below. Its callback still comes in its time.)
+        if (avf::game_parked()) avf::card_finish_now();
         drop_frames();
         remember_window_size();  // (the window made again as large; saved with the settings as ever)
         pipelines_of = nullptr;  // (its pipelines stay as last saved: the driver that lost them isn't asked for more)
@@ -1126,7 +1150,8 @@ int main(int argc, char** argv) {
             display->set_player_controllers(chosen);
             display->set_input_thresholds(settings.stick_threshold, settings.trigger_threshold);
             display->set_rumble_strength(settings.rumble_strength);
-            display->set_motion(settings.motion && avf::game().motion_steers);
+            // (Not in the background: a phone's and a wireless controller's sensors would go on using their batteries.)
+            display->set_motion(settings.motion && avf::game().motion_steers && !display->in_background());
         }
         if (audio) audio->set_volume(settings.volume, settings.mute_unfocused && display && display->sdl_window() && !display->focused());
         if (audio)  // a sound device unplugged: on to the default one
@@ -1152,6 +1177,7 @@ int main(int argc, char** argv) {
                 avf::request_background_pause(true);
                 if (audio) audio->set_paused(true);
                 display->rumble_off();
+                display->wheel_force_off();
             }
             SDL_Delay(50);  // the system suspends the app meanwhile: this only runs on the way in and out
             continue;
@@ -1180,6 +1206,8 @@ int main(int argc, char** argv) {
 #endif
             // A save the host couldn't write (card.cpp): why, on screen, as the game says only that it failed.
             if (const std::string problem = avf::take_card_problem(); !problem.empty()) menu->notify(problem);
+            if (arcade && avf::triforce::take_card_unsaved())
+                menu->notify("The licence card couldn't be saved (a full disk?). It is kept while the game runs, and tried again as it closes.");
             // The disc image couldn't be read (dvd.cpp): which, and how to check it. The game's own message
             // stays until the program is closed, so this does too, near enough.
             // (Music that couldn't be read is said for a while only: the game goes on.)
@@ -1200,6 +1228,7 @@ int main(int argc, char** argv) {
                 }
                 if (arcade) avf::set_cabinet({});
                 display->rumble_off();
+                display->wheel_force_off();
                 display->present_again();
                 // A scripted menu's picture (AVF_MENU's shot), beside AVF_DUMP's.
                 if (const std::string shot = menu->take_shot(); !shot.empty()) {
@@ -1365,7 +1394,8 @@ int main(int argc, char** argv) {
 #if defined(QILIN_ANDROID)
                     if (p == 0 && avf::android_touch::stick_held()) continue;  // (it is added at PADRead)
 #endif
-                    if (steers) avf::apply_motion(pads[p], *up, settings.players[p].motion_level, settings);
+                    if (steers) avf::apply_motion(pads[p], *up, settings.players[p].motion_level, settings, stick_wins[p]);
+                    else stick_wins[p] = false;
                 }
             }
             if (display && !wait_control_release) {
@@ -1374,6 +1404,17 @@ int main(int argc, char** argv) {
                 });
                 if (arcade) at_cabinet = avf::merge_cabinet(at_cabinet, avf::cabinet_from_wheel(wheel));
                 else avf::apply_wheel(pads[0], wheel, settings.wheel, settings.trigger_threshold, pedals_held);
+            }
+            if (display && arcade) {  // the cabinet's wheel motor, on the player's wheel
+                std::optional<float> force;
+                if (settings.wheel.force_feedback && !wait_control_release) {
+                    const avf::triforce::Outputs out = avf::triforce::outputs();
+                    const uint64_t at = SDL_GetTicks();
+                    if (out.packets != force_packets) force_packets = out.packets, force_at = at;
+                    if (out.wheel_motor && at - force_at < 200) force = out.wheel_force;  // (none from a game that stands still)
+                }
+                display->wheel_force(settings.wheel.force_feedback ? settings.wheel.steering.device : std::string(), force, settings.wheel.force_strength,
+                                     settings.wheel.force_reverse);
             }
             if (avf::g_reset_button.exchange(reset, std::memory_order_relaxed) != reset)
                 rt::log("the reset button %s", reset ? "pressed" : "let go");

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -437,6 +438,26 @@ bool Gpu::pipeline_cache_fits(const void* data, size_t size) const {
            std::memcmp(h.uuid, properties.pipelineCacheUUID, VK_UUID_SIZE) == 0;
 }
 
+namespace {
+std::atomic<void (*)(const MemoryStep&)> g_memory_told{nullptr};
+template <class Call>
+auto timed_step(const char* what, VkDeviceSize size, bool allocation, Call&& call) {
+    const auto told = g_memory_told.load(std::memory_order_relaxed);
+    if (!told) return call();
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto r = call();
+    told({what, size, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), allocation});
+    return r;
+}
+void free_memory(const Gpu& gpu, VkDeviceMemory memory, VkDeviceSize size) {
+    timed_step("given back", size, false, [&] { return vkFreeMemory(gpu.device, memory, nullptr), 0; });
+}
+}  // namespace
+void set_memory_told(void (*told)(const MemoryStep&)) { g_memory_told.store(told, std::memory_order_relaxed); }
+VkResult allocate_memory(const Gpu& gpu, const VkMemoryAllocateInfo& info, const char* what, VkDeviceMemory& memory) {
+    return timed_step(what, info.allocationSize, true, [&] { return vkAllocateMemory(gpu.device, &info, nullptr, &memory); });
+}
+
 Buffer Buffer::host_visible(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags usage) {
     Buffer b;
     b.size = size;
@@ -460,7 +481,7 @@ Buffer Buffer::host_visible(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlag
                 (gpu.memory.memoryTypes[i].propertyFlags & (kVisible | VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) == (kVisible | VK_MEMORY_PROPERTY_HOST_CACHED_BIT))
                 mai.memoryTypeIndex = i;
     if (mai.memoryTypeIndex == UINT32_MAX) mai.memoryTypeIndex = gpu.memory_type(req.memoryTypeBits, kVisible);
-    check(vkAllocateMemory(gpu.device, &mai, nullptr, &b.memory), "vkAllocateMemory");
+    check(allocate_memory(gpu, mai, "a buffer", b.memory), "vkAllocateMemory");
     check(vkBindBufferMemory(gpu.device, b.buffer, b.memory, 0), "vkBindBufferMemory");
     check(vkMapMemory(gpu.device, b.memory, 0, VK_WHOLE_SIZE, 0, &b.mapped), "vkMapMemory");
     return b;
@@ -468,7 +489,7 @@ Buffer Buffer::host_visible(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlag
 
 void Buffer::destroy(const Gpu& gpu) {
     if (buffer) vkDestroyBuffer(gpu.device, buffer, nullptr);
-    if (memory) vkFreeMemory(gpu.device, memory, nullptr);
+    if (memory) free_memory(gpu, memory, size);
     *this = {};
 }
 
@@ -500,7 +521,7 @@ bool ImageMemory::take(const Gpu& gpu, const VkMemoryRequirements& req, uint32_t
     mai.memoryTypeIndex = type;
     Block made{};
     made.type = type;
-    if (vkAllocateMemory(gpu.device, &mai, nullptr, &made.memory) != VK_SUCCESS) return false;
+    if (allocate_memory(gpu, mai, "a block", made.memory) != VK_SUCCESS) return false;
     blocks_.push_back(std::move(made));
     return fit(blocks_.back());
 }
@@ -514,7 +535,7 @@ void ImageMemory::give(const Gpu& gpu, VkDeviceMemory memory, VkDeviceSize at) {
     // An empty block goes back to the driver, unless it is the only empty one: the next scene's.
     const auto empty = std::count_if(blocks_.begin(), blocks_.end(), [](const Block& x) { return x.used.empty(); });
     if (empty < 2) return;
-    vkFreeMemory(gpu.device, b->memory, nullptr);
+    free_memory(gpu, b->memory, kBlock);
     blocks_.erase(b);
 }
 
@@ -540,7 +561,7 @@ Image Image::create(const Gpu& gpu, uint32_t width, uint32_t height, VkFormat fo
     ici.tiling = VK_IMAGE_TILING_OPTIMAL;
     ici.usage = usage;
     ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    check(vkCreateImage(gpu.device, &ici, nullptr, &im.image), "vkCreateImage");
+    check(timed_step("making", 0, false, [&] { return vkCreateImage(gpu.device, &ici, nullptr, &im.image); }), "vkCreateImage");
     VkMemoryRequirements req;
     vkGetImageMemoryRequirements(gpu.device, im.image, &req);
     const uint32_t type = gpu.memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
@@ -550,15 +571,15 @@ Image Image::create(const Gpu& gpu, uint32_t width, uint32_t height, VkFormat fo
         VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         mai.allocationSize = req.size;
         mai.memoryTypeIndex = type;
-        check(vkAllocateMemory(gpu.device, &mai, nullptr, &im.memory), "vkAllocateMemory");
+        check(allocate_memory(gpu, mai, "an image", im.memory), "vkAllocateMemory");
     }
-    check(vkBindImageMemory(gpu.device, im.image, im.memory, im.pool_at), "vkBindImageMemory");
+    check(timed_step("binding", 0, false, [&] { return vkBindImageMemory(gpu.device, im.image, im.memory, im.pool_at); }), "vkBindImageMemory");
     VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vci.image = im.image;
     vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
     vci.format = format;
     vci.subresourceRange = {is_depth(format) ? VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT) : VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT), 0, levels, 0, 1};
-    check(vkCreateImageView(gpu.device, &vci, nullptr, &im.view), "vkCreateImageView");
+    check(timed_step("a view", 0, false, [&] { return vkCreateImageView(gpu.device, &vci, nullptr, &im.view); }), "vkCreateImageView");
     return im;
 }
 
@@ -566,7 +587,7 @@ void Image::destroy(const Gpu& gpu) {
     if (view) vkDestroyImageView(gpu.device, view, nullptr);
     if (image) vkDestroyImage(gpu.device, image, nullptr);
     if (pool) pool->give(gpu, memory, pool_at);
-    else if (memory) vkFreeMemory(gpu.device, memory, nullptr);
+    else if (memory) free_memory(gpu, memory, 0);
     *this = {};
 }
 

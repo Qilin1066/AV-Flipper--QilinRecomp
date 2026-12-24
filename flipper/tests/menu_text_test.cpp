@@ -266,6 +266,8 @@ void test_messages() {
     using avf::text::language_of;
     check(language_of("de_AT") == Language::German && language_of("es-419") == Language::Spanish && !language_of("ja") && !language_of("den"), "language_of");
     check(avf::text::translate(Language::English, "Close") == "Close", "English is left as it is");
+    // (ImGui shows a label up to its first ##.)
+    check(avf::widgets::named("#").starts_with("# ##"), "a key called # has its name on its button");
     is(german("Nobody translated this. The keyboard"), "Nobody translated this. Die Tastatur");
     is(german("Return moved here from Reset (console button) (player 2)."), "Return wurde von \"Reset (Knopf der Konsole)\" (Spieler 2) hierher verschoben.");
     is(german("Wheel hat 2 left moved here from Set level."), "Lenkrad-Steuerkreuz 2 links wurde von \"Als gerade festlegen\" hierher verschoben.");

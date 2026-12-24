@@ -162,10 +162,17 @@ with it up are both at once, the way out of the input test page.
 A key drives steering as a level: ramp it over about 0.15 s, not in one step. Hold a press for at
 least one of the game's frames, since `Inputs` is read once a frame.
 
-There is no force feedback yet. It would need SDL's haptic subsystem opened on the wheel
-(`SDL_OpenHapticFromJoystick`), one constant force along the steering axis updated from
-`Outputs::wheel_force` and stopped when the motor is off, the menu is open or the window loses the
-focus, a strength setting, and a real wheel to find which way round the force goes.
+Force feedback (`[wheel] force_feedback`, off by default) gives `Outputs::wheel_force` to the wheel
+the steering is assigned to, as one constant force along the steering axis through SDL's haptics
+(`host/include/qilin/host/wheel_force.hpp`, `SdlForce` in `host/src/devices.hpp`). **It has never been
+tested with a real wheel, and which way it pushes isn't known**: `force_reverse` turns it round.
+- The force is at most half of what the wheel can give, at `force_strength = 100` (30 by default), and
+  goes from none to that in no less than an eighth of a second, whatever the game asks.
+- It is stopped while the motor is off, the menu is open or the window is without the focus, when the
+  game stops talking to the board for 0.2 s, when the wheel is unplugged, and before the program ends
+  or starts again, also by an error or a crash. Each push lasts a quarter of a second unless renewed,
+  so a wheel that keeps to that lets go by itself when the program is killed.
+- A wheel that SDL plays as a controller gets none.
 
 ## The wheel's motor
 

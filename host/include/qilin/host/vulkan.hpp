@@ -157,6 +157,18 @@ struct SaveFailures {
 };
 
 // A buffer or image with its own memory (the renderer will pool these).
+// The driver's calls that make memory and images, timed for whoever follows them (the renderer,
+// under AVF_SLOW_FRAMES): called on the thread that made the call, right after it. Unset, none is timed.
+struct MemoryStep {
+    const char* what;    // a string that stays: "a buffer", "an image", "a block", "given back", "making", "binding", "a view"
+    VkDeviceSize size;   // of the memory; 0: not known, or an image's other calls
+    double ms;
+    bool allocation;
+};
+void set_memory_told(void (*told)(const MemoryStep&));
+// vkAllocateMemory, timed so.
+VkResult allocate_memory(const Gpu& gpu, const VkMemoryAllocateInfo& info, const char* what, VkDeviceMemory& memory);
+
 struct Buffer {
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;

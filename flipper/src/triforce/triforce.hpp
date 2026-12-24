@@ -21,6 +21,9 @@ void start(const std::filesystem::path& folder, Region region = Region::Japan);
 // Everything written so far is in the files when this returns true: at the program's end, and
 // before it starts again. Any thread.
 bool flush();
+// Whether the player's licence card couldn't be saved since this was last asked: it is kept and tried
+// again (the card button, flush). Any thread.
+bool take_card_unsaved();
 
 // Who answers for the player: called on the game's thread, once a frame. None: nothing is held.
 void set_input_source(Inputs (*source)());

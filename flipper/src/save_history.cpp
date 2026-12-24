@@ -19,6 +19,7 @@
 #include <string_view>
 #include <stdexcept>
 #include <system_error>
+#include <thread>
 #include <ctime>
 
 namespace avf {
@@ -60,12 +61,20 @@ bool plain_path(const fs::path& root, const fs::path& relative) {
 bool copy_flushed(const fs::path& from, const fs::path& to, std::string& error) {
     std::error_code ec;
     fs::copy_file(from, to, fs::copy_options::none, ec);
+#if defined(_WIN32)
+    // Held by another program for a moment (ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION): waited for, as
+    // rename_file does. The save that needed this copy first was refused.
+    for (int tries = 0; tries < 100 && ec.category() == std::system_category() && (ec.value() == 32 || ec.value() == 33); ++tries) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        fs::copy_file(from, to, fs::copy_options::none, ec);
+    }
+#endif
     if (ec) { const auto reason = ec; fs::remove(to, ec); return fail(error, "cannot copy save", reason); }
     // The copy is this program's to flush, whatever the save's own permissions: a read-only save (or
     // backup) was copied read-only and couldn't be opened to flush, so it could be neither kept (nor
     // then deleted by the game) nor restored.
     fs::permissions(to, fs::perms::owner_write, fs::perm_options::add, ec);
-    FILE* f = qilin::rt::open_file(to, "r+b");
+    FILE* f = qilin::rt::open_file_waiting(to, "r+b");
     if (!f) { fs::remove(to, ec); return fail(error, "cannot flush save copy"); }
     bool ok = qilin::rt::sync_file(f);
     ok = std::fclose(f) == 0 && ok;

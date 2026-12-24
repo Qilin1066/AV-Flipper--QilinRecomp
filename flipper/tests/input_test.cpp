@@ -486,7 +486,8 @@ int main() {
         avf::Settings s = d;
         const auto stick = [&](const host::Vec3& up, const std::array<int, 3>& level = {0, 100, 0}) {
             GcPad p{};
-            avf::apply_motion(p, up, level, s);
+            bool wins = false;
+            avf::apply_motion(p, up, level, s, wins);
             return p;
         };
         const auto lean = [](float right, float forward) {  // degrees, one at a time
@@ -507,10 +508,21 @@ int main() {
         check(stick(lean(15, 0)).stick_x == 100, "twice the strength, half the tilt");
         s.motion_strength = 100, s.motion_invert_x = true;
         check(stick(lean(15, 0)).stick_x == -right.stick_x && stick(lean(0, 15)).stick_y == ahead.stick_y, "either way can be turned over by itself");
-        GcPad pushed{};
-        pushed.stick_y = -20;
-        avf::apply_motion(pushed, lean(30, 0), {0, 100, 0}, d);
-        check(pushed.stick_x == 0 && pushed.stick_y == -20, "a stick that is pushed wins");
+        // The stick against the tilt, 80 to the right by itself: 36 is a quarter of its travel past the dead zone, 28 is 15 %.
+        bool wins = false;
+        const auto both = [&](int x, int y, float right) {
+            GcPad p{};
+            p.stick_x = int8_t(x), p.stick_y = int8_t(y);
+            avf::apply_motion(p, lean(right, 0), {0, 100, 0}, d, wins);
+            return p;
+        };
+        const auto tilted = [&](int x, int y) { return both(x, y, 15).stick_x == right.stick_x && both(x, y, 15).stick_y == 0; };
+        const auto left_alone = [&](int x, int y) { return both(x, y, 15).stick_x == x && both(x, y, 15).stick_y == y; };
+        check(tilted(0, 0) && tilted(16, 0) && tilted(-20, 0) && tilted(0, -30) && tilted(0, 36) && tilted(25, 25),
+              "a worn stick's rest neither stops the tilt nor is added to it");
+        check(both(-20, 16, 0).stick_x == 0 && both(-20, 16, 0).stick_y == 0, "nor moves anything, held level");
+        check(left_alone(0, -37) && left_alone(0, -36) && left_alone(20, 25) && left_alone(-29, 0), "pushed past a quarter it wins, and keeps winning on the way back");
+        check(tilted(27, 0) && tilted(36, 0) && left_alone(-100, 0), "until it is nearly at rest, and then has to be pushed that far again");
         // A phone on its left side, its screen level towards the player: the same as a controller.
         const host::Vec3 phone = host::phone_axes({0.5f, 0.1f, 0.8f}, 1);
         check(phone == host::Vec3{-0.1f, 0.8f, -0.5f} && host::phone_axes({0.5f, 0.1f, 0.8f}, 3) == host::Vec3{0.1f, 0.8f, 0.5f} &&

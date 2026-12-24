@@ -1160,10 +1160,12 @@ bool Display::poll() {
     for (int i = 0; i < SDL_SCANCODE_COUNT; ++i)
         d.game_keys[i] = d.tapped_keys[i] || (held_keys && i < key_count && held_keys[i] && !d.consumed_keys[i]);
     d.sticks.read(focused());
+    if (g_force_guard.ended()) d.sticks.release_force();  // (another thread is ending the program)
     if (!focused()) {  // nothing is held while another window has the focus
         d.buttons = 0;
         for (Impl::Pad& pad : d.pads) pad.analog_held = 0, pad.state = PadState{true, 0, 0, 0, 0, 0, 0, 0};
         rumble_off();
+        wheel_force_off();
         return true;
     }
     uint32_t b = 0;
@@ -1323,6 +1325,12 @@ std::vector<JoystickAxis> Display::joystick_axes() const { return impl_->sticks.
 bool Display::joystick_axis(const std::string& device, unsigned axis, int& value) const { return impl_->sticks.axis(device, axis, value); }
 std::optional<JoystickPress> Display::joystick_press() const { return impl_->sticks.press(); }
 int Display::joystick_code(const std::string& device, unsigned input) { return impl_->sticks.code(device, input, kJoystickCodes); }
+void Display::wheel_force(const std::string& device, std::optional<float> force, unsigned strength, bool reverse) {
+    impl_->sticks.force(SDL_GetTicks(), device, focused() ? force : std::nullopt, strength, reverse);
+}
+void Display::wheel_force_off() { impl_->sticks.stop_force(); }
+void Display::wheel_force_end() { impl_->sticks.release_force(); }
+bool Display::wheel_takes_force(const std::string& device) const { return impl_->sticks.takes_force(device); }
 
 // SDL's rumble runs for a set time: each call asks for a quarter of a second,
 // renewed every 100 ms while it's on, so a program that stops stops the rumble.

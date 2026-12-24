@@ -8,9 +8,11 @@
 #include <cstring>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "os.hpp"
@@ -39,6 +41,14 @@ struct Cabinet {
     Inputs (*source)() = nullptr;
     Outputs outputs;
     bool card_was_down = false;
+    // The player's card, out of the reader, that couldn't be saved (a full disk): tried again when it is next
+    // asked for and at the program's end. `is_new`: store_card's.
+    struct Unsaved {
+        LicenceCard card;
+        bool is_new;
+    };
+    std::optional<Unsaved> unsaved;
+    bool tell_unsaved = false;  // (take_card_unsaved)
     bool busy = false;  // an exchange whose end the game hasn't been told (its thread only)
 };
 Cabinet& cabinet() {
@@ -58,7 +68,7 @@ uint8_t* guest_range(Cpu& c, uint32_t address, uint32_t bytes, const char* what)
 // that one moves aside, under the first free number, with the copies kept of it. One written over
 // is kept in the save history first, as a memory card's file
 // is. Unlike the game's own saves, this one goes on without the copy: the card is out of the reader
-// by now, and nothing could hand it over again.
+// by now.
 bool store_card(const std::filesystem::path& file, const LicenceCard& card, bool is_new) {
     std::error_code ec;
     if (is_new && std::filesystem::exists(file, ec)) {
@@ -86,14 +96,31 @@ bool store_card(const std::filesystem::path& file, const LicenceCard& card, bool
     return false;
 }
 
+// The same, the card kept for another try if it couldn't be.
+bool keep_card(Cabinet& cab, const LicenceCard& card, bool is_new) {
+    if (store_card(cab.card_file, card, is_new)) {
+        cab.unsaved.reset();
+        return true;
+    }
+    cab.unsaved = {card, is_new};
+    cab.tell_unsaved = true;
+    return false;
+}
+bool try_unsaved(Cabinet& cab) {
+    if (!cab.unsaved) return true;
+    const Cabinet::Unsaved again = *cab.unsaved;
+    return keep_card(cab, again.card, again.is_new);
+}
+
 // The card button: take the card in the mouth, or put the player's own there.
 void use_card(Cabinet& cab) {
     CardReader& reader = cab.board.card_reader();
     const bool is_new = reader.card_is_new();
     if (const auto card = reader.take()) {
-        store_card(cab.card_file, *card, is_new);
+        keep_card(cab, *card, is_new);
         return;
     }
+    if (!try_unsaved(cab)) return;  // (the file is an older card than the player's, or another)
     std::string bytes;
     if (!rt::read_file(cab.card_file, bytes)) return;  // (the player has none yet)
     const auto card = card_from_bytes({reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()});
@@ -126,8 +153,10 @@ void Transfer(Cpu& c) {
             packet = cab.board.transfer(packet, inputs);
             CardReader& reader = cab.board.card_reader();
             const bool is_new = reader.card_is_new();
-            if (const auto card = reader.taken()) store_card(cab.card_file, *card, is_new);
+            if (const auto card = reader.taken()) keep_card(cab, *card, is_new);
+            const uint32_t packets = cab.outputs.packets + 1;
             cab.outputs = cab.board.outputs();
+            cab.outputs.packets = packets;
             problem = cab.board.problem();
         }
         if (!problem.empty()) rt::fatal(&c, "%s", problem.c_str());
@@ -268,11 +297,18 @@ bool flush() {
         const std::scoped_lock lock(cab.mutex);
         CardReader& reader = cab.board.card_reader();
         // The program ends with a card in the reader: the player has it back.
-        if (const auto card = reader.recall()) ok = store_card(cab.card_file, *card, reader.card_is_new());
+        if (const auto card = reader.recall()) ok = keep_card(cab, *card, reader.card_is_new());
+        else ok = try_unsaved(cab);
     }
     if (cab.backup.opened()) ok = cab.backup.flush() && ok;
     if (cab.media.opened()) ok = cab.media.flush() && ok;
     return ok;
+}
+
+bool take_card_unsaved() {
+    Cabinet& cab = cabinet();
+    const std::scoped_lock lock(cab.mutex);
+    return std::exchange(cab.tell_unsaved, false);
 }
 
 void set_input_source(Inputs (*source)()) { cabinet().source = source; }

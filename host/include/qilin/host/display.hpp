@@ -89,6 +89,13 @@ public:
     std::optional<JoystickPress> joystick_press() const;  // one newly pressed in the last poll
     static constexpr int kJoystickCodes = 0x10000;        // the first such code: every key's is below
     int joystick_code(const std::string& device, unsigned input);
+    // Force feedback on such a wheel (wheel_force.hpp), called once a pass: `force` -1 to 1, or none
+    // (stopped at once, as without the window's focus); no device: the wheel is let go of. The main
+    // thread's. Whether a wheel takes a force.
+    void wheel_force(const std::string& device, std::optional<float> force, unsigned strength, bool reverse);
+    void wheel_force_off();
+    void wheel_force_end();  // stopped and let go of: before the program ends
+    bool wheel_takes_force(const std::string& device) const;
     bool focused() const;
     // iPadOS and iOS: the app isn't in front (the system's "will enter the
     // background" until "did enter the foreground", as of the last poll).

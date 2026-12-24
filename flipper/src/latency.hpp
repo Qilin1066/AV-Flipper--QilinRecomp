@@ -57,6 +57,7 @@ void hash_picture(const std::vector<uint8_t>& rgba, double game_seconds, const c
 // The main thread only: its work is marked with Timed, each mark's time less that of those within it.
 enum class Part : uint8_t { kFence, kTextures, kImages, kBuffers, kPipelines, kGiveBack, kCopies, kWriting, kSubmit, kDrawing, kBetween, kPresent, kTargets, kCount };
 bool following_slow();
+double run_ms(uint64_t ns);  // now_ns() as ms since the first call of this: the clock of AVF_SLOW_FRAMES' lines
 class Timed {
 public:
     explicit Timed(Part part);

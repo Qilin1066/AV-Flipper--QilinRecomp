@@ -179,8 +179,12 @@ GcPad map_gc_pad(const BoundControls& bound, const host::PadState& pad, const Ke
 }
 
 // ---- motion control
-void apply_motion(GcPad& pad, const host::Vec3& up, const std::array<int, 3>& level, const Settings& s) {
-    if (pad.stick_x || pad.stick_y) return;
+void apply_motion(GcPad& pad, const host::Vec3& up, const std::array<int, 3>& level, const Settings& s, bool& stick_wins) {
+    const float pushed = std::sqrt(float(pad.stick_x) * float(pad.stick_x) + float(pad.stick_y) * float(pad.stick_y));
+    const float travel = (pushed - float(kGcStickDead)) / float(kGcStickFull - kGcStickDead);
+    stick_wins = travel > (stick_wins ? kStickYields : kStickWins);
+    if (stick_wins) return;
+    pad.stick_x = pad.stick_y = 0;
     const host::Tilt tilt = host::tilt_between({float(level[0]), float(level[1]), float(level[2])}, up);
     const float degrees = std::sqrt(tilt.right * tilt.right + tilt.forward * tilt.forward);
     if (degrees <= kMotionRestDegrees) return;  // (a hand held still isn't quite)

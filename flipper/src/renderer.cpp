@@ -1300,7 +1300,78 @@ struct Renderer::Impl {
         }
         const latency::Timed mark(usage == kUploaded ? latency::Part::kImages : latency::Part::kTargets);
         gx::recorder_stats().images_made.fetch_add(1, std::memory_order_relaxed);
-        return Image::create(gpu, w, h, kColor, usage, levels, VK_SAMPLE_COUNT_1_BIT, &image_memory);
+        const Image made = Image::create(gpu, w, h, kColor, usage, levels, VK_SAMPLE_COUNT_1_BIT, &image_memory);
+        if (latency::following_slow() && usage != kUploaded && !targets_said) {
+            auto& [count, own] = targets_made[{w, h}];
+            ++count, own += !made.pool;
+        }
+        return made;
+    }
+    // AVF_SLOW_FRAMES: each allocation the driver was asked for since the frame before, how long the
+    // images' other calls took, and once a run the sizes of the images copies are drawn into.
+    struct MemorySaid {
+        struct Step {
+            host::MemoryStep step;
+            bool main;
+            double at;  // latency::run_ms, when it returned
+        };
+        std::mutex lock;
+        std::vector<Step> steps;
+        std::thread::id main = std::this_thread::get_id();
+        unsigned lines = 0;
+    };
+    static MemorySaid& memory_said() {
+        static MemorySaid said;
+        return said;
+    }
+    static void follow_memory() {
+        if (!latency::following_slow()) return;
+        memory_said();
+        latency::run_ms(gx::now_ns());  // (the clock starts)
+        host::set_memory_told([](const host::MemoryStep& step) {
+            MemorySaid& m = memory_said();
+            const double now = latency::run_ms(gx::now_ns());
+            std::lock_guard l(m.lock);
+            if (m.steps.size() < 8192) m.steps.push_back({step, std::this_thread::get_id() == m.main, now});
+        });
+    }
+    std::map<std::pair<uint32_t, uint32_t>, std::pair<unsigned, unsigned>> targets_made;  // by size: how many, and with memory of their own
+    bool targets_said = false;
+    void say_memory() {
+        if (!latency::following_slow()) return;
+        MemorySaid& m = memory_said();
+        std::vector<MemorySaid::Step> steps;
+        {
+            std::lock_guard l(m.lock);
+            steps.swap(m.steps);
+        }
+        std::map<std::string, std::pair<unsigned, double>> others;
+        for (const MemorySaid::Step& s : steps) {
+            const char* const thread = s.main ? "the main thread" : "another thread";
+            if (!s.step.allocation) {
+                auto& [times, ms] = others[std::string(s.step.what) + ", " + thread];
+                ++times, ms += s.step.ms;
+            }
+            if ((s.step.allocation || s.step.ms >= 1) && m.lines < 600) {
+                ++m.lines;
+                rt::log("memory: %s, %llu KB, %.2f ms, by %s, done at %.1f ms", s.step.what, static_cast<unsigned long long>(s.step.size >> 10),
+                        s.step.ms, thread, s.at);
+            }
+        }
+        std::string line;
+        double all = 0;
+        for (const auto& [what, sum] : others) {
+            char part[96];
+            std::snprintf(part, sizeof part, "%s%s %.2f (%u)", line.empty() ? "" : "; ", what.c_str(), sum.second, sum.first);
+            line += part, all += sum.second;
+        }
+        if (all >= 1 && m.lines < 600) ++m.lines, rt::log("memory: the frame's other calls, in ms (times): %s", line.c_str());
+        size_t targets = 0;
+        for (const auto& [size, n] : targets_made) targets += n.first;
+        if (targets < 16 || targets_said) return;
+        targets_said = true;
+        for (const auto& [size, n] : targets_made)
+            rt::log("memory: copies are drawn into %u images of %ux%u, %u of them with memory of their own", n.first, size.first, size.second, n.second);
     }
     // A frame's garbage, its fence passed: spare now. Old spares go.
     void recycle(Slot& s) {
@@ -1395,6 +1466,7 @@ struct Renderer::Impl {
     VkImageAspectFlags depth_aspects() const { return VK_IMAGE_ASPECT_DEPTH_BIT | (stencil ? VkImageAspectFlags{VK_IMAGE_ASPECT_STENCIL_BIT} : VkImageAspectFlags{0}); }
 
     void create() {
+        follow_memory();
         dual = gpu.dual_src_blend && !std::getenv("AVF_NO_DUAL_SOURCE");
         start_specialization();
         {
@@ -2696,7 +2768,7 @@ struct Renderer::Impl {
         for (uint32_t i = 0; i < gpu.memory.memoryTypeCount && mai.memoryTypeIndex == ~0u; ++i)
             if ((req.memoryTypeBits & (1u << i)) && (gpu.memory.memoryTypes[i].propertyFlags & kWant) == kWant) mai.memoryTypeIndex = i;
         // (None, or that heap full, a small window shared with others: the host's memory, said once.)
-        if (mai.memoryTypeIndex == ~0u || vkAllocateMemory(gpu.device, &mai, nullptr, &b.memory) != VK_SUCCESS) {
+        if (mai.memoryTypeIndex == ~0u || host::allocate_memory(gpu, mai, "a buffer", b.memory) != VK_SUCCESS) {
             vkDestroyBuffer(gpu.device, b.buffer, nullptr);
             b = {};
             no_gpu_mapped = true;
@@ -4239,6 +4311,7 @@ struct Renderer::Impl {
             std::lock_guard l(ahead_home->lock);
             ahead_home->scale = scale, ahead_home->true_color = true_color;
         }
+        say_memory();
         ++frames;
     }
 

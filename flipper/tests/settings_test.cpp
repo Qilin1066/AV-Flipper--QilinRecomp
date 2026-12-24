@@ -47,7 +47,8 @@ bool same(const avf::Settings& a, const avf::Settings& b) {
         a.motion_invert_x != b.motion_invert_x || a.motion_invert_y != b.motion_invert_y || a.motion_set_level != b.motion_set_level ||
         a.wheel.steering != b.wheel.steering || a.wheel.accelerator != b.wheel.accelerator || a.wheel.brake != b.wheel.brake ||
         a.wheel.range != b.wheel.range || a.wheel.deadzone != b.wheel.deadzone || a.wheel.accelerator_presses != b.wheel.accelerator_presses ||
-        a.wheel.brake_presses != b.wheel.brake_presses)
+        a.wheel.brake_presses != b.wheel.brake_presses || a.wheel.force_feedback != b.wheel.force_feedback ||
+        a.wheel.force_strength != b.wheel.force_strength || a.wheel.force_reverse != b.wheel.force_reverse)
         return false;
     for (size_t i = 0; i < avf::kWheelButtonNames.size(); ++i)
         if (a.wheel.buttons[i] != b.wheel.buttons[i]) return false;
@@ -595,6 +596,7 @@ int main(int argc, char** argv) {
         s.wheel.steering = {"guid:n:7768656c:0", 0, 0, -32768}, s.wheel.accelerator = {"guid:n:7768656c:0", 2, 32767, -32768};
         s.wheel.brake = {"guid:s:70#:1", 3, -32768, 32767}, s.wheel.range = 40, s.wheel.deadzone = 3;
         s.wheel.accelerator_presses = avf::kCtlR, s.wheel.brake_presses = avf::kCtlL;
+        s.wheel.force_feedback = true, s.wheel.force_strength = 55, s.wheel.force_reverse = true;
         for (size_t i = 0; i < avf::kWheelButtonNames.size(); ++i)
             s.wheel.buttons[i] = {{Binding::kWheel, unsigned(i), "guid:n:7768656c:0"}, {Binding::kWheel, host::kJoystickHat + 4 + unsigned(i % 4), "guid:s:70#:1"}};
         avf::Settings back;
@@ -638,6 +640,7 @@ int main(int argc, char** argv) {
         check(!s.motion && s.motion_set_level.empty() && s.wheel.steering.device.empty() && s.wheel.accelerator.device.empty() && s.wheel.brake.device.empty() &&
                   std::all_of(std::begin(s.wheel.buttons), std::end(s.wheel.buttons), [](const auto& list) { return list.empty(); }),
               "with motion control off and no wheel");
+        check(!s.wheel.force_feedback && !s.wheel.force_reverse && s.wheel.force_strength == 30, "and no force feedback");
         const std::string now = avf::settings_text(s);
         std::string section, lost;
         std::istringstream lines(old);
@@ -659,6 +662,7 @@ int main(int argc, char** argv) {
               "motion control's settings say what they take");
         check(error_has("[wheel]\nsteering = dev axis 0 5 5\n", "a device's axis") && error_has("[wheel]\nsteering = dev 0\n", "a device's axis") &&
                   error_has("[wheel]\nboost = pad:A\n", "takes a wheel's buttons") && error_has("[wheel]\nhorn = wheel:dev/button0\n", "[wheel] has no 'horn'") &&
+                  !error_of("[wheel]\nforce_strength = 101\n").empty() &&
                   error_has("[wheel]\nboost = wheel:dev/button256\n", "isn't a wheel's input") && error_has("[player1]\na = wheel:dev\n", "isn't a wheel's input") &&
                   error_of("[wheel]\nboost = wheel:dev/button255, wheel:dev/hat31right\n").empty(),
               "and the wheel's");

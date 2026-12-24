@@ -392,6 +392,21 @@ void test_card_file(const fs::path& folder) {
     std::string error;
     check(!kept.empty() && avf::request_save_restore(folder, kept[0].file, error) && avf::apply_save_restore(folder, error) && file_bytes(file) == before,
           "card file: put back at the next start");
+
+    // It can't be saved as it is taken (a folder in the file's place stands for a full disk): it isn't lost.
+    press();
+    job(0x33, {0x32, 0x31, 0x36});
+    job(0x53, track);
+    job(0x80, {});
+    send({});
+    check(!take_card_unsaved(), "card file: nothing unsaved yet");
+    fs::rename(file, folder / "older.bin");
+    fs::create_directories(file / "in the way");
+    press();
+    check(take_card_unsaved() && !take_card_unsaved() && !flush(), "card file: one that couldn't be saved is told of, once");
+    fs::remove_all(file);
+    fs::rename(folder / "older.bin", file);
+    check(flush() && file_bytes(file) == after, "card file: and saved once it can be, over the older one");
 }
 
 void test_ram(const fs::path& folder) {

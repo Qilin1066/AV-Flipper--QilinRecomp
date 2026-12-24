@@ -7,10 +7,12 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -18,6 +20,7 @@
 
 #include "qilin/host/joystick.hpp"
 #include "qilin/host/motion.hpp"
+#include "qilin/host/wheel_force.hpp"
 
 namespace qilin::host {
 
@@ -127,12 +130,50 @@ private:
     bool on_ = false, started_ = false;
 };
 
+// A wheel's motor through SDL's haptics: one constant force along the steering axis.
+class SdlForce final : public ForceDevice {
+public:
+    // None if the wheel takes no such force.
+    static std::unique_ptr<ForceDevice> open(SDL_Joystick* joystick) {
+        if (!SDL_IsJoystickHaptic(joystick) || !SDL_InitSubSystem(SDL_INIT_HAPTIC)) return nullptr;
+        SDL_Haptic* const haptic = SDL_OpenHapticFromJoystick(joystick);
+        if (haptic && (SDL_GetHapticFeatures(haptic) & SDL_HAPTIC_CONSTANT)) return std::unique_ptr<ForceDevice>(new SdlForce(haptic));
+        if (haptic) SDL_CloseHaptic(haptic);
+        SDL_QuitSubSystem(SDL_INIT_HAPTIC);
+        return nullptr;
+    }
+    ~SdlForce() override {
+        SdlForce::stop();
+        SDL_CloseHaptic(haptic_);
+        SDL_QuitSubSystem(SDL_INIT_HAPTIC);
+    }
+    bool push(float level, bool renew) override {
+        SDL_HapticEffect effect{};
+        effect.constant.type = SDL_HAPTIC_CONSTANT;
+        effect.constant.direction.type = SDL_HAPTIC_STEERING_AXIS;
+        effect.constant.length = kForceMs;
+        effect.constant.level = static_cast<Sint16>(std::lround(std::clamp(level, -1.0f, 1.0f) * 32767.0f));
+        if (effect_ < 0) effect_ = SDL_CreateHapticEffect(haptic_, &effect);
+        else if (!SDL_UpdateHapticEffect(haptic_, effect_, &effect)) return false;
+        return effect_ >= 0 && (!renew || SDL_RunHapticEffect(haptic_, effect_, 1));
+    }
+    void stop() override {
+        if (effect_ >= 0) SDL_StopHapticEffect(haptic_, effect_);
+    }
+
+private:
+    explicit SdlForce(SDL_Haptic* haptic) : haptic_(haptic) {}
+    SDL_Haptic* haptic_;
+    SDL_HapticEffectID effect_ = -1;
+};
+
 // The joysticks SDL has no controller layout for, by the inputs' numbers.
 class Joysticks {
 public:
     using MakeKey = std::string (*)(const std::string& family, const char* path, const std::vector<std::string>& open,
                                     const std::map<std::string, std::string>& last_paths);
-    explicit Joysticks(MakeKey make_key) : make_key_(make_key) {}
+    using OpenForce = std::unique_ptr<ForceDevice> (*)(SDL_Joystick*);
+    explicit Joysticks(MakeKey make_key, OpenForce open_force = &SdlForce::open) : make_key_(make_key), open_force_(open_force) {}
     ~Joysticks() { close_all(); }
     Joysticks(const Joysticks&) = delete;
     Joysticks& operator=(const Joysticks&) = delete;
@@ -174,11 +215,13 @@ public:
         const auto at = std::find_if(devices_.begin(), devices_.end(), [&](const Device& d) { return d.id == id; });
         if (at == devices_.end()) return std::nullopt;
         std::string name = at->info.name;
+        if (at->info.key == force_key_) release_force();  // (before the joystick it was opened from)
         SDL_CloseJoystick(at->joystick);
         devices_.erase(at);
         return name;
     }
     void close_all() {
+        release_force();
         for (const Device& d : devices_) SDL_CloseJoystick(d.joystick);
         devices_.clear();
     }
@@ -236,6 +279,30 @@ public:
     // The last input pressed in this poll that wasn't before it.
     const std::optional<JoystickPress>& press() const { return press_; }
 
+    // Force feedback on the wheel `key` (wheel_force.hpp), once a pass: opened when first asked for, and
+    // let go of when another is, or none (an empty key). After the program's end has begun, none is.
+    void force(uint64_t now, const std::string& key, std::optional<float> asked, unsigned strength, bool reverse) {
+        if (key != force_key_) release_force();
+        Device* const d = key.empty() || g_force_guard.ended() ? nullptr : find(key);
+        if (!d) return release_force();
+        if (force_key_.empty()) force_key_ = key, force_device_ = open_force_(d->joystick);
+        force_.update(now, force_device_.get(), asked, strength, reverse);
+        g_force_guard.set_on(force_.on());
+    }
+    void stop_force() {
+        force_.stop(force_device_.get());
+        g_force_guard.set_on(false);
+    }
+    void release_force() {
+        force_.stop(force_device_.get());
+        if (force_device_) force_device_.reset(), g_force_guard.set_on(false);
+        force_key_.clear();
+    }
+    bool takes_force(const std::string& key) const {
+        const Device* d = find(key);
+        return d && SDL_IsJoystickHaptic(d->joystick);
+    }
+
     // An input as one number, from `base` on, whether the device is connected or not.
     int code(const std::string& key, unsigned input, int base) {
         if (input >= kJoystickInputs) return -1;
@@ -268,8 +335,17 @@ private:
             if (d.info.key == key) return &d;
         return nullptr;
     }
+    Device* find(const std::string& key) {
+        for (Device& d : devices_)
+            if (d.info.key == key) return &d;
+        return nullptr;
+    }
     MakeKey make_key_;
+    OpenForce open_force_;
     std::vector<Device> devices_;
+    std::string force_key_;  // the wheel force feedback was asked for on, whether it takes any or not
+    std::unique_ptr<ForceDevice> force_device_;
+    WheelForce force_;
     std::map<std::string, std::string> last_paths_;  // a device's key: its path when last opened
     std::vector<std::string> numbered_;              // those asked for by code
     std::optional<JoystickPress> press_;

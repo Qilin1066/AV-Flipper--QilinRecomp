@@ -15,8 +15,9 @@ Nothing has been released. All four games run and play in scripted tests on Wind
 - The Android app compiles several files at once, as many as the phone's cores and free memory allow, and says once what a disc it can't use is.
 - The Android APK is always signed, so that it installs: with the release key, or as a test build with the building computer's own.
 - A wide picture and pictures between frames for all four games. The F-Zero games' own 16:9 picture is used from 16:9 on.
-- Motion control for both Super Monkey Balls: tilting a controller with motion sensors, or the phone, tilts the stage. Off until it is switched on in the settings menu's Controls page, with its strength, either direction turned over, and a level position set by a button. Tested with made-up controllers only, not yet with a real one or a phone.
-- Steering wheels and pedals for F-Zero GX and AX, also ones that aren't a controller to the system: the axes and buttons are assigned in the Controls page. No force feedback. Tested with a made-up wheel only, not yet with a real one.
+- Motion control for both Super Monkey Balls: tilting a controller with motion sensors, or the phone, tilts the stage. Off until it is switched on in the settings menu's Controls page, with its strength, either direction turned over, and a level position set by a button. A stick that is pushed wins; one that is worn and rests a little off its middle is ignored. Tested with made-up controllers only, not yet with a real one or a phone.
+- Steering wheels and pedals for F-Zero GX and AX, also ones that aren't a controller to the system: the axes and buttons are assigned in the Controls page. Tested with a made-up wheel only, not yet with a real one.
+- Force feedback for F-Zero AX on such a wheel, off until it is switched on in the Controls page, with its strength and a switch for wheels that push the other way. Never tested with a real wheel: which way it pushes isn't known, so start weak.
 - F-Zero GX's staff roll shows the pictures of a cup's races.
 - Music that a busy PC interrupted goes on as it should, in all four games: it could stop for good in the Super Monkey Balls and stutter to its end in the F-Zeros.
 - The launcher of the family's other projects as it is now (28): five languages, a read-only folder explained, no cut titles.

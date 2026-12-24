@@ -55,10 +55,13 @@ GcPad map_gc_pad(const BoundControls& bound, const qilin::host::PadState& pad, c
                  unsigned trigger_threshold, uint8_t& clicks);
 
 // Motion control: the main stick from how the controller is tilted, against the player's level
-// (qilin/host/motion.hpp's axes), out to what a controller's own stick gives. Nothing is changed
-// while the stick is pushed past its dead zone.
+// (qilin/host/motion.hpp's axes), out to what a controller's own stick gives. A stick that is pushed
+// wins, and is left as it is: from kStickWins of its travel past the dead zone, until it is back
+// within kStickYields (`stick_wins` keeps which between calls, one for each player). Below that it is
+// taken for a worn stick that doesn't rest in its middle: the tilt alone counts, nothing added.
 inline constexpr float kMotionDegrees = 30.0f, kMotionRestDegrees = 1.0f;
-void apply_motion(GcPad& pad, const qilin::host::Vec3& up, const std::array<int, 3>& level, const Settings& s);
+inline constexpr float kStickWins = 0.25f, kStickYields = 0.15f;
+void apply_motion(GcPad& pad, const qilin::host::Vec3& up, const std::array<int, 3>& level, const Settings& s, bool& stick_wins);
 // Which way is up, as a player's motion_level.
 std::array<int, 3> motion_level(const qilin::host::Vec3& up);
 

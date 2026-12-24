@@ -31,6 +31,7 @@ inline std::string named(const char* label, float room = 0.0f) {
         // (Each space the text up to the next one doesn't fit after becomes a line's end.)
         if (at > line && ::ImGui::CalcTextSize(words.c_str() + line, words.c_str() + end).x > room) words[at] = '\n', line = at + 1;
     }
+    if (words.ends_with('#')) words += ' ';  // (a key called #: ImGui would take its # for the first of the ### and show nothing)
     return words + "###" + label;
 }
 inline float room_for_label(float before) { return ::ImGui::GetContentRegionAvail().x - before; }

@@ -132,6 +132,10 @@ void explain(const char* text) {
     ImGui::TextDisabled("%s", text);
 }
 
+// F-Zero AX's buttons on a wheel, in the settings' order (kWheelButtonNames).
+constexpr const char* kCabinetLabels[kWheelButtonNames.size()] = {"Left paddle", "Right paddle", "Boost", "Start", "View 1 (up)", "View 2 (down)",
+                                                                  "View 3 (left)", "View 4 (right)", "Coin", "Service credit", "Test menu", "Licence card"};
+
 uint32_t lowest_bit(uint32_t v) { return v & (~v + 1); }
 
 // Where the menu draws: the window less what the system covers (an iPad's
@@ -494,6 +498,8 @@ bool Menu::save() {
 bool Menu::handle(const void* event) {
     const SDL_Event& e = *static_cast<const SDL_Event*>(event);
     if (!ok_) return false;
+    // The system's language changed while the game runs: the menu's too, unless it has one of its own.
+    if (e.type == SDL_EVENT_LOCALE_CHANGED && s_.menu_language == 0) choose_menu_language(0);
     if (!display_.focused() && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP ||
         e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP ||
         e.type == SDL_EVENT_MOUSE_MOTION || e.type == SDL_EVENT_MOUSE_WHEEL ||
@@ -630,6 +636,8 @@ void Menu::bind(const Binding& b) {
     note_.clear();
     if (capture_ >= kCaptureCabinet) {  // F-Zero AX's buttons on a wheel, a table of their own
         for (auto& list : s_.wheel.buttons) std::erase(list, b);
+        // (Left on the console's reset as well, it would reset the game at a press.)
+        if (std::erase(s_.reset, b)) note_ = filled("{0} moved here from {1}.", {input_label(b), "Reset (console button)"});
         s_.wheel.buttons[capture_ - kCaptureCabinet].push_back(b);
         controls_changed_ = true;
         capture_ = -1;
@@ -650,6 +658,8 @@ void Menu::bind(const Binding& b) {
             list.erase(it);
         }
     }
+    for (size_t i = 0; i < kWheelButtonNames.size(); ++i)
+        if (std::erase(s_.wheel.buttons[i], b)) note_ = filled("{0} moved here from {1}.", {input_label(b), kCabinetLabels[i]});
     if (const auto it = std::find(s_.reset.begin(), s_.reset.end(), b); it != s_.reset.end()) {
         if (capture_ != kCaptureReset) note_ = filled("{0} moved here from {1}.", {input_label(b), "Reset (console button)"});
         s_.reset.erase(it);
@@ -1149,7 +1159,8 @@ void Menu::motion_section() {
         ImGui::EndDisabled();
         if (up) {
             GcPad pad{};
-            apply_motion(pad, *up, s_.players[p].motion_level, s_);
+            bool stick_wins = false;
+            apply_motion(pad, *up, s_.players[p].motion_level, s_, stick_wins);
             explain(filled("Player {0}: the stick would be at {1} across, {2} up",
                            {std::to_string(p + 1), std::to_string(int(pad.stick_x)), std::to_string(int(pad.stick_y))}).c_str());
         } else {
@@ -1237,14 +1248,24 @@ void Menu::wheel_section() {
         ImGui::TextWrapped("The wheel's buttons are assigned below, like any controller's.");
         return;
     }
+    if (!w.steering.device.empty()) {
+        ImGui::Checkbox("Force feedback", &w.force_feedback);
+        if (w.force_feedback) {
+            percent("Force strength", w.force_strength, 5, 100);
+            ImGui::Checkbox("Reverse the force", &w.force_reverse);
+            const bool there = std::any_of(devices.begin(), devices.end(), [&](const auto& d) { return d.key == w.steering.device; });
+            if (there && !display_.wheel_takes_force(w.steering.device))
+                ImGui::TextWrapped("This wheel takes no force from the game.");
+        }
+        ImGui::TextWrapped("Force feedback has not been tested with a real wheel, and which way it pushes isn't known. Start weak, with your hands "
+                           "clear of the spokes, and use Reverse the force if the wheel is pushed the wrong way.");
+    }
     if (ImGui::BeginTable("cabinet", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("The cabinet's", ImGuiTableColumnFlags_WidthStretch, 0.28f);
         ImGui::TableSetupColumn("The wheel's button", ImGuiTableColumnFlags_WidthStretch, 0.57f);
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Add").x + button_width() + 2 * ImGui::GetStyle().CellPadding.x);
         ImGui::TableHeadersRow();
-        constexpr const char* kLabels[kWheelButtonNames.size()] = {"Left paddle", "Right paddle", "Boost", "Start", "View 1 (up)", "View 2 (down)",
-                                                                   "View 3 (left)", "View 4 (right)", "Coin", "Service credit", "Test menu", "Licence card"};
-        for (size_t i = 0; i < kWheelButtonNames.size(); ++i) inputs_row(kLabels[i], w.buttons[i], kCaptureCabinet + int(i), "Press a button on the wheel... (%u s)");
+        for (size_t i = 0; i < kWheelButtonNames.size(); ++i) inputs_row(kCabinetLabels[i], w.buttons[i], kCaptureCabinet + int(i), "Press a button on the wheel... (%u s)");
         ImGui::EndTable();
     }
     ImGui::TextWrapped("The keyboard's and the controller's own controls work besides. After assigning a wheel, the game's adjustment of the wheel's "
@@ -2131,12 +2152,14 @@ void Menu::game_page() {
 
     ImGui::SeparatorText("Sound and language");
     {
-        // The menu's own words, at once. Each language by its own name: who can't read the menu finds theirs.
+        // The menu's own words, at once. Each language by its own name: who can't read the menu finds theirs
+        // (so not through the menu's words, which have "English" as a game's language: "Englisch").
         const unsigned now = s_.menu_language < text::kLanguages.size() + 1 ? s_.menu_language : 0;
-        if (ImGui::BeginCombo("Language", now ? text::kLanguages[now - 1].name : "As the system")) {
+        const std::string shown = now ? std::string(text::kLanguages[now - 1].name) : text::say("As the system");
+        if (::ImGui::BeginCombo(ImGui::named("Language", ImGui::beside_room()).c_str(), shown.c_str())) {
             if (ImGui::Selectable("As the system", now == 0)) s_.menu_language = 0;
             for (unsigned i = 0; i < text::kLanguages.size(); ++i)
-                if (ImGui::Selectable(text::kLanguages[i].name, now == i + 1)) s_.menu_language = i + 1;
+                if (::ImGui::Selectable(text::kLanguages[i].name, now == i + 1)) s_.menu_language = i + 1;
             ImGui::EndCombo();
             if (s_.menu_language != now) choose_menu_language(s_.menu_language);
         }
