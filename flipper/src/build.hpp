@@ -36,10 +36,13 @@ inline const qilin::Build& current() {
 inline bool has(std::string_view place) { return current().address(place) != 0; }
 
 // Whether the running build is one whose own code flipper/games describes beyond the places: the return
-// addresses its hooks tell callers by, and the numbers its modes and scenes have. In any other (another
-// region's release, a later revision) they would be wrong, so what needs them stays off.
+// addresses its hooks tell callers by, and the numbers its modes and scenes have. Another region's release or
+// a later revision has it where all of the cameras' code was found to be the same (region_match.hpp: its table
+// then has them, and `known` below gives the addresses) and every function known to use the numbers too, which
+// makes them likely the same, not certainly. Otherwise what needs them stays off.
 inline bool hand_described() {
     const qilin::Build* b = qilin::running_build();
+    if (b && !b->like.empty()) return b->address("game_ApplyCamera") != 0;
     if (!b || b->revision != 0) return false;
     for (const std::string_view id : {"GMBE8P", "GM2E8P", "GFZE01", "GFZJ8P"})
         if (b->disc_id == id) return true;
@@ -67,6 +70,25 @@ inline uint32_t at(std::string_view place) {
                          name.c_str());
     }
     return a;
+}
+
+// The runtime names some places inside the game's code by their address in the build the port knows (the
+// callers' return addresses in flipper/games). In another region's build, described from that one
+// (region.hpp), they are elsewhere: where such an address is here, 0 if it isn't known; and the other
+// way, an address of the code that runs as the known build's, 0 if it is none of those.
+inline uint32_t here(uint32_t known) {
+    const qilin::Build& b = current();
+    if (b.like.empty()) return known;
+    for (const auto& [was, now] : b.sites)
+        if (was == known) return now;
+    return 0;
+}
+inline uint32_t known(uint32_t here) {
+    const qilin::Build& b = current();
+    if (b.like.empty()) return here;
+    for (const auto& [was, now] : b.sites)
+        if (now == here) return was;
+    return 0;
 }
 
 // Where a place in the game's data is now. A relocatable module's is given in the build's table as

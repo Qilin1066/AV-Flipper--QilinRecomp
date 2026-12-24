@@ -345,8 +345,8 @@ def main():
             raise RuntimeError("Build an APK first.")
         install_apk(root, args.apk.resolve())
     else:
-        if not args.disc or not args.disc.is_file() or args.disc.suffix.lower() not in build_script().DISC_TYPES:
-            raise RuntimeError("Choose your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia) first.")
+        if not args.disc or not args.disc.is_file():
+            raise RuntimeError("Choose your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia, also in a .zip or .7z) first.")
         game = None
         if args.action == "create":
             emit("status", message="Checking your game image...")

@@ -22,9 +22,10 @@ Each game's own PowerPC code is translated ahead of time into C++23 and compiled
 | F-Zero GX | USA | `GFZE01` | 0 | `46cae7e7ef551ccd628d2bb2fddb30fa9216b2dbb98a0fcf6e48618d8a92c9a8` |
 | F-Zero AX | Japan, sold as "Rev E" | `GFZJ8P` | 0 in the disc's header | `76ef377c246685a80f537ab395aa7092d30db95dedbe351791f98471a1bfbd6a` |
 
-- These four builds are the ones the project knows, by the SHA-256 of `main.dol`. Other regions and revisions are refused with a message that names them: each needs a map of its own.
+- These four builds are the ones the project knows, by the SHA-256 of `main.dol`.
+- **Other regions and revisions are not tried by the project.** It has had none of these discs. The build of a European or Japanese disc, or of a later revision, describes it by its likeness to the known one, and stops with a list if it doesn't find all it needs. If it goes through, the game may still show errors. The finished build and the program's log say so, and `region.txt` beside the build has a line that starts with `report`: it holds no game code, and you can send it to the project.
 - The F-Zero AX disc's header doesn't hold the arcade revision letter. "Rev E" is how the dump used here was labelled, and has not been confirmed independently.
-- **File types:** a disc image (`.iso`, `.gcm`, `.ciso`, `.gcz`, `.rvz` or `.wia`), a `.zip` holding one, or the folder one was extracted into (the one with `sys` and `files`). The project reads them itself: GameCube discs aren't encrypted, and nothing else has to be installed.
+- **File types:** a disc image (`.iso`, `.gcm`, `.ciso`, `.gcz`, `.rvz`, `.wia` or `.tgc`; trimmed, scrubbed and NKit images too), one in an archive (`.zip`, `.7z`, `.gz`, `.xz`, `.zst`, `.bz2`) or in parts (`.001`, `.part1`, `.z01`), or the folder one was extracted into (the one with `sys` and `files`). RAR and CHD files have to be unpacked or turned back into an ISO first. A file is told by its contents, whatever its name: [the list](docs/playing.md#kinds-of-disc-file). The project reads them itself: GameCube discs aren't encrypted, and nothing else has to be installed.
 - **From your own console:** see [Dolphin's guide to ripping games](https://dolphin-emu.org/docs/guides/ripping-games/).
 - **Checking a disc:** `qilin identify <image or folder> --json` says what it is and whether it is one of the four.
 

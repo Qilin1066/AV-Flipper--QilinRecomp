@@ -22,6 +22,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "rel.hpp"
@@ -88,9 +89,17 @@ struct Build {
     // The game codes (4 characters each, space-separated) whose memory-card
     // files are this game's (card.cpp).
     std::string_view card_game_codes;
+    // A build the port doesn't know, described at the player's build from the known one of its game
+    // (region.hpp): the disc ID of that one. Empty: a build the port knows.
+    std::string_view like = {};
+    // Of such a build: the addresses in the known one's code that the runtime names itself (flipper/games:
+    // calls' return addresses), each with where it is here. By the known build's.
+    std::span<const std::pair<uint32_t, uint32_t>> sites = {};
 
     bool triforce() const { return console == Console::Triforce; }
-    bool checked() const { return !sha256.empty(); }
+    bool checked() const { return !sha256.empty() && like.empty(); }
+    // The build the port knows this game by: for what is the same in all its regions.
+    std::string_view known_id() const { return like.empty() ? disc_id : like; }
     bool offers_language(unsigned code) const { return code < 8 && (languages >> code & 1u) != 0; }
     const Place* place(std::string_view name) const;
     // The address of a place; 0 when the description has none.

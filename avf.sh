@@ -14,7 +14,7 @@
 # USA, GM2E8P), gx (F-Zero GX, USA, GFZE01) or ax (F-Zero AX, Japan, GFZJ8P).
 # All four are in development: a game that builds may stop, show errors or not
 # start. The disc is your own copy: an image (.iso, .gcm, .ciso, .gcz, .rvz or
-# .wia) or the folder it was extracted into (the one with sys/ and files/). The
+# .wia, also in a .zip or .7z) or the folder it was extracted into (the one with sys/ and files/). The
 # build reads main.dol and the REL modules from it.
 # It is optimised for this machine's own CPU (QILIN_NATIVE) and runs as many
 # compiles at once as the memory allows (about 1.5 GB each: a 4 GB Pi 4 runs

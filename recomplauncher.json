@@ -7,7 +7,7 @@
     {
       "id": "supermonkeyball",
       "label": "Super Monkey Ball (GMBE8P, USA) - in development",
-      "help": "Your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia), or the folder you extracted the disc into (the one holding sys and files). Read on this computer; nothing is uploaded. Keep it for play and updates. The game is in development: it can be built, but isn't playable yet.",
+      "help": "Your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia, also in a .zip or .7z), or the folder you extracted the disc into (the one holding sys and files). Read on this computer; nothing is uploaded. Keep it for play and updates. The game is in development: it can be built, but isn't playable yet.",
       "role": "disc",
       "formats": [
         {
@@ -21,7 +21,15 @@
             "ciso",
             "gcz",
             "rvz",
-            "wia"
+            "wia",
+            "zip",
+            "7z",
+            "tgc",
+            "gz",
+            "xz",
+            "zst",
+            "bz2",
+            "001"
           ]
         }
       ],
@@ -34,7 +42,7 @@
     {
       "id": "supermonkeyball2",
       "label": "Super Monkey Ball 2 (GM2E8P, USA) - in development",
-      "help": "Your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia), or the folder you extracted the disc into (the one holding sys and files). Read on this computer; nothing is uploaded. Keep it for play and updates. The game is in development: it can be built, but isn't playable yet.",
+      "help": "Your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia, also in a .zip or .7z), or the folder you extracted the disc into (the one holding sys and files). Read on this computer; nothing is uploaded. Keep it for play and updates. The game is in development: it can be built, but isn't playable yet.",
       "role": "disc",
       "formats": [
         {
@@ -48,7 +56,15 @@
             "ciso",
             "gcz",
             "rvz",
-            "wia"
+            "wia",
+            "zip",
+            "7z",
+            "tgc",
+            "gz",
+            "xz",
+            "zst",
+            "bz2",
+            "001"
           ]
         }
       ],
@@ -61,7 +77,7 @@
     {
       "id": "fzerogx",
       "label": "F-Zero GX (GFZE01, USA) - in development",
-      "help": "Your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia), or the folder you extracted the disc into (the one holding sys and files). Read on this computer; nothing is uploaded. Keep it for play and updates. The game is in development: it can be built, but isn't playable yet.",
+      "help": "Your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia, also in a .zip or .7z), or the folder you extracted the disc into (the one holding sys and files). Read on this computer; nothing is uploaded. Keep it for play and updates. The game is in development: it can be built, but isn't playable yet.",
       "role": "disc",
       "formats": [
         {
@@ -75,7 +91,15 @@
             "ciso",
             "gcz",
             "rvz",
-            "wia"
+            "wia",
+            "zip",
+            "7z",
+            "tgc",
+            "gz",
+            "xz",
+            "zst",
+            "bz2",
+            "001"
           ]
         }
       ],
@@ -88,7 +112,7 @@
     {
       "id": "fzeroax",
       "label": "F-Zero AX (GFZJ8P, Japan) - in development",
-      "help": "Your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia), or the folder you extracted the disc into (the one holding sys and files). Read on this computer; nothing is uploaded. Keep it for play and updates. The game is in development: it can be built, but isn't playable yet.",
+      "help": "Your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia, also in a .zip or .7z), or the folder you extracted the disc into (the one holding sys and files). Read on this computer; nothing is uploaded. Keep it for play and updates. The game is in development: it can be built, but isn't playable yet.",
       "role": "disc",
       "formats": [
         {
@@ -102,7 +126,15 @@
             "ciso",
             "gcz",
             "rvz",
-            "wia"
+            "wia",
+            "zip",
+            "7z",
+            "tgc",
+            "gz",
+            "xz",
+            "zst",
+            "bz2",
+            "001"
           ]
         }
       ],

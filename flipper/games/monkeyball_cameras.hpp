@@ -160,7 +160,7 @@ struct MonkeyBallCameras {
     // Its projection and its culling planes: the aspect in f2, 4:3 exactly (a camera's own, widened, isn't).
     static void viewer_aspect(Cpu& c) {
         // (Any other caller is left before widening(): the game's boot has one, and what G reads isn't linked yet.)
-        if (!g_in_viewer && !G::own_camera(c.lr)) return;
+        if (!g_in_viewer && !G::own_camera(build::known(c.lr))) return;
         hud::set_together(G::together());  // (here too: a party game with cameras of its own applies none of the five)
         if (const float w = widening(); w != 1.0f && float(c.ps0[2]) == kShape) c.ps0[2] = c.ps1[2] = kShape * w;
     }
@@ -179,7 +179,7 @@ struct MonkeyBallCameras {
     // shape, so that it is placed as the flat parts are.
     static void draw_model(Cpu& c) {
         static const uint32_t place = build::at("game_DrawModel");
-        if (!G::hud_model(c.lr)) return qilin::rt::wrapped(place)(c);
+        if (!G::hud_model(build::known(c.lr))) return qilin::rt::wrapped(place)(c);
         at_own_shape(c, place);
     }
     // The same where a function draws nothing else (Monkey Golf's arrow).
@@ -312,6 +312,7 @@ struct MonkeyBallCameras {
             {"game_SoundTimeSpent", sound_time_spent, "the time the DSP has lost (none)"},
         };
         static std::vector<qilin::rt::Provided> at;  // (the running build's addresses)
+        if (!build::has("game_ApplyCamera")) return build::resolve_hooks(kHooks, at);  // (another region's, whose cameras weren't found: the rest)
         hud::set_flat_cameras(true);
         hud::set_keeps_pictures(true);
         hud::set_own_places(true);

@@ -21,6 +21,8 @@ Addresses, sizes, hashes and names are facts about the discs. They were found by
 | Mario Kart: Double Dash!! QilinRecomp's symbols | the author's | SDK names for Super Monkey Ball 2 and F-Zero AX |
 | Dolphin's old `GFZE01` map; SMB2PracticeMod (GPL-3.0) | GPL | seen to exist, not used |
 
+The shapes of the four known builds (`recomp/src/shapes_*.inc`) are hashes and addresses made from the author's own discs by `qilin shapes`. No disc, code or map of another region was used.
+
 F-Zero AX has no public map known to this project: its places come from code shapes and reading. Its arcade protocols were read from the game's code, with the published JVS (JAMMA Video) standard for the command set. No firmware, key or start-up program of the arcade board was used or opened.
 
 The disc-stream audio format's constants are the widely published ones, and the DSP's resampling filters are the project's own, computed from a windowed sinc.
@@ -41,6 +43,22 @@ Hardware facts (registers, command formats, timings) were checked against [YAGCD
 **Reviewed on 23 December 2026.** The other comments that name Dolphin were read, with the code around them, and judged to cite a fact about the hardware or a file format, not to mark adapted code. That is a judgement: Dolphin's source was not opened for it, and code without such a comment was not searched line by line.
 
 **Origin not recorded.** `Core::run_rom_mixer` in `host/src/dsp_core.cpp` does what four routines in the DSP's ROM do. It came with the seed (Billy Hatcher QilinRecomp, commit `5a804b7`, 30 November 2026), and nothing says how that behaviour was learnt. The ROM itself is not in this project.
+
+## File formats
+
+The readers of archives and disc images in `disc/` were written here. What they know of the formats comes from:
+
+| Format | Source |
+|---|---|
+| `.7z`, LZMA, LZMA2 | `7zFormat.txt` and the LZMA specification in the LZMA SDK (public domain) |
+| `.xz` | the .xz file format (public domain) |
+| `.gz`, deflate | RFC 1952 and RFC 1951 |
+| `.zip`, deflate64 | PKWARE's APPNOTE |
+| NKit's first format | its author's description of it (the GBAtemp wiki's page NKit/NKitFormat) |
+| `.tgc` | the field names in the `nod` library's reader (MIT or Apache-2.0); no code was taken |
+| `.chd`, to name it only | libchdr's `chd.h` (BSD-3-Clause) |
+
+The NKit and `.tgc` readers have been tested with images the tests make, not with real ones.
 
 ## Fetched when configuring
 

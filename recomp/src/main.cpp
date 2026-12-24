@@ -19,6 +19,8 @@
 //                                                relocatable module of the build (rel.hpp) from it;
 //                                                --study: even with a module missing that they need
 //                                                (the code is for reading: the game can't run)
+//   qilin shapes <known disc> --plans <dir> [--names source.cpp]... -o shapes_<id>.inc
+//                                                what another region's or revision's build is found by (region_match.hpp)
 //   qilin modules <disc image or folder> [--prefix text] [-o out.inc]
 //                                                the disc's .rel files as a table for the build
 //                                                (modules_<id>.inc): IDs, hashes, and a placement each
@@ -66,13 +68,16 @@
 #include "decoder.hpp"
 #include "dol.hpp"
 #include "sdk_match.hpp"
-#include "module_loader.hpp"
 #include "rel.hpp"
 #include "qilin/disc/disc.hpp"
 #include "sha256.hpp"
 #include "identify.hpp"
 #include "lift.hpp"
+#include "modules.hpp"
 #include "path.hpp"
+#include "region.hpp"
+#include "region_disc.hpp"
+#include "region_match.hpp"
 
 #ifndef QILIN_VERSION
 #define QILIN_VERSION "unknown"
@@ -81,10 +86,6 @@
 using namespace qilin;
 
 namespace {
-
-struct Failure {
-    std::string message;
-};
 
 int usage(std::FILE* to = stderr) {
     std::print(to,
@@ -101,6 +102,7 @@ int usage(std::FILE* to = stderr) {
                "  qilin lift    <main.dol> -o <dir> [--plan plan.tsv | --plans <dir>] [--files n] [--leaf-single] [--no-ps-vectors] [--full-sync] [--rel-disc <image> [--study]] [--game ID]\n"
                "  qilin modules <disc image> [--prefix text] [-o out.inc]\n"
                "  qilin sdk     <main.dol> [--game ID] [-o out.txt]\n"
+               "  qilin shapes  <known disc image> --plans <dir> [--names source.cpp]... -o shapes_<id>.inc\n"
                "  qilin fingerprints <GEZE8P main.dol> --plan plan.tsv -o sdk_fingerprints.inc\n"
                "  qilin identify <disc image> --json [--build <title>]\n"
                "  qilin --version\n");
@@ -110,6 +112,7 @@ int usage(std::FILE* to = stderr) {
 struct Args {
     std::string command, input;
     std::optional<std::string> out, json, plan, plans, rel_disc, game, prefix;
+    std::vector<std::string> names;
     uint32_t base = 0, files = 0;
     bool list = false, leaf_single = false, full_sync = false, no_ps_vectors = false, study = false;
 };
@@ -152,6 +155,7 @@ Args parse_args(std::span<char*> argv) {
         else if (arg == "--plans") a.plans = value();
         else if (arg == "--game") a.game = value();
         else if (arg == "--rel-disc" && a.command == "lift") a.rel_disc = value();
+        else if (arg == "--names" && a.command == "shapes") a.names.push_back(value());
         else if (arg == "--prefix" && a.command == "modules") a.prefix = value();
         else if (arg == "--files") a.files = parse_u32(value());
         else if (arg == "--list") a.list = true;
@@ -378,10 +382,7 @@ int cmd_polls(const Args& a) {
 // replaced (native code at the library's API), dropped (never runs) or wrapped
 // (a range of one function: the address is the runtime's, as for replace, and
 // the lifted original stays, under another name, for the native wrapper to call).
-struct PlanRange {
-    uint32_t start, end;
-    std::string plan, library;
-};
+using PlanRange = region::PlanRow;
 std::vector<PlanRange> load_plan(const std::string& path) {
     std::ifstream f(native_path(path), std::ios::binary);
     if (!f) throw Failure{std::format("cannot read {}", path)};
@@ -432,172 +433,6 @@ std::string cpp_string(std::string_view s) {
     }
     return q + "\"";
 }
-
-// The disc's ID and revision (its header), for --rel-disc; "" with no disc.
-struct DiscId {
-    std::string id;
-    unsigned revision = 0;
-};
-DiscId disc_id_of(const std::string& path) {
-    const auto disc = qilin::disc::Disc::open(native_path(path));
-    if (!disc) throw Failure{disc.error()};
-    return {disc->header().game_id, disc->header().revision};
-}
-
-std::vector<uint8_t> read_all(const qilin::disc::Disc& disc, const qilin::disc::Entry& entry) {
-    std::vector<uint8_t> bytes(entry.size);
-    if (const auto got = disc.read_file(entry, 0, bytes); !got) throw Failure{got.error()};
-    return bytes;
-}
-
-// The REL a module's own loader makes of its file (RelModule::loader). It is kept in memory only.
-std::vector<uint8_t> make(const qilin::disc::Disc& disc, const Dol& dol, const Build& build, const RelModule& m) {
-    const RelModule* loader = nullptr;
-    for (const RelModule& other : build.modules)
-        if (other.path == m.loader) loader = &other;
-    const auto* code = disc.find(m.loader);
-    const auto* file = disc.find(m.path);
-    if (!loader || !code || code->directory) throw Failure{std::format("the disc has no {}, which loads {}", m.loader, m.path)};
-    if (!file || file->directory) throw Failure{std::format("the disc has no {}", m.path)};
-    const auto rel = read_all(disc, *code);
-    if (sha256_hex(rel) != loader->sha256) throw Failure{std::format("{}, which loads {}, differs from the build's module", m.loader, m.path)};
-    auto made = run_module_loader(dol, build, rel, m.path, read_all(disc, *file));
-    if (!made) throw Failure{made.error()};
-    return std::move(*made);
-}
-
-// The build's relocatable modules (Build::modules), read from its disc, each at its placement and
-// linked with the others there.
-class Modules {
-public:
-    // Nothing without modules.
-    Modules() = default;
-    Modules(const Build& build, const Dol& dol, const std::string& path) : list_(build.modules), images_(build.modules.size()) {
-        const auto disc = qilin::disc::Disc::open(native_path(path));
-        if (!disc) throw Failure{disc.error()};
-        const auto& header = disc->header();
-        if (header.game_id != build.disc_id || header.revision != build.revision || header.disc_number != 0)
-            throw Failure{std::format("the modules' disc: {} is {} revision {}, not {} revision {}", path, header.game_id, header.revision,
-                                      build.disc_id, build.revision)};
-        std::vector<std::vector<uint8_t>> files(list_.size());
-        for (size_t n = 0; n < list_.size(); ++n) {
-            const RelModule& m = list_[n];
-            if (!m.lifted()) continue;
-            files[n] = m.loader.empty() ? read(*disc, m) : make(*disc, dol, build, m);
-            if (const std::string hash = sha256_hex(files[n]); hash != m.sha256)
-                throw Failure{std::format("{} {}differs from the build's module (SHA-256 {})", m.path, m.loader.empty() ? "" : "gives a module that ", hash)};
-            auto placed = RelImage::place(files[n], m.address, m.bss);
-            if (!placed) throw Failure{std::format("{}: {}", m.path, placed.error())};
-            if (placed->id != m.id) throw Failure{std::format("{} is module {}, not {}", m.path, placed->id, m.id)};
-            images_[n] = std::move(*placed);
-        }
-        check_apart();
-        for (size_t n = 0; n < list_.size(); ++n) {
-            const RelModule& m = list_[n];
-            if (!m.lifted()) continue;
-            auto linked = RelImage::link(files[n], m.address, m.bss, static_cast<unsigned>(n),
-                                         [this](uint32_t id, unsigned section, uint32_t offset) { return target(id, section, offset); });
-            if (!linked) throw Failure{std::format("{}: {}", m.path, linked.error())};
-            slots_.insert(linked->ha_relocations.begin(), linked->ha_relocations.end());
-            images_[n] = std::move(*linked);
-        }
-    }
-    bool empty() const { return list_.empty(); }
-    size_t size() const { return list_.size(); }
-    const RelModule& operator[](size_t n) const { return list_[n]; }
-    const std::vector<RelImage>& images() const { return images_; }  // by number; empty for one that isn't lifted
-    std::vector<uint32_t> entries() const {
-        std::vector<uint32_t> all;
-        for (const RelImage& i : images_) all.insert(all.end(), i.entries.begin(), i.entries.end());
-        return all;
-    }
-    // The number of the module an address is in (an unlifted one: a megabyte or more from its
-    // placement), or -1: the main.dol's.
-    int at(uint32_t address) const {
-        for (size_t n = 0; n < list_.size(); ++n) {
-            const RelModule& m = list_[n];
-            if (!m.lifted() ? address - m.address < kUnliftedText : address - m.address < images_[n].end) return static_cast<int>(n);
-        }
-        return -1;
-    }
-    // Each module was linked against this main.dol: its calls there reach functions. A few entry
-    // points only modules call lie inside one (the register save and restore, the maths library's);
-    // when most do, the file belongs to another build, and lifting it would cut up the functions.
-    void check_calls(const Cfg& dol) const {
-        for (size_t n = 0; n < list_.size(); ++n) {
-            size_t calls = 0, inside = 0;
-            for (const DolSection& s : images_[n].sections) {
-                if (!s.text) continue;
-                for (uint32_t i = 0; i + 4 <= s.size; i += 4) {
-                    const ppc::Insn in = ppc::decode(read_be32(images_[n].file.data() + s.offset + i));
-                    const uint32_t to = in.op == ppc::Op::b && in.lk() ? in.branch_target(s.address + i) : 0;
-                    if (!to || !dol.in_text(to)) continue;
-                    ++calls;
-                    const auto next = dol.functions().upper_bound(to);
-                    if (next == dol.functions().begin()) continue;
-                    const auto& [start, f] = *std::prev(next);
-                    inside += to != start && to < f.end;
-                }
-            }
-            if (inside > 16 && inside * 2 > calls)
-                throw Failure{std::format("{}: {} of its {} calls into the main.dol land inside functions: it was linked against another build "
-                                          "of it, and can't be lifted with this one", list_[n].path, inside, calls)};
-        }
-    }
-    int slot(uint32_t pc) const {
-        const auto it = slots_.find(pc);
-        return it == slots_.end() ? -1 : int{it->second};
-    }
-    LiftInput::CrossModule cross(int from, uint32_t to) const {
-        const int n = at(to);
-        if (n < 0 || n == from) return {};
-        return {n, list_[static_cast<size_t>(n)].lifted(), std::string(list_[static_cast<size_t>(n)].path)};
-    }
-
-private:
-    static constexpr uint32_t kUnliftedText = 4u << 20;
-
-    static std::vector<uint8_t> read(const qilin::disc::Disc& disc, const RelModule& m) {
-        const auto* entry = disc.find(m.path);
-        if (!entry || entry->directory) throw Failure{std::format("the disc has no {}", m.path)};
-        if (entry->size != m.size) throw Failure{std::format("{} is {} bytes, not {}", m.path, entry->size, m.size)};
-        return read_all(disc, *entry);
-    }
-    void check_apart() const {
-        std::vector<std::pair<DolSection, size_t>> all;
-        for (size_t n = 0; n < list_.size(); ++n)
-            for (const DolSection& s : images_[n].sections)
-                if (s.size) all.emplace_back(s, n);
-        std::ranges::sort(all, {}, [](const auto& s) { return s.first.address; });
-        for (size_t k = 1; k < all.size(); ++k)
-            if (all[k].first.address < all[k - 1].first.end())
-                throw Failure{std::format("{} and {} overlap at {:08X}: their placements are too close", list_[all[k - 1].second].path,
-                                          list_[all[k].second].path, all[k].first.address)};
-    }
-    std::expected<std::optional<RelTarget>, std::string> target(uint32_t id, unsigned section, uint32_t offset) const {
-        std::optional<size_t> found;
-        for (size_t n = 0; n < list_.size(); ++n) {
-            if (list_[n].id != id) continue;
-            if (found) return std::unexpected(std::format("it imports module {}, and both {} and {} have that ID", id, list_[*found].path, list_[n].path));
-            found = n;
-        }
-        if (!found) return std::unexpected(std::format("it imports module {}, which isn't in the build's list", id));
-        const RelModule& m = list_[*found];
-        const int slot = static_cast<int>(2 * *found);
-        if (!m.lifted()) {
-            if (section == 1 && offset >= kUnliftedText) return std::unexpected(std::format("it reaches 0x{:X} into module {}'s text", offset, id));
-            return RelTarget{unlifted_section(m, section) + offset, slot};
-        }
-        const auto& sections = images_[*found].sections;
-        if (section >= sections.size() || !sections[section].size || offset > sections[section].size)
-            return std::unexpected(std::format("the target is outside {}'s section {}", m.path, section));
-        return RelTarget{sections[section].address + offset, slot + (sections[section].offset ? 0 : 1)};
-    }
-
-    std::span<const RelModule> list_;
-    std::vector<RelImage> images_;
-    std::map<uint32_t, uint8_t> slots_;  // every module's ha_relocations
-};
 
 // The .rel files of a disc as the build's table of them (rel.hpp, RelModule), placed one after
 // another: the files' sections from kModuleBase, within a branch's reach of the main.dol, then the BSS.
@@ -683,7 +518,10 @@ std::vector<PlanRange> move_plan(const std::vector<PlanRange>& pinned, const Fou
 
 // The description main.dol is: the pinned one by its SHA-256, else the release `disc_id` names,
 // its places found by shape (stopping with what isn't). Kept in `storage` for a found one.
-const Build* describe(const Dol& dol, const std::string& input, const std::optional<DiscId>& disc, FoundBuild& storage) {
+// Another region's or revision's of a game this port knows is described from the known build
+// (region_disc.hpp), given its disc and the plans; `region` keeps that.
+const Build* describe(const Dol& dol, const std::string& input, const std::optional<DiscId>& disc, FoundBuild& storage, const Args& a,
+                      std::optional<region::Found>& region_found) {
     if (const Build* pinned = build_for(dol)) {
         if (!disc || (disc->id == pinned->disc_id && disc->revision == pinned->revision)) return pinned;
         if (disc->id != pinned->disc_id)
@@ -693,6 +531,21 @@ const Build* describe(const Dol& dol, const std::string& input, const std::optio
         throw Failure{std::format("{} isn't {}'s main.dol (SHA-256 {}): name its release with --game <disc ID>, or give its disc "
                                   "with --rel-disc, to find its places by shape",
                                   input, pinned_build().disc_id, dol.sha256)};
+    if (const Build* known = known_like(disc->id, disc->revision, true)) {
+        if (!a.rel_disc || !a.plans)
+            throw Failure{std::format("{} is {} revision {}, which this port knows only by its likeness to {}: --rel-disc <image> and --plans <dir> describe it",
+                                      input, disc->id, disc->revision, known->title)};
+        const auto plan = load_plan(utf8_path(native_path(*a.plans) / std::string(known->disc_id) / "plan.tsv"));
+        region_found = region::find(dol, *a.rel_disc, *disc, *known, plan);
+        const region::Found& f = *region_found;
+        std::println(stderr, "qilin: {} ({} revision {}) hasn't been tried by the project. {}", f.region.build.title, disc->id, disc->revision, f.report);
+        if (f.needed.empty()) return &f.region.build;
+        std::string names;
+        for (const std::string& n : f.needed) names += " " + n;
+        throw Failure{std::format("{} ({} revision {}, main.dol SHA-256 {}) can't be built: the port can't run it without these, and they weren't found in "
+                                  "it for certain:{}. Please send the line above (it holds no game code) to the project",
+                                  f.region.build.title, disc->id, disc->revision, dol.sha256, names)};
+    }
     const auto region = region_for(disc->id, disc->revision);
     if (!region || region->checked()) {
         std::string known;
@@ -744,8 +597,9 @@ int cmd_lift(const Args& a) {
         if (!disc) disc = DiscId{*a.game, 0};
     }
     FoundBuild found;
+    std::optional<region::Found> region_found;
     const Build* build = nullptr;
-    if (a.plans || a.rel_disc || a.game || build_for(dol)) build = describe(dol, a.input, disc, found);
+    if (a.plans || a.rel_disc || a.game || build_for(dol)) build = describe(dol, a.input, disc, found, a, region_found);
     Modules modules;
     if (a.rel_disc) {
         Cfg alone(dol);  // (the main.dol's functions as it has them itself)
@@ -779,7 +633,12 @@ int cmd_lift(const Args& a) {
         const std::filesystem::path plans = native_path(*a.plans);
         const std::filesystem::path own = plans / std::string(build->disc_id) / "plan.tsv";
         std::error_code ec;
-        if (build->checked() || (region_for(build->disc_id, build->revision) && std::filesystem::exists(own, ec))) {
+        if (region_found) {
+            plan = region_found->plan;
+            moved_plan = std::format("# Made by qilin lift from {}'s plan for {} revision {} (region_match.hpp).\n# start\tend\tplan\tlibrary\n",
+                                     build->like, build->disc_id, build->revision);
+            for (const PlanRange& r : plan) moved_plan += std::format("{:08X}\t{:08X}\t{}\t{}\n", r.start, r.end, r.plan, r.library);
+        } else if (build->checked() || (region_for(build->disc_id, build->revision) && std::filesystem::exists(own, ec))) {
             plan = load_plan(utf8_path(own));
         } else {
             plan = move_plan(load_plan(utf8_path(plans / std::string(pinned_build().disc_id) / "plan.tsv")), found);
@@ -979,6 +838,18 @@ int cmd_lift(const Args& a) {
                                                   wrapped ? "" : "    {0u, nullptr},\n", wrapped);
     write("replaced.cpp", replaced_table);
     table += std::format("}};\nextern const unsigned kFunctionCount = {};\n}}  // namespace qilin::gen\n", n);
+    if (region_found) {  // the program carries its description (region.hpp)
+        const std::string text = write_region(region_found->region, region_found->report);
+        write("region.txt", text);
+        table += "\nnamespace qilin {\nbool add_region(const char* const* lines, unsigned count);\n}\nnamespace {\nconst char* const kRegion[] = {\n";
+        size_t lines = 0;
+        for (size_t at = 0; at < text.size(); ++lines) {
+            const size_t end = text.find('\n', at);
+            table += "    " + cpp_string(std::string_view(text).substr(at, end - at)) + ",\n";
+            at = end + 1;
+        }
+        table += std::format("}};\n[[maybe_unused]] const bool kAdded = qilin::add_region(kRegion, {});\n}}  // namespace\n", lines);
+    }
     write("functions.hpp", header);
     write("table.cpp", table);
     write("unlifted.txt", unlifted);
@@ -1063,6 +934,41 @@ int cmd_sdk(const Args& a) {
     std::println(stderr, "{} of {} places found{}", found.places.size(), pinned_build().places.size(),
                  found.ok() ? std::string() : "; " + describe_missing(found));
     return found.ok() ? 0 : 1;
+}
+
+// shapes_<id>.inc (region_match.hpp): a known build's functions as another region's are found by. --names:
+// the sources that name addresses in its code themselves; what is in flipper/src the game needs to run.
+int cmd_shapes(const Args& a) {
+    if (!a.plans || !a.out) throw Failure{"shapes needs --plans <dir> and -o <file>"};
+    const auto disc = qilin::disc::Disc::open(native_path(a.input));
+    if (!disc) throw Failure{disc.error()};
+    const auto file = disc->dol();
+    if (!file) throw Failure{file.error()};
+    const auto dol = Dol::parse(*file);
+    if (!dol) throw Failure{dol.error()};
+    const Build* known = build_for(*dol);
+    if (!known) throw Failure{std::format("{}: no disc this port knows", a.input)};
+    const region::Linked linked = region::link(*dol, Modules(*known, *dol, a.input));
+    std::map<uint32_t, bool> named;
+    for (const std::string& name : a.names) {
+        std::ifstream f(native_path(name), std::ios::binary);
+        const std::string text(std::istreambuf_iterator<char>(f), {});
+        if (!f || text.empty()) throw Failure{std::format("cannot read {}", name)};
+        for (size_t at = 0; (at = text.find("0x8", at)) != std::string::npos; at += 3) {
+            uint32_t v = 0;
+            const auto [end, ec] = std::from_chars(text.data() + at + 2, text.data() + text.size(), v, 16);
+            if (ec == std::errc{} && end == text.data() + at + 10 && v >= 0x80003100u && v < kModuleLimit) named[v] |= name.find("triforce") != std::string::npos;
+        }
+    }
+    std::vector<region::Site> sites;
+    for (const auto& [address, needed] : named) sites.push_back({address, 0, needed});
+    const auto plan = load_plan(utf8_path(native_path(*a.plans) / std::string(known->disc_id) / "plan.tsv"));
+    try {
+        write_text_file(native_path(*a.out), region::write_shapes(*known, linked.program, plan, sites));
+    } catch (const DolError& e) {
+        throw Failure{e.what()};
+    }
+    return 0;
 }
 
 // sdk_fingerprints.inc: the pinned build's shapes (sdk_match.hpp), from its own main.dol, its
@@ -1283,6 +1189,7 @@ int main(int raw_argc, char** raw_argv) {
         if (a.command == "polls") return cmd_polls(a);
         if (a.command == "lift") return cmd_lift(a);
         if (a.command == "modules") return cmd_modules(a);
+        if (a.command == "shapes") return cmd_shapes(a);
         if (a.command == "sdk") return cmd_sdk(a);
         if (a.command == "fingerprints") return cmd_fingerprints(a);
         return usage();

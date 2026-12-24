@@ -6,7 +6,7 @@ For players of Super Monkey Ball, Super Monkey Ball 2, F-Zero GX and F-Zero AX. 
 
 ## Starting a game
 
-You need your own copy of the game in the release this project knows: see [Your disc](../README.md#your-disc) for the four discs and the kinds of file. Another region or revision is refused with a message that names it.
+You need your own copy of the game in the release this project knows: see [Your disc](../README.md#your-disc) for the four discs and the kinds of file. Another region or revision is not tried by the project: it may build and it may run, and the build stops with a list if it doesn't find what it needs.
 
 | With | Do this |
 |---|---|
@@ -17,6 +17,31 @@ You need your own copy of the game in the release this project knows: see [Your 
 | Android, once there is an app | [the Android guide](../tools/player-kit/android/README.txt) |
 
 You need a graphics driver with Vulkan 1.3. A first start can show "Starting..." for a while. The four games keep their settings and saves apart.
+
+## Kinds of disc file
+
+A file is told by what is in it, not by its name.
+
+| Your file | What happens |
+|---|---|
+| `.iso`, `.gcm`, whole, trimmed or scrubbed | read as it is |
+| `.ciso`, `.gcz`, `.wia`, `.rvz` | read as it is |
+| `.nkit.iso`, `.nkit.gcz` (NKit's first format) | read as it is |
+| `.tgc` | read as it is |
+| a `.zip` or `.gz` with one of these in it | read in place |
+| a `.7z`, `.xz`, `.zst` or `.bz2`, or a `.zip` packed in one of the newer ways | unpacked once, which needs room for the whole image |
+| in parts: `.iso.001`, `.part1.iso`, `.7z.001`, `.z01` with its `.zip` | joined as it is read; keep all parts in one folder. Not on Android, where the app is given one file |
+| a folder with `sys` and `files` | read as it is; not on Android |
+| `.rar` | not read: unpack it first (7-Zip can) |
+| `.chd` | not read: turn it back into an ISO with `chdman extractraw` or `extractdvd` |
+| an arcade GD-ROM image (`.chd`, `.gdi`, `.cue` with `.bin`) | not read: such discs are encrypted, and this project has no key |
+| `.wbfs`, `.wdf` | not read: `.wbfs` holds Wii games; turn a `.wdf` back into an ISO |
+| `main.dol` or an `.elf` alone | not enough: the whole disc is needed |
+| an archive with several discs or a password in it | unpack the one you want first |
+
+What was unpacked is kept in `%LOCALAPPDATA%\qilin\discs` on Windows, `~/.cache/qilin/discs` on Linux and `~/Library/Caches/qilin/discs` on a Mac (or the folder in `AVF_DISC_CACHE`), so that it is done only once. You can delete it at any time, by hand or with `qilin-disc unpacked --delete`; `qilin-disc unpacked` lists it. On Android the unpacked image takes the archive's place in the app.
+
+`qilin-disc verify <your disc>` reads all of it and says whether it is damaged.
 
 ## The settings menu
 
@@ -125,7 +150,8 @@ All on the Display page. Changes show at once, except where the menu says "from 
 
 | What you see | Try this |
 |---|---|
-| It says the disc is another game, region or revision | Only [these four discs](../README.md#your-disc) work |
+| It says the disc is another game, region or revision | A program plays the disc it was built from: build it from this one. Only [these four discs](../README.md#your-disc) have been tried |
+| The build says that a release is not tried by the project and lists what it didn't find | That release doesn't work yet. Send the line it gives: it has the disc's ID, hashes and counts, no game code |
 | It says the disc can't be read | The image may be damaged: `qilin-disc verify <your disc>` reads all of it and says so. If it is, make the image from your disc again. If the file is on a network or sleeping drive, wait and try again |
 | It says there is no Vulkan 1.3, or doesn't start | Update the graphics driver |
 | "The graphics driver stopped" | The game goes on by itself. If it keeps happening, update the driver or lower the render resolution |

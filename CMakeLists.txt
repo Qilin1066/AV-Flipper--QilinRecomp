@@ -110,7 +110,8 @@ else()
     endif()
 endif()
 
-add_library(qilin_dol STATIC recomp/src/dol.cpp recomp/src/sha256.cpp recomp/src/builds.cpp recomp/src/sdk_match.cpp)
+add_library(qilin_dol STATIC recomp/src/dol.cpp recomp/src/sha256.cpp recomp/src/builds.cpp recomp/src/sdk_match.cpp
+    recomp/src/region.cpp)
 target_include_directories(qilin_dol PUBLIC recomp/src)
 target_link_libraries(qilin_dol PRIVATE qilin_warnings)
 
@@ -160,7 +161,7 @@ foreach(library IN LISTS QILIN_DECOMPRESSORS)
         target_compile_options(${library} PRIVATE -w)
     endif()
 endforeach()
-add_library(qilin_compressed STATIC disc/src/compressed_disc.cpp disc/src/zip_member.cpp)
+add_library(qilin_compressed STATIC disc/src/compressed_disc.cpp disc/src/unpack.cpp disc/src/zip_member.cpp)
 target_include_directories(qilin_compressed PUBLIC disc/src)
 target_include_directories(qilin_compressed SYSTEM PRIVATE ${libchdr_SOURCE_DIR}/deps/lzma-25.01/include
                            ${libchdr_SOURCE_DIR}/deps/miniz-3.1.1 ${libchdr_SOURCE_DIR}/deps/zstd-1.5.7)
@@ -177,7 +178,7 @@ if(NOT EXISTS "${QILIN_ZSTD_LICENSE}")
          EXPECTED_HASH SHA256=7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8)
 endif()
 
-add_library(qilin_disc STATIC disc/src/disc.cpp disc/src/file.cpp disc/src/image_check.cpp disc/src/tools.cpp)
+add_library(qilin_disc STATIC disc/src/container.cpp disc/src/disc.cpp disc/src/file.cpp disc/src/image_check.cpp disc/src/tools.cpp)
 target_include_directories(qilin_disc PUBLIC disc/include)
 target_link_libraries(qilin_disc PRIVATE qilin_compressed qilin_warnings)
 
@@ -186,7 +187,8 @@ target_include_directories(qilin_identify PUBLIC recomp/src)
 target_link_libraries(qilin_identify PUBLIC qilin_dol qilin_disc PRIVATE qilin_compressed qilin_warnings)
 
 add_library(qilin_core STATIC recomp/src/dol_json.cpp recomp/src/decoder.cpp
-    recomp/src/cfg.cpp recomp/src/lift.cpp recomp/src/idle.cpp recomp/src/rel.cpp)
+    recomp/src/cfg.cpp recomp/src/lift.cpp recomp/src/idle.cpp recomp/src/rel.cpp
+    recomp/src/region_match.cpp recomp/src/region_shapes.cpp)
 target_link_libraries(qilin_core PUBLIC qilin_dol PRIVATE qilin_warnings)
 
 # A module's own loader, run at build time (module_loader.hpp), and the interpreter it runs on, which
@@ -454,6 +456,11 @@ if(BUILD_TESTING)
     add_executable(qilin_build_test recomp/tests/build_test.cpp)
     target_link_libraries(qilin_build_test PRIVATE qilin_dol qilin_warnings)
     add_test(NAME qilin_build_test COMMAND qilin_build_test)
+    # Another region's or revision's build, described from a known one. (With known discs, by hand:
+    # qilin_region_test <the data folder> <disc>...)
+    add_executable(qilin_region_test recomp/tests/region_test.cpp)
+    target_link_libraries(qilin_region_test PRIVATE qilin_core qilin_ref qilin_identify qilin_warnings)
+    add_test(NAME qilin_region_test COMMAND qilin_region_test)
 
     add_executable(qilin_tests recomp/tests/tests.cpp)
     target_link_libraries(qilin_tests PRIVATE qilin_core qilin_rt qilin_warnings)

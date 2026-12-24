@@ -6,18 +6,20 @@
 //   {"ok": true|false, "title": "...", "id": "...", "version": "...", "checked": true|false, "message": "..."}
 //
 // and the exit code: 0 when it is the supported build (`--build`'s, or any
-// this port knows without it), 3 when it can be read but isn't (another game,
-// region or revision, or a changed main.dol: the message names what it is and
+// this port knows without it), "checked" true, or another region's or revision's
+// of that game, which the project hasn't tried, "checked" false; 3 when it can be read but isn't (another game,
+// or a changed main.dol: the message names what it is and
 // what's needed), 2 when it can't be read at all (missing, a folder, damaged,
-// or a format the disc reader doesn't take, such as WBFS). The
+// or a format the disc reader doesn't take, such as RAR). The
 // message is a plain sentence for the player, with no paths in it.
 //
 // Here the input is a GameCube or Triforce disc image as the disc reader takes it
-// (disc/: a plain .iso or .gcm, a .ciso, or a compressed .gcz, .wia or .rvz):
-// its header names the disc (ID,
+// (disc/: a plain .iso or .gcm, a .ciso, a compressed .gcz, .wia or .rvz, a .tgc,
+// or one of these in an archive or in parts): its header names the disc (ID,
 // revision, title) and main.dol's SHA-256 names the build (dol.cpp's known
 // builds). Only the header, the file system table and main.dol are read;
-// nothing is written.
+// nothing is written. (But an archive that keeps no index, a .bz2 or .zst, or one
+// whose main.dol is far into the disc, is unpacked into the cache: container.hpp.)
 #pragma once
 
 #include <filesystem>

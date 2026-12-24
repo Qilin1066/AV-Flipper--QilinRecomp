@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -15,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "build.hpp"
 #include "os.hpp"
 #include "qilin/rt/file.hpp"
 #include "save_history.hpp"
@@ -360,6 +362,13 @@ Outputs outputs() {
 
 }  // namespace triforce
 
-std::span<const rt::Provided> triforce_replacements() { return triforce::kReplacements; }
+std::span<const rt::Provided> triforce_replacements() {
+    static const std::vector<rt::Provided> at = [] {
+        std::vector<rt::Provided> all(std::begin(triforce::kReplacements), std::end(triforce::kReplacements));
+        for (rt::Provided& p : all) p.address = build::here(p.address);  // (another revision's: elsewhere)
+        return all;
+    }();
+    return at;
+}
 
 }  // namespace avf

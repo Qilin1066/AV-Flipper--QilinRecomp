@@ -10,8 +10,8 @@
     <string name="use_touch">Use touch controls</string>
     <string name="help">Controls &amp; setup help</string>
     <string name="help_title">Controls and setup</string>
-    <string name="help_builder">Disc images (ISO, GCM, CISO, GCZ, RVZ or WIA): Super Monkey Ball (USA, GMBE8P), Super Monkey Ball 2 (USA, GM2E8P), F-Zero GX (USA, GFZE01) and F-Zero AX (Japan, GFZJ8P). The app copies the image you choose, so it needs that much free space and about 1 GB more for the build, and keeps it for its game with that game\'s build, settings and saves. Then tap the game\'s Build button, and keep the app open during the build: the screen stays on meanwhile.\n\nThe games are in development: they play in tests on Windows, and no real phone has been tried yet.</string>
-    <string name="help_personal">Game image: choose the disc image used to create this app (ISO, GCM, CISO, GCZ, RVZ or WIA).</string>
+    <string name="help_builder">Disc images (ISO, GCM, CISO, GCZ, RVZ or WIA, also in a ZIP or 7z): Super Monkey Ball (USA, GMBE8P), Super Monkey Ball 2 (USA, GM2E8P), F-Zero GX (USA, GFZE01) and F-Zero AX (Japan, GFZJ8P). The app copies the image you choose, so it needs that much free space and about 1 GB more for the build, and keeps it for its game with that game\'s build, settings and saves. Then tap the game\'s Build button, and keep the app open during the build: the screen stays on meanwhile.\n\nThe games are in development: they play in tests on Windows, and no real phone has been tried yet.</string>
+    <string name="help_personal">Game image: choose the disc image used to create this app (ISO, GCM, CISO, GCZ, RVZ or WIA, also in a ZIP or 7z).</string>
     <string name="help_controls">Touch controls: the stick is at the bottom left. A, B, X and Y sit as on a GameCube controller at the bottom right, with Z above them; L and R are at the sides and Start at the top. Drag anywhere else on the right half to move the C-stick. In F-Zero AX, Z puts in a coin, Start starts, R accelerates, L brakes, A boosts and Y puts the licence card in or takes it out.\n\nTap Settings in-game for the touch-operated settings menu.\n\nSwitch off touch controls to use a controller. Settings stays available either way.\n\nAndroid\'s Back opens and closes the settings menu (Quit the game is there). The game\'s reset and restoring a save close the game for a moment and open it again. Device testing is still needed.</string>
     <string name="save_log">Save troubleshooting log</string>
     <string name="ok">OK</string>
@@ -98,7 +98,7 @@
     <string name="p_i_cant_find">Can\'t find %1$s: it may have been moved or deleted.</string>
     <string name="p_i_cant_look">Can\'t look at %1$s (%2$s): it may be in a folder you aren\'t allowed to open, or on a drive that isn\'t answering.</string>
     <string name="p_i_cant_read">Can\'t read %1$s: it may be in use, or not yours to read.</string>
-    <string name="p_i_choose">Choose your disc image (.iso, .gcm, .ciso, .gcz, .wia or .rvz), or its extracted folder with sys/ and files/.</string>
+    <string name="p_i_choose">Choose your disc image (.iso, .gcm, .ciso, .gcz, .wia or .rvz; a .zip or .7z may hold it), or its extracted folder with sys/ and files/.</string>
     <string name="p_i_unfinished">It may be a copy or download that didn\'t finish: copy it again, or make the image from your disc again.</string>
     <string name="p_i_damaged">It may be cut short or damaged: make the image from your disc again.</string>
     <string name="p_i_empty">This file is empty (0 bytes).</string>
@@ -108,14 +108,14 @@
     <string name="p_i_wii_in">This is %1$s (%2$s), a Wii disc, %3$s.</string>
     <string name="p_i_as_an">as an %1$s image</string>
     <string name="p_i_as_a">as a %1$s image</string>
-    <string name="p_i_in_zip">in a .zip</string>
+    <string name="p_i_in_zip">in a %1$s</string>
     <string name="p_i_in_folder">in an extracted folder</string>
     <string name="p_i_a_game">a game</string>
-    <string name="p_i_zip">This .zip can\'t be read as a disc: %1$s.</string>
+    <string name="p_i_zip">This %1$s can\'t be read as a disc: %2$s.</string>
     <string name="p_i_kind">This %1$s image can\'t be read: %2$s.</string>
     <string name="p_i_ciso_short">This CISO image is cut short: it ends before the disc\'s header.</string>
     <string name="p_i_zeros">This file holds only zeros where a disc image starts with its header.</string>
-    <string name="p_i_nkit">This is an NKit image, which leaves out and moves parts of the disc: convert it back to a full ISO with NKit, or use your original dump.</string>
+    <string name="p_i_nkit">This is an NKit image of a format not known here: turn it back into an ISO with NKit, then choose that.</string>
     <string name="p_i_not_gc">This isn\'t a GameCube disc image.</string>
     <string name="p_i_not_gc_folder">This folder\'s sys/boot.bin isn\'t a GameCube disc header.</string>
     <string name="p_i_no_boot">This folder has no readable sys/boot.bin.</string>
@@ -144,15 +144,28 @@
     <string name="p_d_cant_read">can\'t read %1$s bytes at %2$s of the image</string>
     <string name="p_d_block">block %1$s is damaged (%2$s)</string>
     <string name="p_d_data">its %1$s data is damaged</string>
-    <string name="p_d_zip_none">a .zip with no disc image in it (.iso, .gcm, .ciso, .gcz, .wia or .rvz)</string>
-    <string name="p_d_zip_many">a .zip with %1$s disc images in it (%2$s): unpack the one you want</string>
-    <string name="p_d_zip_password">a .zip whose %1$s is encrypted with a password: unpack it first</string>
-    <string name="p_d_zip_method">a .zip whose %1$s is packed with a method not read here (%2$s): unpack it first</string>
-    <string name="p_d_zip_parts">a .zip in several parts: join and unpack it first</string>
+    <string name="p_d_zip_none">a %1$s with no disc image in it (.iso, .gcm, .ciso, .gcz, .wia or .rvz)</string>
+    <string name="p_d_zip_many">a %1$s with %2$s disc images in it (%3$s): unpack the one you want</string>
+    <string name="p_d_zip_password">a %1$s whose %2$s is encrypted with a password: unpack it first</string>
+    <string name="p_d_zip_method">a %1$s whose %2$s is packed with a method not read here (%3$s): unpack it first</string>
+    <string name="p_d_zip_parts">a .zip in several parts: choose its last part (the .zip) with all the others (.z01, .z02, ...) beside it</string>
     <string name="p_d_zip_dir">a .zip whose directory is damaged</string>
     <string name="p_d_zip_nodir">a .zip without its directory (cut short by an unfinished download or copy?)</string>
     <string name="p_d_zip_outside">a .zip whose %1$s lies outside the archive (is it cut short?)</string>
-    <string name="p_d_zip_bad">%1$s in this .zip is damaged (%2$s): unpack or download it again</string>
+    <string name="p_d_zip_bad">%1$s in this %2$s is damaged (%3$s): unpack or download it again</string>
+    <string name="p_i_file">This file can\'t be read: %1$s.</string>
+    <string name="p_unpacking">Unpacking the disc image…</string>
+    <string name="p_unpack_failed">This archive can\'t be used: %1$s.</string>
+    <string name="p_d_unpack_bad">it can\'t be unpacked: %1$s</string>
+    <string name="p_d_packed_bad">its packed data is damaged</string>
+    <string name="p_d_packed_crc">its packed data is damaged (%1$s)</string>
+    <string name="p_d_packed_cut">its packed data is cut short (an unfinished download or copy?)</string>
+    <string name="p_d_no_room">it has to be unpacked first, which needs %1$s in %2$s, and there are %3$s MB free: free some space, or unpack it yourself and choose the image</string>
+    <string name="p_d_rar">a RAR archive, which isn\'t read here: unpack it first (7-Zip can), then choose the disc image that was in it</string>
+    <string name="p_d_chd">a CHD image, which isn\'t read here: turn it back into an ISO first (chdman extractraw, or extractdvd), then choose that</string>
+    <string name="p_d_program">a program alone (such as main.dol), not a disc: choose the image of the whole disc, or the folder that holds sys and files</string>
+    <string name="p_d_folder">a %1$s with an extracted disc in it: unpack it, then choose the folder that holds sys and files</string>
+    <string name="p_d_part">one part of an image in several, and %1$s isn\'t beside it: put all the parts in one folder</string>
     <string-array name="phrases">
         <item>@string/p_stopping</item>
         <item>@string/p_self_test</item>
@@ -270,5 +283,18 @@
         <item>@string/p_d_zip_nodir</item>
         <item>@string/p_d_zip_outside</item>
         <item>@string/p_d_zip_bad</item>
+        <item>@string/p_i_file</item>
+        <item>@string/p_unpacking</item>
+        <item>@string/p_unpack_failed</item>
+        <item>@string/p_d_unpack_bad</item>
+        <item>@string/p_d_packed_bad</item>
+        <item>@string/p_d_packed_crc</item>
+        <item>@string/p_d_packed_cut</item>
+        <item>@string/p_d_no_room</item>
+        <item>@string/p_d_rar</item>
+        <item>@string/p_d_chd</item>
+        <item>@string/p_d_program</item>
+        <item>@string/p_d_folder</item>
+        <item>@string/p_d_part</item>
     </string-array>
 </resources>

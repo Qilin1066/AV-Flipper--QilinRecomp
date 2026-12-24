@@ -24,7 +24,9 @@
 #include <unistd.h>
 #endif
 
+#include "archive_test.hpp"
 #include "compressed_disc_test.hpp"
+#include "container.hpp"
 #include "identify.hpp"
 #include "qilin/disc/disc.hpp"
 #include "sha256.hpp"
@@ -230,18 +232,17 @@ int main() {
     {
         Bytes rev2 = disc_image("GMBE8P", 2, 7);
         const Identity i = run(at("rev2.iso", rev2));
-        CHECK(i.code == 3 && i.version == "2");
-        CHECK(!i.checked && has(i.message, "disc GMBE8P revision 2. This download is for revision 0 of that disc."));
+        CHECK(i.code == 0 && i.ok && i.version == "2" && !i.checked && has(i.message, "GMBE8P revision 2), a release the project hasn't tried"));
     }
     // Another region, another game, a changed main.dol, a Wii disc.
     {
-        // The European release: named as this game's, and refused with its main.dol's SHA-256.
+        // The European release: this game's, not tried, named with its main.dol's SHA-256.
         const Identity i = run(at("europe.iso", europe));
-        CHECK(i.code == 3 && !i.checked && i.id == "GMBP8P" && i.title == "Synthetic Kart");
-        CHECK(has(i.message, "This is Super Monkey Ball for Europe and Australia (GMBP8P revision 0), main.dol SHA-256 " + dol_sha(europe)));
-        CHECK(has(i.message, "a release this port doesn't know") && has(i.message, "Please report it"));
+        CHECK(i.code == 0 && i.ok && !i.checked && i.id == "GMBP8P" && i.title == "Super Monkey Ball (Europe and Australia)");
+        CHECK(has(i.message, "This is Super Monkey Ball for Europe and Australia (GMBP8P revision 0), a release the project hasn't tried"));
+        CHECK(has(i.message, dol_sha(europe)));
         const Identity r1 = run(at("europe1.iso", europe1));
-        CHECK(r1.code == 3 && !r1.checked && r1.id == "GMBP8P" && r1.version == "1" && has(r1.message, dol_sha(europe1)));
+        CHECK(r1.code == 0 && !r1.checked && r1.id == "GMBP8P" && r1.version == "1" && has(r1.message, dol_sha(europe1)));
         CHECK(identify(at("right.iso", right), "Synthetic Kart (USA)", builds).code == 2);
     }
     // A .zip: the image inside it, by the same rules; one with no image says so.
@@ -259,7 +260,13 @@ int main() {
         const KnownBuild only[] = {{gx_sha, "GFZE01", 0, "F-Zero GX (USA)"}};
         CHECK(identify(at("gx.iso", gx), "F-Zero GX (USA)", only).code == 0);
         const Identity japan = identify(at("gxj.iso", gx_japan), "F-Zero GX (USA)", only);
-        CHECK(japan.code == 3 && has(japan.message, "This is F-Zero GX for Japan (GFZJ01 revision 0)"));
+        CHECK(japan.code == 0 && !japan.checked && has(japan.message, "This is F-Zero GX for Japan (GFZJ01 revision 0)"));
+        const std::string ax_sha = dol_sha(ax);
+        const KnownBuild two[] = {{gx_sha, "GFZE01", 0, "F-Zero GX (USA)"}, {ax_sha, "GFZJ8P", 0, "F-Zero AX (Japan)"}};
+        // F-Zero AX's header doesn't say its revision: another main.dol under it is taken as one. GX's isn't.
+        CHECK(identify(at("ax-other.iso", disc_image("GFZJ8P", 0, 11)), "F-Zero AX (Japan)", two).code == 0);
+        CHECK(identify(at("gx-other.iso", disc_image("GFZE01", 0, 12)), "F-Zero GX (USA)", two).code == 3);
+        CHECK(identify(at("gxj.iso", gx_japan), "F-Zero AX (Japan)", two).code == 3);
         const Identity arcade = identify(at("ax.iso", ax), "F-Zero GX (USA)", only);
         CHECK(arcade.code == 3 && has(arcade.message, "(GFZJ8P), another game."));
     }
@@ -299,7 +306,7 @@ int main() {
             CHECK(i.message == "This is Super Monkey Ball (USA), disc GMBE8P revision 0: the right disc.");
         }
         const Identity e = run(at("europe.rvz", t::write_wia(other_region, {true, t::kZstd, 0x8000})));
-        CHECK(e.code == 3 && e.id == "GMBP8P" && has(e.message, "Super Monkey Ball for Europe and Australia (GMBP8P revision 0)"));
+        CHECK(e.code == 0 && !e.checked && e.id == "GMBP8P" && has(e.message, "Super Monkey Ball for Europe and Australia (GMBP8P revision 0), a release the project hasn't tried"));
         const Identity w = run(at("wii.rvz", t::write_wia(t::wii_sample(), {true, t::kZstd, 0x8000})));
         CHECK(w.code == 3 && w.id == "RQLE01" && has(w.message, "a Wii disc, as an RVZ image."));
         Bytes damaged = right;
@@ -310,7 +317,34 @@ int main() {
     {
         Bytes image = right;
         put(image, 0x200, "NKIT");
-        CHECK(run(at("game.nkit.iso", image)).code == 2);
+        CHECK(run(at("game.nkit.iso", image)).code == 2);  // (a version not known)
+        put(image, 0x204, " v01");
+        const Identity plain = run(at("plain.iso", right)), nkit = run(at("game.nkit.iso", image));
+        CHECK(nkit.code == plain.code && nkit.id == plain.id && nkit.title == plain.title);
+        // In archives and in parts: the same answer, and nothing is unpacked to the disk for it.
+        namespace m = disc::testing;
+        m::set_cache(scratch / "cache");
+        const auto same = [&](const char* name, const Bytes& bytes, std::string_view as) {
+            const Identity i = run(at(name, bytes));
+            CHECK(i.code == plain.code && i.id == plain.id && i.title == plain.title && has(i.message, as));
+            if (i.code != plain.code || !has(i.message, as)) std::println(stderr, "{}: {}", name, i.message);
+        };
+        same("game.7z", m::write_7z({{"readme.txt", Bytes(100, 'a')}, {"game.iso", right}}, m::Coder::lzma2, true), "");
+        same("GAME", m::write_xz(right), "");
+        const auto half = static_cast<std::ptrdiff_t>(right.size() / 2);
+        at("game.iso.002", Bytes(right.begin() + half, right.end()));
+        same("game.iso.001", Bytes(right.begin(), right.begin() + half), "");
+        CHECK(disc::unpacked_images().empty());
+        const auto says = [&](const char* name, const Bytes& bytes, std::string_view what) {
+            const Identity i = run(at(name, bytes));
+            CHECK(i.code == 2 && has(i.message, what));
+            if (!has(i.message, what)) std::println(stderr, "{}: {}", name, i.message);
+        };
+        says("two.7z", m::write_7z({{"a.iso", right}, {"b.iso", right}}, m::Coder::copy), "This .7z can't be read as a disc: a .7z with 2 disc images in it");
+        Bytes rar(0x400);
+        put(rar, 0, "Rar!");
+        says("game.rar", rar, "This is a RAR archive, which isn't read here: unpack it first");
+        says("lost.iso.002", Bytes(right.begin() + half, right.end()), "This is one part of an image in several, and lost.iso.001 isn't beside it");
     }
     // A folder (an extracted disc's, or any), a missing file, a file that
     // isn't a disc (two bytes, with a Unicode name), an image cut short.

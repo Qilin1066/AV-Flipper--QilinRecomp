@@ -17,10 +17,12 @@
 #include <utility>
 #include <vector>
 
+#include "archive_test.hpp"
 #include "compressed_disc_test.hpp"
+#include "container.hpp"
 #include "fuzz.hpp"
 #include "qilin/disc/disc.hpp"
-#include "zip_member.hpp"
+#include "unpack.hpp"
 
 namespace fs = std::filesystem;
 namespace disc = qilin::disc;
@@ -179,6 +181,10 @@ int main() {
     const fs::path dir = fs::temp_directory_path() / ("qilin-disc-fuzz-" + std::to_string(std::random_device{}()));
     fs::create_directories(dir);
     const fs::path file = dir / "altered.img";
+    disc::testing::set_cache(dir / "cache");
+    const auto forget = [] {  // (what a changed archive unpacked to: a kind's worth at a time)
+        for (const disc::UnpackedImage& u : disc::unpacked_images()) fs::remove(u.path);
+    };
     fuzz::Random random(0x51494C494E);
     const Bytes image = make_disc();
     made::Source source;
@@ -201,12 +207,45 @@ int main() {
         {"rvz zstd", made::write_wia(source, {true, made::kZstd, 0x8000}), 0x124},
         {"zip stored", make_zip(image, false), 0x30},
         {"zip deflated", make_zip(image, true), 0x30},
+        {"7z lzma2", disc::testing::write_7z({{"disc.iso", image}}, disc::testing::Coder::lzma2), image.size() + 0x200},
+        {"7z packed list", disc::testing::write_7z({{"a.txt", Bytes(100, 'a')}, {"disc.iso", image}}, disc::testing::Coder::lzma, true), 0x40},
+        {"xz", disc::testing::write_xz(image, 0x1800), 0x40},
+        {"bz2", disc::testing::pack7(disc::testing::Coder::bzip2, image), 0x40},
+        {"tgc", disc::testing::write_tgc(image, kFilesAt), 0x38},
+        {"nkit", disc::testing::write_nkit(image, kFilesAt), 0x2900},
     };
     for (const Kind& k : kinds) {
         check(try_disc(file, k.good), k.name, "the image it is all made from doesn't open");
         int opened = 0;
         for (int i = 0; i < 8; ++i) opened += try_disc(file, fuzz::altered(k.good, k.head, random));
         std::printf("%s: %d of 8 altered images open\n", k.name, opened);
+        forget();
+    }
+    // A .7z's own checksums find nearly every change before its list is looked at: the list again, with them put right.
+    {
+        const Bytes good = disc::testing::write_7z({{"a.txt", Bytes(100, 'a')}, {"disc.iso", image}}, disc::testing::Coder::copy);
+        const size_t list = 32 + 100 + image.size();
+        for (int i = 0; i < 60; ++i) {
+            Bytes b(good.begin(), good.begin() + static_cast<std::ptrdiff_t>(list));
+            const Bytes changed = fuzz::altered(Bytes(good.begin() + static_cast<std::ptrdiff_t>(list), good.end()), good.size(), random);
+            Bytes start;
+            disc::testing::le(start, list - 32, 8), disc::testing::le(start, changed.size(), 8), disc::testing::le(start, crc32_of(changed), 4);
+            std::copy(start.begin(), start.end(), b.begin() + 12);
+            Bytes sum;
+            disc::testing::le(sum, crc32_of(start), 4);
+            std::copy(sum.begin(), sum.end(), b.begin() + 8);
+            disc::testing::add(b, changed);
+            try_disc(file, b);
+        }
+        forget();
+    }
+    // deflate64 from anything at all.
+    for (int i = 0; i < 300; ++i) {
+        const Bytes b = fuzz::altered(disc::testing::deflate64(Bytes(image.begin() + 0x2F00, image.end())), 64, random);
+        auto from = packed::unpack_deflate({made::reader(b), 0, b.size()}, i % 2 == 0);
+        Bytes out(100'000);
+        size_t all = 0;
+        for (auto n = (*from)->next(out); n && *n && all < 10'000'000; n = (*from)->next(out)) all += *n;
     }
     // A .zip's directory is at its end.
     for (const size_t k : {size_t{9}, size_t{10}})

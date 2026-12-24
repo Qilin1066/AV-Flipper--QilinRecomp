@@ -14,7 +14,6 @@ import tempfile
 
 # This download's setup program, and the disc images it takes.
 SETUP = "Set up AV-Flipper for Android.exe"
-DISC_TYPES = (".iso", ".gcm", ".ciso", ".gcz", ".rvz", ".wia")
 # What a build copies from the kit, and what its fingerprint covers.
 KIT_FOLDERS = ("app", "gradle", "lib", "include", "plans", "games")
 KIT_FILES = ("VERSION", "game.txt", "build.gradle", "settings.gradle", "gradle.properties")
@@ -126,7 +125,7 @@ def remove_generated(folder, work):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("disc", type=Path, help="your disc image of one of the games (.iso, .gcm, .ciso, .gcz, .rvz or .wia)")
+    p.add_argument("disc", type=Path, help="your disc image of one of the games (.iso, .gcm, .ciso, .gcz, .rvz or .wia, also in a .zip or .7z)")
     p.add_argument("--tools", required=True, type=Path, help="kit/ from the matching desktop download")
     p.add_argument("--work", required=True, type=Path, help="a new, writable folder for the Android project")
     p.add_argument("--jobs", type=int, default=2, help="parallel compiles (about 1.5 GB RAM each; default 2)")
@@ -135,9 +134,9 @@ def main():
     a = p.parse_args()
     kit = Path(__file__).resolve().parent
     tools, disc, work = a.tools.resolve(), a.disc.resolve(), a.work.resolve()
-    # The kit's qilin-disc and qilin, and the game on the phone, read each of these by their contents.
-    if not disc.is_file() or disc.suffix.lower() not in DISC_TYPES:
-        p.error("choose your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia)")
+    # (What the file is, the kit's qilin-disc tells from its contents, whatever its name.)
+    if not disc.is_file():
+        p.error("choose your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia, also in a .zip or .7z)")
     if a.jobs < 1:
         p.error("--jobs must be at least 1")
     if work.is_relative_to(kit):

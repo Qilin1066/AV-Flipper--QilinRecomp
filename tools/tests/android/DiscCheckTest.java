@@ -28,6 +28,10 @@ public final class DiscCheckTest {
         String revision = "This is One (USA), disc GMBE8P revision 1. This download is for revision 0 of that disc.";
         check(revision.equals(DiscCheck.together(java.util.Arrays.asList(revision, other + forTwo))), "another revision of one of the games");
         check("Not a disc.".equals(DiscCheck.together(java.util.Arrays.asList("Not a disc."))), "no disc at all");
+        String out = "unpacking /d/disc.importing into /d/disc.importing.image, this once\nqilin-disc: /d/disc.importing: ";
+        check("This is a RAR archive, which isn't read here.".equals(DiscCheck.unpackProblem(out + "a RAR archive, which isn't read here\n", "/d/disc.importing", 1)), "not an image");
+        check("This archive can't be used: it can't be unpacked: why.".equals(DiscCheck.unpackProblem(out + "it can't be unpacked: why\r\n", "/d/disc.importing", 1)), "a damaged archive");
+        check(DiscCheck.unpackProblem("", "/d/disc.importing", 137).contains("(137)"), "a tool that said nothing");
         System.out.println("Disc check message: " + checks + " checks passed");
     }
 }

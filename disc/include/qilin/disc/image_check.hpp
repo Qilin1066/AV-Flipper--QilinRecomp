@@ -6,7 +6,9 @@
 //              as they still decompress (neither format keeps a hash of a GameCube disc's contents),
 //              but for a WIA whose chunks are "purged": each of those has a SHA-1
 //   CISO, ISO  nothing but the sizes
-//   .zip       the CRC-32 of the image inside
+//   .zip, .gz  the CRC-32 of the image inside
+//   .7z, .xz   the image's checksum, looked at as it is unpacked
+//   NKit       the CRC-32 its header gives the whole image file
 //
 // It holds no list of known discs, so it can't say that an undamaged image is a good copy of a disc.
 //
@@ -15,7 +17,6 @@
 
 #include <array>
 #include <cstdint>
-#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -30,9 +31,8 @@ struct ImageCheck {
     std::vector<std::string> unproved;  // what this format can't show
 };
 
-// `progress` is called now and then with the bytes gone through and all there are to go through.
+// `progress` is told the bytes gone through and all there are to go through.
 // An error if the image can't be opened as a disc at all.
-using Progress = std::function<void(uint64_t done, uint64_t total)>;
 Result<ImageCheck> check_image(const std::filesystem::path& path, const Progress& progress = {});
 
 std::array<uint8_t, 20> sha1(std::span<const uint8_t> bytes);  // (FIPS 180-4)

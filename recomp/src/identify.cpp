@@ -10,7 +10,7 @@
 #include <vector>
 
 #include "compressed_disc.hpp"
-#include "zip_member.hpp"
+#include "container.hpp"
 #include "qilin/disc/disc.hpp"
 #include "sha256.hpp"
 
@@ -167,7 +167,7 @@ Identity identify(const fs::path& input, std::string_view want, std::span<const 
         wanted = &builds.front();
     }
     const std::string for_text = wanted ? " This download is for " + describe(*wanted) + "." : std::string();
-    const std::string choose = " Choose your disc image (.iso, .gcm, .ciso, .gcz, .wia or .rvz), or its extracted folder with sys/ and files/.";
+    const std::string choose = " Choose your disc image (.iso, .gcm, .ciso, .gcz, .wia or .rvz; a .zip or .7z may hold it), or its extracted folder with sys/ and files/.";
 
     std::error_code ec;
     const bool there = fs::exists(input, ec);
@@ -200,16 +200,29 @@ Identity identify(const fs::path& input, std::string_view want, std::span<const 
     const std::string unfinished = " It may be a copy or download that didn't finish: copy it again, or make the image from your disc again.";
     if (start->empty()) return answer(2, "This file is empty (0 bytes)." + unfinished);
     if (starts(*start, 0, "WBFS")) return answer(3, "This is a WBFS image, which holds a Wii game." + for_text);
+    // Out of its archive or its parts, but for what no disc can be read from (container.hpp). Only its
+    // front is unpacked, where the header and main.dol are.
+    const disc::OpenOptions look{{}, false};
+    std::string kind_of;
+    const auto container = extracted ? disc::Result<disc::Container>{} : disc::open_container(input, look, &kind_of);
+    if (!container) {
+        if (!kind_of.empty()) return answer(2, "This " + kind_of + " can't be read as a disc: " + reason(container.error(), input));
+        const std::string why = reason(container.error(), input);  // ("a RAR archive, ...", "one part of ..." or what went wrong)
+        if (why.starts_with("a ") || why.starts_with("one part ")) return answer(2, "This is " + reason(container.error(), input));
+        return answer(2, "This file can't be read: " + reason(container.error(), input));
+    }
     // The disc header: a GCZ, WIA or RVZ image's from the image (a GCZ's
     // decompressed), a CISO's after its block map, a plain image's at its start.
     std::optional<std::vector<uint8_t>> header;
     std::string as = extracted ? ", in an extracted folder" : "";  // ", as an RVZ image" and the like
     if (extracted) {
         header = start;
-    } else if (compressed::is_zip(*start)) {  // the one disc image in it, whatever its format
-        as = ", in a .zip";
-        const auto inside = disc::Disc::open(input);
-        if (!inside) return answer(2, "This .zip can't be read as a disc: " + reason(inside.error(), input));
+    } else if (!container->kind.empty() || container->parts > 1 || be32(*start, 0) == disc::kTgcMagic) {
+        // The one disc image in an archive, or cut in parts, whatever its format; or a disc in a disc's file.
+        const std::string what = !container->kind.empty() ? container->kind : container->parts > 1 ? "image in parts" : ".tgc";
+        as = container->parts > 1 && container->kind.empty() ? ", in parts" : ", in a " + what;
+        const auto inside = disc::Disc::open(input, look);
+        if (!inside) return answer(2, "This " + what + " can't be read as a disc: " + reason(inside.error(), input));
         header.emplace(inside->boot_bin().begin(), inside->boot_bin().end());
     } else if (const auto format = compressed::detect(*start)) {
         const std::string kind(compressed::name(*format));
@@ -236,9 +249,8 @@ Identity identify(const fs::path& input, std::string_view want, std::span<const 
     // Zeros where the disc's header belongs: space a download or copy set aside and never filled.
     if (header->size() >= 0x60 && std::all_of(header->begin(), header->end(), [](uint8_t b) { return b == 0; }))
         return answer(2, "This file holds only zeros where a disc image starts with its header." + unfinished);
-    if (starts(*header, 0x200, "NKIT"))
-        return answer(2, "This is an NKit image, which leaves out and moves parts of the disc: convert it back to a full ISO with NKit, "
-                         "or use your original dump.");
+    if (starts(*header, 0x200, "NKIT") && !starts(*header, 0x204, " v01"))
+        return answer(2, "This is an NKit image of a format not known here: turn it back into an ISO with NKit, then choose that.");
     const std::optional<Named> says = named(*header);
     if (says && be32(*header, 0x18) == kWiiMagic) {
         Identity i = answer(3, std::format("This is {} ({}), a Wii disc{}.{}", says->title.empty() ? "a game" : says->title, says->id, as,
@@ -252,7 +264,7 @@ Identity identify(const fs::path& input, std::string_view want, std::span<const 
         return answer(2, (extracted ? "This folder's sys/boot.bin isn't a GameCube disc header." : "This isn't a GameCube disc image.") + choose);
 
     // A GameCube disc: opened as the game will open it.
-    auto disc = disc::Disc::open(input);
+    auto disc = disc::Disc::open(input, look);
     if (!disc)
         return answer(2, std::string(extracted ? "This extracted disc can't be read: " : "This disc image can't be read: ") + reason(disc.error(), input) +
                              " It may be cut short or damaged: make the image from your disc again.");
@@ -282,24 +294,40 @@ Identity identify(const fs::path& input, std::string_view want, std::span<const 
         i.version = std::to_string(h.revision);
         return i;
     }
+    // Another region's or revision's disc of a game this port knows: the build describes it by its likeness to
+    // the known one (region_match.hpp), or says what it lacks. The known disc's own header with another
+    // main.dol is a changed or damaged image, but for F-Zero AX, whose header doesn't say its revision.
+    const KnownBuild* like = nullptr;
+    for (const KnownBuild& b : builds) {
+        const bool revision_unsaid = b.disc_id == "GFZJ8P";
+        const bool same_disc = id == b.disc_id && (h.revision != b.revision || revision_unsaid);
+        if ((!wanted || &b == wanted) && !known_dol && (same_disc || (id != b.disc_id && another_region(id, b.disc_id)))) like = &b;
+    }
+    for (const KnownBuild& b : builds)
+        if (like && b.disc_id == id && b.revision == h.revision && b.disc_id != "GFZJ8P") like = nullptr;  // (that known disc, changed)
+    if (!build && like) {
+        const std::string_view region = region_name(id[3]);
+        Identity i = answer(0, std::format("This is {} for {} ({} revision {}), a release the project hasn't tried. It is built by its likeness to {}: "
+                                           "that may stop, saying what is missing, and the game may show errors. Its main.dol's SHA-256 is {}.",
+                                           game_name(*like), region.empty() ? "another region" : region, id, h.revision, like->title, sha));
+        i.title = std::format("{} ({})", game_name(*like), region.empty() ? "another region" : region);
+        i.id = id;
+        i.version = std::to_string(h.revision);
+        return i;
+    }
     if (!build) {
         Identity i = answer(3, "");
         i.title = title;
         i.id = id;
         i.version = std::to_string(h.revision);
         if (wanted && id == wanted->disc_id) {
-            if (h.revision != wanted->revision)
+            if (h.revision != wanted->revision)  // (a revision this port knows, or whose main.dol is another's)
                 i.message = std::format("This is {}, disc {} revision {}. This download is for revision {} of that disc.", wanted->title,
                                         id, h.revision, wanted->revision);
             else
                 i.message = std::format("This is disc {} revision {}, but its main.dol isn't that disc's (SHA-256 {}): it may have been "
                                         "changed or damaged. Make the image from your disc again.",
                                         id, h.revision, sha);
-        } else if (wanted && another_region(id, wanted->disc_id)) {
-            const std::string_view region = region_name(id[3]);
-            i.message = std::format("This is {} for {} ({} revision {}), main.dol SHA-256 {}: a release this port doesn't know. Please report "
-                                    "it with its SHA-256.{}",
-                                    game_name(*wanted), region.empty() ? "another region" : region, id, h.revision, sha, for_text);
         } else {
             i.message = std::format("This is {} ({}), another game.{}", title.empty() ? "a disc" : title, id, for_text);
         }

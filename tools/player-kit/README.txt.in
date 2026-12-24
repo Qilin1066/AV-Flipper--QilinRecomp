@@ -21,11 +21,14 @@ release:
 
 @GAME_LIST@
 
-Another region or revision is recognised, but can't be built. The disc is an
-image (.iso, .gcm, .ciso, .gcz, .rvz or .wia) or the folder it was extracted
-into, the one holding sys and files. This download reads them all itself:
-nothing needs installing, and nothing is uploaded. Convert NKit images back
-to full images with NKit.
+Another region or revision is not tried by the project: it may build and it
+may run, or the build stops and lists what it didn't find. The disc is an
+image (.iso, .gcm, .ciso, .gcz, .rvz or .wia, also in a .zip or .7z) or the
+folder it was extracted into, the one holding sys and files. This download
+reads them all itself: nothing needs installing, and nothing is uploaded.
+A disc in a .7z, .xz, .zst or .bz2 is unpacked once, into
+%LOCALAPPDATA%\qilin\discs, which needs room for the whole image. Those
+files can be deleted at any time: they are made again when needed.
 
 
 Playing
@@ -35,8 +38,8 @@ Playing
    four games.
 3. Click a game's "Choose your disc" and pick its image or extracted folder,
    or drag any of them onto the window: it finds which game it is and sets
-   that one up. It says so if the disc isn't one of the four, or is another
-   region or revision.
+   that one up. It says so if the disc is of another game, or a release not
+   tried by the project.
 4. Wait for that game's first build: a few minutes (up to 15 on a slower
    PC). One game builds at a time. Your game files never leave your PC.
 5. Click the game's Play. The window hides while the game runs. "Add a

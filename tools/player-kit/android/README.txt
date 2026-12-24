@@ -8,7 +8,8 @@ been tested on a real device.
 
 You need your own disc of each game: GMBE8P (Super Monkey Ball, USA), GM2E8P
 (Super Monkey Ball 2, USA), GFZE01 (F-Zero GX, USA) or GFZJ8P (F-Zero AX,
-Japan). Another region or revision can't be built.
+Japan). Another region or revision is not tried by the project: it may build
+and it may run, or the build stops and lists what it didn't find.
 
 START HERE: THE APK (NO PC NEEDED)
 Each release has AV-Flipper--QilinRecomp-<version>-android.apk. It builds
@@ -22,8 +23,10 @@ doesn't start with clearly too little.
    conflicts with the one installed, that one has another signature (a test
    build's): uninstall it first. That deletes its discs, games and saves.
 2. Open AV-Flipper, tap Choose a disc image and pick your image: .iso, .gcm,
-   .ciso, .gcz, .rvz or .wia, including bzip2-compressed RVZ and WIA.
-   The app copies the image and tells which game it is.
+   .ciso, .gcz, .rvz or .wia, also in a .zip or .7z. The app copies the
+   image (a .7z is unpacked once, which needs room for both) and tells
+   which game it is. An image in several parts has to be joined first: the
+   app is given one file only.
 3. Tap that game's Build button. The screen stays on while it builds; keep
    the app open. If the build stops (the app was closed, memory or storage
    ran out), tap Build again: what is already compiled is kept.
@@ -42,7 +45,8 @@ This is an experimental Android build; physical-device testing is needed.
 
 1. Download the release's android-setup-windows-x64.zip and extract the
    WHOLE ZIP. Open Set up AV-Flipper for Android.exe on your Windows PC.
-2. Choose your game image (.iso, .gcm, .ciso, .gcz, .rvz or .wia).
+2. Choose your game image (.iso, .gcm, .ciso, .gcz, .rvz or .wia, also in
+   a .zip or .7z).
 3. Click Create Android app. Missing tools are installed automatically:
    this first setup downloads Python, Java and the Android build tools
    from their official sources; allow time for it to finish.

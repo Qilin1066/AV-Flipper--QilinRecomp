@@ -43,6 +43,10 @@ public final class GameActivity extends SDLActivity {
         }
     };
     @Override protected void onCreate(Bundle state) {
+        // (Where a disc image in a .7z and the like is unpacked: disc/src/container.hpp. Before the game's code runs.)
+        try {
+            android.system.Os.setenv("AVF_DISC_CACHE", new java.io.File(getCacheDir(), "discs").getPath(), true);
+        } catch (android.system.ErrnoException ignored) {}
         super.onCreate(state);
         if (mBrokenLibraries || mLayout == null) return;
         boolean enabled = getIntent().getBooleanExtra(TOUCH, true);

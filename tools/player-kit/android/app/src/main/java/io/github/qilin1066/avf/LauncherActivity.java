@@ -93,6 +93,11 @@ public final class LauncherActivity extends Activity {
     static File discFile(Context c, String game) { return new File(new File(discs(c), game), "disc.iso"); }
     // An image being copied in, before it is known which game it is.
     private static File incoming(Context c) { return new File(discs(c), "disc.importing"); }
+    // It, and what unpacking it left when it was stopped.
+    private static void clearIncoming(Context c) {
+        File[] left = discs(c).listFiles((folder, name) -> name.startsWith("disc.importing"));
+        if (left != null) for (File file : left) file.delete();
+    }
     private boolean hasVulkan13() {
         for (FeatureInfo f : getPackageManager().getSystemAvailableFeatures())
             if (PackageManager.FEATURE_VULKAN_HARDWARE_VERSION.equals(f.name) && f.version >= 0x00403000) return true;
@@ -158,7 +163,7 @@ public final class LauncherActivity extends Activity {
         scroll.addView(view); setContentView(scroll);
         // A copy cut short by the app being closed or killed leaves its partial file, as large as the
         // disc image: deleted, unless this process is still copying.
-        if (!importing.get()) incoming(this).delete();
+        if (!importing.get()) clearIncoming(this);
         update();
         if (pendingMessage != null) {
             String[] m = pendingMessage;
@@ -337,6 +342,10 @@ public final class LauncherActivity extends Activity {
                         // the move kept neither whole.
                         out.getFD().sync();
                     }
+                    if (DeviceBuild.installed(app)) {
+                        progress("Unpacking the disc image…");
+                        DeviceBuild.unpack(app, temporary, stopImport);
+                    }
                     // Which game it is, as the desktop launcher tells; it then replaces that game's
                     // earlier disc only. A personal APK's disc is its own game's.
                     progress("Checking which game it is…");
@@ -358,7 +367,7 @@ public final class LauncherActivity extends Activity {
                 if (request == IMPORT) importing.set(false);
                 finished(null, null);
             } catch (Exception e) {
-                if (request == IMPORT) temporary.delete();
+                if (request == IMPORT) clearIncoming(app);
                 if (request == IMPORT) importing.set(false);
                 if (e instanceof ImportCopy.Cancelled) finished("Copy stopped", e.getMessage());
                 else finished(request == IMPORT ? "Could not use this game image" : "Could not save the log",

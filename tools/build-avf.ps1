@@ -8,7 +8,7 @@
 #
 # The disc is your own copy: Super Monkey Ball (USA, GMBE8P), Super Monkey Ball 2
 # (USA, GM2E8P), F-Zero GX (USA, GFZE01) or F-Zero AX (Japan, GFZJ8P), as an
-# image (.iso, .gcm, .ciso, .gcz, .rvz or .wia) or the folder it was extracted
+# image (.iso, .gcm, .ciso, .gcz, .rvz or .wia, also in a .zip or .7z) or the folder it was extracted
 # into (the one with sys and files). The build reads main.dol and the REL
 # modules from it. All four are in development: a game that builds may stop,
 # show errors or not start (README.md).
@@ -225,7 +225,7 @@ function Select-Disc([string]$name) {
     Add-Type -AssemblyName System.Windows.Forms
     $dialog = New-Object System.Windows.Forms.OpenFileDialog
     $dialog.Title = "Choose your $($games[$name].Title) disc image ($($games[$name].Id): .iso, .gcm, .ciso, .gcz, .rvz, .wia)"
-    $dialog.Filter = "Disc images (*.iso;*.gcm;*.ciso;*.gcz;*.rvz;*.wia)|*.iso;*.gcm;*.ciso;*.gcz;*.rvz;*.wia|All files (*.*)|*.*"
+    $dialog.Filter = "Disc images (*.iso;*.gcm;*.ciso;*.gcz;*.rvz;*.wia;*.zip;*.7z)|*.iso;*.gcm;*.ciso;*.gcz;*.rvz;*.wia;*.zip;*.7z;*.tgc;*.gz;*.xz;*.zst;*.bz2;*.001|All files (*.*)|*.*"
     if ($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { return "" }
     return $dialog.FileName
 }

@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "builds.hpp"
 #include "device_harness.hpp"
 #include "qilin/rt/file.hpp"
 #include "qilin/rt/thread.hpp"
@@ -458,6 +459,7 @@ void test_ram(const fs::path& folder) {
 }  // namespace
 
 int main() {
+    qilin::set_running_build(*qilin::region_for("GFZJ8P", 0));  // (whose addresses the replacements have)
     std::error_code ec;
     const fs::path folder = fs::temp_directory_path() / ("avf-triforce-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(folder);

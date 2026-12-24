@@ -761,7 +761,7 @@ const SdkFacts& sdk() {
     static const SdkFacts& facts = [&]() -> const SdkFacts& {
         const std::string_view id = build::current().disc_id;
         for (const SdkFacts& f : kSdks)
-            if (f.disc_id == id) return f;
+            if (f.disc_id == id && build::current().like.empty()) return f;  // (another revision's SDK may be another)
         static const SdkFacts read = sdk_of_code();
         rt::log("%s's SDK, by its code: an OSThread of %X bytes, %u error handlers, OSInit %s the drive", std::string(id).c_str(),
                 read.thread_size, read.error_handlers, read.init_starts_drive ? "starts" : "doesn't start");

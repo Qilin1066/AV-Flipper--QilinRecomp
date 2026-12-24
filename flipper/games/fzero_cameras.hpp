@@ -39,6 +39,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <span>
 #include <vector>
 
@@ -80,7 +81,7 @@ struct FZeroCameras {
         static const uint32_t place = build::at("game_PictureMode");
         const uint32_t lr = c.lr;
         qilin::rt::wrapped(place)(c);
-        if (G::layout_mode(lr)) c.r[3] = enhance::own_shape() > kNarrow + 0.01f;
+        if (G::layout_mode(build::known(lr))) c.r[3] = enhance::own_shape() > kNarrow + 0.01f;
     }
 
     // A view's shape as it is shown now: the games' shapes are 4:3 or 16:9, times 1, 1/2 (side by
@@ -101,12 +102,12 @@ struct FZeroCameras {
 
     static void set_lens(Cpu& c) {  // (field of view f1, aspect f2, near f3, far f4)
         static const uint32_t place = build::at("game_SetLens");
-        if (G::view_lens(c.lr)) widen(c);
+        if (G::view_lens(build::known(c.lr))) widen(c);
         qilin::rt::wrapped(place)(c);
     }
     static void view_frustum(Cpu& c) {  // (place r3, angles r4, field of view f1, aspect f2, across f3 and down f4)
         static const uint32_t place = build::at("game_ViewFrustum");
-        if (G::view_frustum(c.lr)) widen(c);
+        if (G::view_frustum(build::known(c.lr))) widen(c);
         qilin::rt::wrapped(place)(c);
     }
 
@@ -114,7 +115,7 @@ struct FZeroCameras {
         static const uint32_t place = build::at("game_LensTangent");
         const uint32_t lr = c.lr;
         qilin::rt::wrapped(place)(c);
-        if (const unsigned times = enhance::draw_distance(); times > 1 && G::detail(lr))
+        if (const unsigned times = enhance::draw_distance(); times > 1 && G::detail(build::known(lr)))
             c.ps0[1] = c.ps1[1] = float(c.ps0[1]) / float(times);
     }
 
@@ -144,11 +145,16 @@ struct FZeroCameras {
             {"game_WholeScreen", whole_screen, "the whole screen again (no view)"},
         };
         static std::vector<qilin::rt::Provided> at;  // (the running build's addresses)
+        if (!build::has("game_ApplyCamera")) return build::resolve_hooks(kHooks, at);  // (another region's, whose cameras weren't found: none)
+        static std::vector<mtxtag::Site> models(std::begin(G::kModels), std::end(G::kModels));
+        static std::vector<uint32_t> sprites(std::begin(G::kSprites), std::end(G::kSprites));
+        for (mtxtag::Site& s : models) s.lr = build::here(s.lr);
+        for (uint32_t& s : sprites) s = build::here(s);
         hud::set_flat_cameras(true);
         hud::set_panes(true);
         hud::set_keeps_pictures(true);
-        mtxtag::set_sites(G::kModels);
-        interp::set_sprites(G::kSprites);
+        mtxtag::set_sites(models);
+        interp::set_sprites(sprites);
         interp::set_scene_depth(4000.0f);  // units: machines move some tens a frame, where the far plane is 90000
         return build::resolve_hooks(kHooks, at);
     }

@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "build.hpp"
+#include "region.hpp"
 #include "dol.hpp"
 #include "../games/game.hpp"
 #include "qilin/disc/disc.hpp"
@@ -88,6 +89,7 @@ void write_boot_info(std::span<const uint8_t> header, std::span<const uint8_t> b
 }
 
 std::optional<qilin::disc::Disc> g_disc;
+std::atomic<int> g_unpacking{-1};
 
 // The image as first read, or why it can't be. The thread shares it, so one still waiting for a
 // drive when the player closes the window touches nothing that has gone.
@@ -100,7 +102,13 @@ struct Opened {
 
     void run() {
         try {
-            auto found = qilin::disc::Disc::open(path);
+            qilin::disc::OpenOptions options;
+            options.progress = [](uint64_t bytes, uint64_t all) {
+                const int percent = all ? static_cast<int>(bytes * 100 / all) : -1;
+                if (percent / 10 != g_unpacking.exchange(percent) / 10 && percent >= 0) rt::log("the disc image is unpacked from its archive: %d%%", percent);
+            };
+            auto found = qilin::disc::Disc::open(path, options);
+            g_unpacking = -1;
             if (!found) {
                 disc_error = found.error();
             } else {
@@ -134,6 +142,8 @@ std::shared_ptr<Opened> open_disc(const std::filesystem::path& path, const std::
 
 }  // namespace
 
+int unpacking_percent() { return g_unpacking; }
+
 const qilin::disc::Disc& game_disc() {
     if (!g_disc) rt::fatal(nullptr, "the disc is read before it's opened");
     return *g_disc;
@@ -146,29 +156,39 @@ void load_game(const std::filesystem::path& path, const std::function<void()>& w
     const qilin::disc::Header& header = g_disc->header();
     // This program holds one game's code (game.hpp): its disc, and no other.
     const Game& g = game();
-    const qilin::Build* expected = qilin::region_for(g.disc_id, 0);
+    // The build it was lifted from: the one the port knows, or another region's or revision's, whose
+    // description the program carries (region.hpp).
+    std::string report, problem;
+    const qilin::Build* const found = qilin::added_region(report, problem);
+    if (!problem.empty()) rt::fatal(nullptr, "the description this program carries of its disc can't be read: %s. Build it again", problem.c_str());
+    const qilin::Build* expected = found ? found : qilin::region_for(g.disc_id, 0);
     if (!expected) rt::fatal(nullptr, "%s's build, %s, isn't described", g.title, g.disc_id);
     if (header.game_id != expected->disc_id || header.revision != expected->revision) {
         const qilin::Build* other = qilin::region_for(header.game_id, header.revision);
         rt::fatal(nullptr, "%s is %s%s%s%s revision %u, and this program is %s, disc %s revision %u: start it with that disc",
                   qilin::utf8_path(path).c_str(), other ? std::string(other->title).c_str() : "", other ? " (" : "disc ",
-                  header.game_id.c_str(), other ? ")" : "", header.revision, std::string(expected->title).c_str(), g.disc_id,
-                  expected->revision);
+                  header.game_id.c_str(), other ? ")" : "", header.revision, std::string(expected->title).c_str(),
+                  std::string(expected->disc_id).c_str(), expected->revision);
     }
     if (!opened->dol_error.empty()) rt::fatal(nullptr, "%s", opened->dol_error.c_str());
     auto dol = qilin::Dol::parse(opened->dol);
     if (!dol) rt::fatal(nullptr, "%s: main.dol: %s", qilin::utf8_path(path).c_str(), dol.error().c_str());
     // main.dol chooses the description, by its SHA-256, never the disc ID alone.
-    if (qilin::build_for(*dol) != expected)
+    if (dol->sha256 != expected->sha256)
         rt::fatal(nullptr, "%s: main.dol isn't the supported build's (%s, %s revision %u): SHA-256 %s. "
                   "The disc says it is that game, so the image was changed (a patch, mod or translation) or badly dumped: "
                   "use an unmodified image",
-                  qilin::utf8_path(path).c_str(), std::string(expected->title).c_str(), g.disc_id, expected->revision,
-                  dol->sha256.c_str());
+                  qilin::utf8_path(path).c_str(), std::string(expected->title).c_str(), std::string(expected->disc_id).c_str(),
+                  expected->revision, dol->sha256.c_str());
     if (const std::string missing = expected->missing_module(); !missing.empty()) rt::fatal(nullptr, "%s", missing.c_str());
     if (dol->sha256 != qilin::gen::kDolSha256)
         rt::fatal(nullptr, "%s: main.dol (SHA-256 %s) differs from the one used to build this executable. Rebuild with this disc.",
                   qilin::utf8_path(path).c_str(), dol->sha256.c_str());
+    if (found) {
+        rt::log("%s (%s revision %u) hasn't been tried by the project: this program was made for it by its likeness to %s", std::string(found->title).c_str(),
+                std::string(found->disc_id).c_str(), found->revision, std::string(found->like).c_str());
+        rt::log("to send to the project if something is wrong: %s", report.c_str());
+    }
     qilin::set_running_build(*expected);
     // The image covers every section and the BSS; bytes outside the sections are zero.
     std::memcpy(rt::guest_ptr(dol->base()), dol->image().data(), dol->image().size());

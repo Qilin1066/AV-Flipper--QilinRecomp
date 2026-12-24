@@ -5,6 +5,7 @@
 #include <array>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -28,25 +29,11 @@ uint32_t le32(const uint8_t* p) { return uint32_t{le16(p)} | uint32_t{le16(p + 2
 uint64_t le64(const uint8_t* p) { return uint64_t{le32(p)} | uint64_t{le32(p + 4)} << 32; }
 std::unexpected<std::string> fail(std::string message) { return std::unexpected(std::move(message)); }
 
-bool disc_name(std::string_view name) {
-    if (name.empty() || name.back() == '/' || name.starts_with("__MACOSX/")) return false;
-    const size_t slash = name.find_last_of("/\\");
-    const std::string_view leaf = slash == name.npos ? name : name.substr(slash + 1);
-    const size_t dot = leaf.rfind('.');
-    if (dot == leaf.npos || dot == 0) return false;  // (".iso" or macOS's "._x.iso" companions aren't images)
-    if (leaf.starts_with("._")) return false;
-    std::string extension(leaf.substr(dot + 1));
-    for (char& c : extension)
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-    static constexpr std::string_view kDiscs[] = {"iso", "gcm", "ciso", "gcz", "wia", "rvz"};
-    return std::ranges::find(kDiscs, extension) != std::end(kDiscs);
-}
-// A name for a message: control characters and bytes outside ASCII as '?' (the archive needn't say its encoding).
-std::string plain(std::string_view text) {
-    std::string out(text);
-    for (char& c : out)
-        if (c < 0x20 || c > 0x7E) c = '?';
-    return out;
+// (.zip's compression methods; 0 stored and 8 deflated are read in place.)
+constexpr uint16_t kDeflate64 = 9, kZipBzip2 = 12, kZipLzma = 14, kOldZstd = 20, kZipZstd = 93, kZipXz = 95;
+bool readable(uint16_t method) {
+    return method == 0 || method == MZ_DEFLATED || method == kDeflate64 || method == kZipBzip2 || method == kZipLzma || method == kOldZstd ||
+           method == kZipZstd || method == kZipXz;
 }
 
 struct Found {
@@ -54,6 +41,7 @@ struct Found {
     uint16_t flags = 0, method = 0;
     uint32_t crc = 0;
     uint64_t packed = 0, unpacked = 0, header = 0;
+    uint32_t disk = 0;  // the part `header` counts from
 };
 
 // A deflate decoder somewhere in the file: `window` holds the last 32 KB unpacked, `at` bytes are
@@ -78,8 +66,11 @@ bool is_zip(std::span<const uint8_t> b) {
     return b.size() >= 4 && (le32(b.data()) == kLocalHeader || le32(b.data()) == kEnd);  // (kEnd: an empty one)
 }
 
+bool is_gzip(std::span<const uint8_t> b) { return b.size() >= 3 && b[0] == 0x1F && b[1] == 0x8B && b[2] == 8; }
+
 struct ZipMember::Impl {
     ReadFn file;
+    std::string archive = ".zip";
     Found entry;
     uint64_t data = 0;  // where the member's bytes start in the archive
 
@@ -93,9 +84,11 @@ struct ZipMember::Impl {
     std::string damaged;  // why nothing more can be read
 
     std::unexpected<std::string> broken(const std::string& why) {
-        damaged = plain(entry.name) + " in this .zip " + why + ": unpack or download it again";
+        damaged = plain_name(entry.name) + " in this " + archive + " " + why + ": unpack or download it again";
         return fail(damaged);
     }
+
+    std::unexpected<std::string> unreadable() const { return fail("the " + archive + " can't be read (is the drive it is on still there?)"); }
 
     // Decode on until `cursor` has gone past its place, by 1 to 32768 bytes.
     Result<void> step(Cursor& cursor) {
@@ -107,7 +100,7 @@ struct ZipMember::Impl {
                 cursor.input_at = s.next;
                 if (!file(data + s.next, cursor.input)) {
                     cursor.input.clear();
-                    return fail("the .zip can't be read (is the drive it is on still there?)");
+                    return unreadable();
                 }
                 have = cursor.input_at + cursor.input.size();
             }
@@ -137,10 +130,10 @@ struct ZipMember::Impl {
     }
 
     Result<void> read(uint64_t offset, std::span<uint8_t> out) {
-        if (offset > entry.unpacked || out.size() > entry.unpacked - offset) return fail("a read past the end of " + plain(entry.name) + " in the .zip");
+        if (offset > entry.unpacked || out.size() > entry.unpacked - offset) return fail("a read past the end of " + plain_name(entry.name) + " in the " + archive);
         if (out.empty()) return {};
         if (entry.method == 0) {
-            if (!file(data + offset, out)) return fail("the .zip can't be read (is the drive it is on still there?)");
+            if (!file(data + offset, out)) return unreadable();
             return {};
         }
         const std::lock_guard lock(mutex);
@@ -182,12 +175,20 @@ struct ZipMember::Impl {
 
 namespace {
 
+// Where in the parts, one after another, `offset` of part `disk` is.
+std::optional<uint64_t> place(std::span<const uint64_t> parts, uint32_t disk, uint64_t offset) {
+    if (parts.empty() && disk == 0) return offset;
+    if (disk >= parts.size() || offset > (1ull << 62)) return std::nullopt;
+    return parts[disk] + offset;
+}
+
 // The archive's directory: where it is and how many entries, from the record at the archive's end.
 struct Directory {
     uint64_t offset = 0, size = 0, count = 0;
 };
-Result<Directory> find_directory(const ReadFn& read, uint64_t file_size) {
+Result<Directory> find_directory(const ReadFn& read, uint64_t file_size, std::span<const uint64_t> parts) {
     constexpr size_t kEndSize = 22;
+    const std::string several = "a .zip in several parts: choose its last part (the .zip) with all the others (.z01, .z02, ...) beside it";
     const std::string cut = "a .zip without its directory (cut short by an unfinished download or copy?)";
     if (file_size < kEndSize) return fail(cut);
     std::vector<uint8_t> tail(static_cast<size_t>(std::min<uint64_t>(file_size, kEndSize + 0xFFFF)));
@@ -197,19 +198,23 @@ Result<Directory> find_directory(const ReadFn& read, uint64_t file_size) {
         const uint8_t* e = tail.data() + at;
         if (le32(e) != kEnd || at + kEndSize + le16(e + 20) > tail.size()) continue;
         Directory d{le32(e + 16), le32(e + 12), le16(e + 10)};
-        const uint16_t disk = le16(e + 4), directory_disk = le16(e + 6);
+        const uint16_t disk = le16(e + 4);
+        uint32_t directory_disk = le16(e + 6);
         uint64_t limit = tail_at + at;
         if (d.offset == 0xFFFFFFFFu || d.size == 0xFFFFFFFFu || d.count == 0xFFFF || disk == 0xFFFF) {  // ZIP64
             uint8_t locator[20], end64[56];
             if (limit < sizeof locator || !read(limit - sizeof locator, locator) || le32(locator) != kEnd64Locator) return fail(cut);
-            const uint64_t where = le64(locator + 8);
+            const auto at64 = place(parts, le32(locator + 4), le64(locator + 8));
+            if (!at64) return fail(several);
+            const uint64_t where = *at64;
             if (where > limit || limit - where < sizeof end64 || !read(where, end64) || le32(end64) != kEnd64) return fail(cut);
-            if (le32(end64 + 16) != le32(end64 + 20)) return fail("a .zip in several parts: join and unpack it first");
+            directory_disk = le32(end64 + 20);
             d = {le64(end64 + 48), le64(end64 + 40), le64(end64 + 32)};
             limit = where;
-        } else if (disk != directory_disk || disk != 0) {
-            return fail("a .zip in several parts: join and unpack it first");
         }
+        const auto start = place(parts, directory_disk, d.offset);
+        if (!start || (parts.empty() && disk != 0 && disk != 0xFFFF)) return fail(several);
+        d.offset = *start;
         if (d.offset > limit || d.size > limit - d.offset || d.size > kMaxDirectory) return fail(cut);
         return d;
     }
@@ -218,12 +223,13 @@ Result<Directory> find_directory(const ReadFn& read, uint64_t file_size) {
 
 }  // namespace
 
-Result<ZipMember> ZipMember::open_disc(ReadFn read, uint64_t file_size) {
-    const auto where = find_directory(read, file_size);
+Result<ZipMember> ZipMember::open_disc(ReadFn read, uint64_t file_size, std::span<const uint64_t> parts) {
+    const auto where = find_directory(read, file_size, parts);
     if (!where) return fail(where.error());
     std::vector<uint8_t> directory(static_cast<size_t>(where->size));
     if (!directory.empty() && !read(where->offset, directory)) return fail("the .zip can't be read");
     std::vector<Found> found;
+    std::vector<ArchiveFile> files;
     size_t at = 0;
     for (uint64_t i = 0; i < where->count; ++i) {
         constexpr size_t kFixed = 46;
@@ -236,6 +242,7 @@ Result<ZipMember> ZipMember::open_disc(ReadFn read, uint64_t file_size) {
         f.name.assign(reinterpret_cast<const char*>(e + kFixed), name);
         f.flags = le16(e + 8), f.method = le16(e + 10), f.crc = le32(e + 16);
         f.packed = le32(e + 20), f.unpacked = le32(e + 24), f.header = le32(e + 42);
+        f.disk = le16(e + 34);
         // ZIP64: the fields that don't fit, in this order, in the extra field of kind 1.
         for (size_t x = 0; x + 4 <= extra;) {
             const uint8_t* field = e + kFixed + name + x;
@@ -249,24 +256,27 @@ Result<ZipMember> ZipMember::open_disc(ReadFn read, uint64_t file_size) {
                         *value = le64(field + 4 + used);
                         used += 8;
                     }
+                if (f.disk == 0xFFFF && used + 4 <= size) f.disk = le32(field + 4 + used);
             }
             x += 4 + size;
         }
         at += kFixed + name + extra + comment;
-        if (disc_name(f.name)) found.push_back(std::move(f));
+        files.push_back({f.name, f.unpacked});
+        found.push_back(std::move(f));
     }
-    if (found.empty()) return fail("a .zip with no disc image in it (.iso, .gcm, .ciso, .gcz, .wia or .rvz)");
-    if (found.size() > 1)
-        return fail("a .zip with " + std::to_string(found.size()) + " disc images in it (" + plain(found[0].name) + ", " + plain(found[1].name) +
-                    (found.size() > 2 ? ", ..." : "") + "): unpack the one you want");
-    Found& f = found.front();
-    const std::string name = plain(f.name);
+    const auto which = pick_disc("a .zip", files);
+    if (!which) return fail(which.error());
+    Found& f = found[*which];
+    const std::string name = plain_name(f.name);
     if (f.flags & 1) return fail("a .zip whose " + name + " is encrypted with a password: unpack it first");
-    if (f.method != 0 && f.method != MZ_DEFLATED)
+    if (!readable(f.method))
         return fail("a .zip whose " + name + " is packed with a method not read here (" + std::to_string(f.method) + "): unpack it first");
     if (f.method == 0 && f.packed != f.unpacked) return fail("a .zip whose directory is damaged");
     uint8_t local[30];
     const std::string cut = "a .zip whose " + name + " lies outside the archive (is it cut short?)";
+    const auto header = place(parts, f.disk, f.header);
+    if (!header) return fail(cut);
+    f.header = *header;
     if (f.header > file_size || file_size - f.header < sizeof local) return fail(cut);
     if (!read(f.header, local)) return fail("the .zip can't be read");
     if (le32(local) != kLocalHeader) return fail("a .zip whose directory is damaged");
@@ -285,8 +295,55 @@ ZipMember::ZipMember(ZipMember&&) noexcept = default;
 ZipMember& ZipMember::operator=(ZipMember&&) noexcept = default;
 ZipMember::~ZipMember() = default;
 const std::string& ZipMember::name() const { return impl_->entry.name; }
+bool ZipMember::in_place() const { return impl_->entry.method == 0 || impl_->entry.method == MZ_DEFLATED; }
 uint64_t ZipMember::size() const { return impl_->entry.unpacked; }
 uint32_t ZipMember::crc32() const { return impl_->entry.crc; }
 Result<void> ZipMember::read(uint64_t offset, std::span<uint8_t> out) const { return impl_->read(offset, out); }
+
+Result<UnpackerRef> ZipMember::unpacker() const {
+    const Found& f = impl_->entry;
+    Packed in{impl_->file, impl_->data, f.packed};
+    auto made = [&]() -> Result<UnpackerRef> {
+        switch (f.method) {
+        case 0: return stored(std::move(in));
+        case kZipBzip2: return unpack_bzip2(std::move(in));
+        case kZipLzma: return unpack_zip_lzma(std::move(in), f.unpacked);
+        case kOldZstd: case kZipZstd: return unpack_zstd(std::move(in));
+        case kZipXz: {
+            auto xz = open_xz(in.read, in.at, in.size);
+            if (!xz) return fail(xz.error());
+            return std::move(xz->unpacker);
+        }
+        default: return unpack_deflate(std::move(in), f.method == kDeflate64);
+        }
+    }();
+    if (!made) return made;
+    return exactly(std::move(*made), 0, f.unpacked, f.crc);
+}
+
+// RFC 1952: ten bytes, the optional fields its flags name, the deflated file, its CRC-32 and size.
+Result<ZipMember> ZipMember::open_gzip(ReadFn read, uint64_t file_size, std::string name) {
+    const std::string cut = "a .gz cut short (an unfinished download or copy?)";
+    if (file_size < 20) return fail(cut);
+    std::vector<uint8_t> head(static_cast<size_t>(std::min<uint64_t>(file_size - 8, 128 * 1024)));  // (the fields are 64 KB at most, and a name)
+    uint8_t tail[8];
+    if (!read(0, head) || !read(file_size - 8, tail)) return fail("the .gz can't be read");
+    const uint8_t flags = head[3];
+    size_t at = 10;
+    if (flags & 4) at += at + 2 <= head.size() ? size_t{2} + le16(&head[at]) : head.size();
+    for (const uint8_t field : {uint8_t{8}, uint8_t{16}})  // the file's name, a comment: each ends with a zero
+        if (flags & field) {
+            while (at < head.size() && head[at]) ++at;
+            ++at;
+        }
+    if (flags & 2) at += 2;
+    if (at >= head.size()) return fail(cut);
+    auto impl = std::make_unique<Impl>();
+    impl->file = std::move(read);
+    impl->archive = ".gz";
+    impl->entry = {std::move(name), 0, MZ_DEFLATED, le32(tail), file_size - 8 - at, le32(tail + 4), 0};
+    impl->data = at;
+    return ZipMember(std::move(impl));
+}
 
 }  // namespace qilin::compressed

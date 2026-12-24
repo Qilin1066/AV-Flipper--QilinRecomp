@@ -12,6 +12,9 @@ Nothing has been released. All four games run and play in scripted tests on Wind
 
 ### Added
 
+- European and Japanese versions and other revisions of the four games are no longer refused: the build describes such a disc by its likeness to the known one, or stops and lists what it didn't find. **Not tried by the project**, which has none of these discs.
+- Many more kinds of disc file: `.7z`, `.gz`, `.xz`, `.zst` and `.bz2` archives, every common way of packing a `.zip`, images and archives in parts, NKit's first format, and `.tgc`. A file is told by its contents, not its name. RAR, CHD and other files that can't be used are named, with what to do.
+- `qilin-disc unpack` and `qilin-disc unpacked`: the image in an archive, and the list of what was unpacked (`--delete` removes it).
 - The Android app compiles several files at once, as many as the phone's cores and free memory allow, and says once what a disc it can't use is.
 - The Android APK is always signed, so that it installs: with the release key, or as a test build with the building computer's own.
 - A wide picture and pictures between frames for all four games. The F-Zero games' own 16:9 picture is used from 16:9 on.

@@ -47,6 +47,7 @@ struct Cameras {
     // Whether a stage, and not a menu, is there to be tilted (before the game's own module is linked: nothing).
     static bool stage() {
         constexpr uint32_t kMenus = 1;
+        if (!build::has("game_Mode")) return false;  // (another region's, where it wasn't found)
         static const build::Data place("game_Mode");
         return place.linked() && mode() != kMenus && !choosing();
     }

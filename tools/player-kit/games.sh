@@ -16,7 +16,7 @@ DISPLAY_TITLE="AV-Flipper (Super Monkey Ball 1 and 2, F-Zero GX and AX)"
 PACKAGE="AV-Flipper--QilinRecomp"
 GAMES="supermonkeyball supermonkeyball2 fzerogx fzeroax"
 BOOT="main.dol"
-DISC_EXTENSIONS="iso;gcm;ciso;gcz;rvz;wia"
+DISC_EXTENSIONS="iso;gcm;ciso;gcz;rvz;wia;zip;7z;tgc;gz;xz;zst;bz2;001"
 
 # One game's details: game_details <game> sets
 #   GAME_TITLE   the game's own title
@@ -106,7 +106,7 @@ d
 # launcher's defaults too, so the files say the whole story.
 #
 # A disc is an image (read by the kit's own tools: .rvz, .wia, .gcz and .ciso
-# too, so no other program is needed) or the folder it was extracted into. Each
+# too, and one in an archive or in parts, so no other program is needed) or the folder it was extracted into. Each
 # game's steps: qilin-disc copies main.dol out of the disc, qilin lift lifts it
 # and every REL module on the disc (--rel-disc) with its build's plan (--plans),
 # and qilin-dsp lifts the DSP microcode in main.dol. The game reads everything
@@ -129,7 +129,7 @@ write_game_txt() {
         printf 'boot=%s\n' "$BOOT"
         printf 'package=%s\nrepo=%s\nrelease_tag_prefix=v\nrelease_asset_prefix=%s-\n' "$PACKAGE" "$REPO" "$PACKAGE"
         printf 'input=either\ninput_extensions=%s\ninput_inside=sys/main.dol\ninput_noun=disc\n' "$DISC_EXTENSIONS"
-        printf 'input_hint=Choose your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia), or the folder you extracted the disc into (the one holding sys and files). It is read by this download on this computer; nothing is uploaded.\n'
+        printf 'input_hint=Choose your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia, also in a .zip or .7z), or the folder you extracted the disc into (the one holding sys and files). It is read by this download on this computer; nothing is uploaded.\n'
         printf 'identify={qilin} identify {input} --json --build {game:build}\n'
         printf 'compile_memory_mb=900\nbuild_space_mb=1024\ncache_mb=2048\nrun_args={input}\n'
         printf 'compiler=%s\n' "$3"

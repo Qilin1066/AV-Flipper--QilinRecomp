@@ -272,6 +272,26 @@ final class DeviceBuild {
         return DeviceRecipe.gameOf(context, root(context), disc, cancel);
     }
 
+    // A disc image in an archive that can't be read in place (.7z, .xz, ...) is unpacked once, here:
+    // `disc` is then the image itself. Any other stays as it is. The player's Cancel stops it.
+    static void unpack(Context context, File disc, java.util.concurrent.atomic.AtomicBoolean cancel)
+            throws IOException, InterruptedException {
+        File image = new File(disc.getPath() + ".image");
+        Path said = root(context).resolve("unpack.txt");
+        try {
+            Files.deleteIfExists(image.toPath());
+            int code = start(context, root(context), "Unpacking",
+                List.of(tool(context, "qilin_disc").getPath(), "unpack", disc.getPath(), image.getPath()), said.toFile(), cancel);
+            if (cancel.get()) throw new ImportCopy.Cancelled();
+            String text = new String(Files.readAllBytes(said), StandardCharsets.UTF_8);
+            appendLog(context, text);
+            if (code == 0) Files.move(image.toPath(), disc.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            else if (code != 3) throw new IOException(DiscCheck.unpackProblem(text, disc.getPath(), code));  // (3: it needs none)
+        } finally {
+            Files.deleteIfExists(said);
+        }
+    }
+
     interface LockedOperation {
         void run() throws IOException, InterruptedException;
     }

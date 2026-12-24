@@ -4,13 +4,12 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
-#include <memory>
 #include <optional>
 #include <utility>
 
 #include "compressed_disc.hpp"
+#include "container.hpp"
 #include "file.hpp"
-#include "zip_member.hpp"
 
 namespace qilin::disc {
 
@@ -54,18 +53,8 @@ struct Crc32 {
     uint32_t get() const { return ~value; }
 };
 
-// The image file: the host's, or the one inside a .zip.
-struct Container {
-    std::optional<File> file;
-    std::optional<compressed::ZipMember> member;
-    uint64_t size() const { return member ? member->size() : file->size(); }
-    Result<void> read(uint64_t offset, std::span<uint8_t> out) const {
-        return member ? member->read(offset, out) : file->read_at(offset, out);
-    }
-};
-
 struct Checker {
-    const Container& image;
+    const ImageFile& image;
     const Progress& progress;
     ImageCheck& result;
     uint64_t done = 0, total = 0;
@@ -75,25 +64,23 @@ struct Checker {
         if (progress) progress(std::min(done, total), total);
     }
 
-    // The .zip's CRC-32 of what it holds. (A deflated member checks its own as it is read to its end.)
-    void zip() {
-        Crc32 crc;
+    // The whole image file's CRC-32; nothing if it can't all be read (which is said).
+    std::optional<uint32_t> crc() {
+        Crc32 sum;
         std::vector<uint8_t> buffer(kStep);
         const uint64_t size = image.size();
         for (uint64_t at = 0; at < size;) {
             const auto part = std::span(buffer).first(static_cast<size_t>(std::min<uint64_t>(kStep, size - at)));
-            if (auto r = image.read(at, part); !r) {
+            if (auto r = image.read_at(at, part); !r) {
                 result.problems.push_back(r.error());
                 advance(size - at);
-                return;
+                return std::nullopt;
             }
-            crc.add(part);
+            sum.add(part);
             at += part.size();
             advance(part.size());
         }
-        if (crc.get() != image.member->crc32())
-            result.problems.push_back("the image inside the .zip isn't the one that was put in it (its CRC-32 doesn't match)");
-        else result.checked.push_back("the .zip's CRC-32 of the image matches");
+        return sum.get();
     }
 
     // GCZ: 32 bytes of header, a pointer per block, an Adler-32 per block of its stored bytes, the blocks.
@@ -103,7 +90,7 @@ struct Checker {
         const uint32_t block_size = le32(header + 24), count = le32(header + 28);
         // (Disc::open has checked these against the file's size, and each block's place.)
         std::vector<uint8_t> tables(size_t{count} * 12), block;
-        if (auto r = image.read(32, tables); !r) {
+        if (auto r = image.read_at(32, tables); !r) {
             result.problems.push_back(r.error());
             return;
         }
@@ -116,7 +103,7 @@ struct Checker {
             bool right = end >= start && end - start <= 2 * uint64_t{block_size} + 1024;
             if (right) {
                 block.resize(static_cast<size_t>(end - start));
-                right = image.read(data + start, block) && adler32(block) == le32(&tables[size_t{count} * 8 + size_t{i} * 4]);
+                right = image.read_at(data + start, block) && adler32(block) == le32(&tables[size_t{count} * 8 + size_t{i} * 4]);
                 advance(block.size());
             }
             if (!right && !wrong++) first = i;
@@ -144,7 +131,7 @@ struct Checker {
                                       (image.size() < whole ? "cut short (an unfinished copy or download?)" : "longer than it should be"));
         }
         std::vector<uint8_t> disc(std::min<uint32_t>(be32(header + 0xC), 0x1000));  // (at least 0xD5: Disc::open)
-        if (auto r = image.read(0x48, disc); !r) {
+        if (auto r = image.read_at(0x48, disc); !r) {
             result.problems.push_back(r.error());
             return;
         }
@@ -160,7 +147,7 @@ struct Checker {
     std::optional<std::vector<uint8_t>> purged_at(uint64_t offset, uint64_t stored) const {
         if (stored < 20 || offset > image.size() || stored > image.size() - offset) return std::nullopt;
         std::vector<uint8_t> bytes(static_cast<size_t>(stored));
-        if (!image.read(offset, bytes)) return std::nullopt;
+        if (!image.read_at(offset, bytes)) return std::nullopt;
         const auto is = sha1(std::span(bytes).first(bytes.size() - 20));
         if (!std::equal(is.begin(), is.end(), bytes.end() - 20)) return std::nullopt;
         bytes.resize(bytes.size() - 20);
@@ -299,39 +286,51 @@ Result<ImageCheck> check_image(const std::filesystem::path& path, const Progress
     const auto disc = Disc::open(path);
     if (!disc) return fail(disc.error());
     ImageCheck result;
-    Container image;
-    Checker check{image, progress, result, 0, disc->size()};
     if (disc->format() == Format::folder) {
         result.unproved.push_back("an extracted folder has no checksums: its files are all there and have the right sizes, but could still be changed");
+        struct None final : ImageFile {
+            uint64_t size() const override { return 0; }
+            Result<void> read_at(uint64_t, std::span<uint8_t>) const override { return fail("a folder"); }
+        } none;
+        Checker check{none, progress, result, 0, disc->size()};
         check.contents(*disc);
         return result;
     }
 
-    auto file = File::open(path);
-    if (!file) return fail(file.error());
+    const auto container = open_container(path);
+    if (!container) return fail(container.error());
+    const ImageFile& image = *container->file;
+    Checker check{image, progress, result, 0, disc->size()};
     uint8_t header[0x48] = {};
-    if (auto r = file->read_at(0, std::span(header, 4)); !r) return fail(r.error());
-    if (compressed::is_zip(std::span(header, 4))) {
-        const auto archive = std::make_shared<const File>(std::move(*file));
-        auto member = compressed::ZipMember::open_disc(
-            [archive](uint64_t offset, std::span<uint8_t> out) { return archive->read_at(offset, out).has_value(); }, archive->size());
-        if (!member) return fail(show(path) + ": " + member.error());
-        image.member.emplace(std::move(*member));
-    } else {
-        image.file.emplace(std::move(*file));
-    }
-    if (auto r = image.read(0, std::span(header, static_cast<size_t>(std::min<uint64_t>(sizeof header, image.size())))); !r) return fail(r.error());
+    if (auto r = image.read_at(0, std::span(header, static_cast<size_t>(std::min<uint64_t>(sizeof header, image.size())))); !r) return fail(r.error());
 
     const bool gcz = disc->format() == Format::gcz, wia = disc->format() == Format::wia || disc->format() == Format::rvz;
-    if (image.member) check.total += image.size();
+    // NKit gives its whole image file the CRC-32 of the disc it was made from, and that is in its header.
+    // (Of one packed again by another program it isn't: not a sign of damage there.)
+    const bool nkit = disc->nkit() && (gcz || disc->format() == Format::iso);
+    if (container->crc || nkit) check.total += image.size();
     if (gcz) check.total += le64(header + 8);
     uint8_t method[4] = {};  // (wia_disc_t's second word)
-    if (wia && image.read(0x4C, method) && be32(method) == kPurge) check.total += image.size();
-    if (image.member) check.zip();
+    if (wia && image.read_at(0x4C, method) && be32(method) == kPurge) check.total += image.size();
+    bool proved = container->checked;
+    if (container->parts > 1) result.checked.push_back("the image's " + num(container->parts) + " parts are there");
+    if (container->checked) result.checked.push_back("the " + container->kind + "'s checksum of the image matched when it was unpacked");
+    if (container->crc || nkit) {
+        const auto crc = check.crc();
+        if (crc && container->crc) {
+            if (*crc != *container->crc) result.problems.push_back("the image inside the " + container->kind + " isn't the one that was put in it (its CRC-32 doesn't match)");
+            else result.checked.push_back("the " + container->kind + "'s CRC-32 of the image matches"), proved = true;
+        }
+        if (crc && nkit) {
+            if (*crc == be32(&disc->boot_bin()[0x208])) result.checked.push_back("the image file's CRC-32 is the one NKit gave it"), proved = true;
+            else if (!gcz && !proved) result.problems.push_back("the image file isn't as NKit made it (its CRC-32 doesn't match)");
+        }
+    }
     if (gcz) check.gcz(header), check.end_left_out(le64(header + 16));
     else if (wia) check.wia(*disc, header), check.end_left_out(be64(header + 0x24));
-    else if (disc->format() == Format::iso) check.end_left_out(image.size());
-    if (!gcz && !wia && !image.member)
+    else if (disc->format() == Format::iso && !disc->nkit()) check.end_left_out(image.size());
+    if (disc->nkit()) result.checked.push_back("an NKit image: the padding between the files is left out, which no game reads");
+    if (!gcz && !wia && !proved && result.problems.empty())
         result.unproved.push_back("this kind of image has no checksums: a byte changed in it can't be noticed");
     check.contents(*disc);
     return result;

@@ -16,7 +16,7 @@ You need your own copy of each game, in this release:
 
 $list
 
-Another region or revision is recognised but can't be built. A disc can be an image (.iso, .gcm, .ciso, .gcz, .rvz or .wia) or the folder you extracted it into (the one holding sys and files). The download reads all of them itself: no other program is needed, and nothing is uploaded. The launcher lists the four games: choose a game's disc, or drag any of them onto the window, and it builds that game from it on your computer. Each game keeps its own build, settings and saves. No game data is in the downloads.
+Another region or revision is not tried by the project: it may build and it may run, or the build stops and lists what it didn't find. A disc can be an image (.iso, .gcm, .ciso, .gcz, .rvz or .wia) or the folder you extracted it into (the one holding sys and files). The download reads all of them itself: no other program is needed, and nothing is uploaded. The launcher lists the four games: choose a game's disc, or drag any of them onto the window, and it builds that game from it on your computer. Each game keeps its own build, settings and saves. No game data is in the downloads.
 
 | System | Download |
 |---|---|

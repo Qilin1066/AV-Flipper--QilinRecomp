@@ -47,6 +47,7 @@
 #include "cabinet_pad.hpp"
 #include "triforce/triforce.hpp"
 #include "../games/blend_states.hpp"
+#include "region.hpp"
 #include "../games/game.hpp"
 #include "qilin/host/later.hpp"
 #include "enhance.hpp"
@@ -591,8 +592,11 @@ int main(int argc, char** argv) {
     avf::init_hardware();
     // A recording replayed with no disc is read with this game's places (its matrix tags name
     // them); with the disc, the build is chosen by its main.dol (load_game).
-    if (bench_dff || render_dff)
-        if (const qilin::Build* b = qilin::region_for(avf::game().disc_id, 0)) qilin::set_running_build(*b);
+    if (bench_dff || render_dff) {
+        std::string report, problem;
+        const qilin::Build* b = qilin::added_region(report, problem);
+        if (b || (b = qilin::region_for(avf::game().disc_id, 0)) != nullptr) qilin::set_running_build(*b);
+    }
     if (bench_dff) {  // then out at once: the GPU thread is waiting, and exit's destructors would wait for it
         const int code = avf::bench_recording(bench_dff, bench_times);
         std::fflush(nullptr);
@@ -725,7 +729,9 @@ int main(int argc, char** argv) {
             }
 #endif
             if (menu && menu->ok()) {
-                if (std::chrono::steady_clock::now() - began > std::chrono::seconds(2))
+                if (const int percent = avf::unpacking_percent(); percent >= 0)
+                    menu->notify(avf::text::filled("Unpacking the disc image, this once: {0}%", {std::to_string(percent)}), 500);
+                else if (std::chrono::steady_clock::now() - began > std::chrono::seconds(2))
                     menu->notify("Opening the disc image. A drive that was asleep takes a while.", 500);
                 menu->tick();
                 display->present_again();
@@ -753,12 +759,17 @@ int main(int argc, char** argv) {
     rt::provide(avf::mtxtag::replacements());   // tagged matrix loads (pictures between frames)
     rt::provide(avf::music_ring::replacements());  // the streamed music, right again after a gap
     if (avf::game().hooks) {  // the game's own (game.hpp)
-        if (avf::build::hand_described()) rt::provide(avf::game().hooks());
-        else rt::log("%s: its own code isn't described: no wider picture, and no motion control", std::string(avf::build::current().disc_id).c_str());
+        rt::provide(avf::game().hooks());  // (those of another region's build whose places were found)
+        if (!avf::build::hand_described()) rt::log("%s: its own code isn't described: no wider picture, and no motion control", std::string(avf::build::current().disc_id).c_str());
     }
     if (avf::build::current().triforce()) {  // an arcade game: its cabinet's memories, controls and card reader
         rt::provide(avf::triforce_replacements());
-        avf::triforce::start(data);
+        // (Another revision, which the project hasn't tried, keeps its cabinet's memories apart from the known one's.)
+        const qilin::Build& running = avf::build::current();
+        const std::filesystem::path cabinet = running.like.empty() ? data : data / (std::string(running.disc_id) + "-" + std::string(running.sha256.substr(0, 8)));
+        std::error_code cabinet_error;
+        std::filesystem::create_directories(cabinet, cabinet_error);  // (a folder that can't be made is said as its files are opened)
+        avf::triforce::start(cabinet);
         avf::triforce::set_input_source(avf::cabinet_inputs);
         avf::g_before_exit = [] {
             qilin::host::g_force_guard.end();
@@ -1863,7 +1874,8 @@ std::string disc_in_documents() {
             std::error_code entry_ec;
             if (name.empty() || name[0] == '.') continue;
             const bool image = it->is_regular_file(entry_ec) &&
-                               (ext == ".iso" || ext == ".gcm" || ext == ".ciso" || ext == ".gcz" || ext == ".wia" || ext == ".rvz");
+                               (ext == ".iso" || ext == ".gcm" || ext == ".ciso" || ext == ".gcz" || ext == ".wia" || ext == ".rvz" || ext == ".tgc" ||
+                                ext == ".zip" || ext == ".7z" || ext == ".gz" || ext == ".xz" || ext == ".zst" || ext == ".bz2" || ext == ".001");
             bool extracted = false;
             if (it->is_directory(entry_ec)) {
                 if (const auto boot = qilin::disc::extracted_boot_path(it->path()))

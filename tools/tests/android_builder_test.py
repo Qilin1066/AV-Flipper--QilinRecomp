@@ -264,16 +264,17 @@ class BuildTests(unittest.TestCase):
                          (self.work / "gradle/wrapper/gradle-wrapper.jar").resolve())
 
     def test_compressed_images_are_taken(self):
-        # The kit's qilin-disc and qilin, and the game, read GCZ, RVZ and WIA by their contents, as the desktop does.
-        for suffix in (".gcz", ".rvz", ".wia", ".RVZ"):
+        # The kit's qilin-disc and qilin, and the game, tell a file by its contents, whatever its name.
+        for suffix in (".gcz", ".RVZ", ".7z", ""):
             self.disc = self.root / ("compressed" + suffix); self.disc.write_bytes(b"synthetic disc")
             self.invoke()
             self.assertEqual((self.work / "FZeroGX-Android.apk").read_bytes(), b"synthetic APK")
             shutil.rmtree(build.file_path(self.work)); self.calls.clear()
 
-    def test_other_files_are_still_refused(self):
-        for name in ("game.wbfs", "game.zip", "game"):
-            self.disc = self.root / name; self.disc.write_bytes(b"synthetic")
+    def test_no_file_is_refused(self):
+        (self.root / "folder").mkdir()
+        for name in ("missing.iso", "folder"):
+            self.disc = self.root / name
             with self.assertRaises(SystemExit) as stop:
                 self.invoke()
             self.assertEqual(stop.exception.code, 2)

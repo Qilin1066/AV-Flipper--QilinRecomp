@@ -14,13 +14,16 @@ class Disc;  // qilin/disc/disc.hpp
 
 namespace avf {
 
-// Open the game's disc (an image: .iso, .gcm, .ciso, .gcz, .wia or .rvz; or an extracted folder
-// with sys/ and files/), put its main.dol (checked against the build of this
+// Open the game's disc (an image: .iso, .gcm, .ciso, .gcz, .wia or .rvz, alone, in parts or in an
+// archive; or an extracted folder with sys/ and files/), put its main.dol (checked against the build of this
 // program's game: game.hpp, builds.hpp) into MEM1, and the boot information in low memory.
 // The image is opened, and main.dol read, on a thread of their own: the drive it is on may have to
 // spin up first. `waiting`, where given, is called over and over on this thread meanwhile. Whatever
 // is wrong is said on this thread (rt::fatal), after it.
 void load_game(const std::filesystem::path& disc, const std::function<void()>& waiting = {});
+// How far the archive the disc is in has been unpacked, in percent, for `waiting`: -1 if it isn't being
+// unpacked, or how much there is isn't known.
+int unpacking_percent();
 // The disc load_game opened: everything the drive reads comes from it (dvd.cpp).
 const qilin::disc::Disc& game_disc();
 

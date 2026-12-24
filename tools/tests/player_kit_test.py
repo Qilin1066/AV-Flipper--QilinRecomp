@@ -52,7 +52,7 @@ class PlayerKit(unittest.TestCase):
         base = values(self.tmp / "game.txt")
         self.assertEqual(base["games"], "; ".join(GAMES))
         self.assertEqual(base["input"], "either")
-        self.assertEqual(base["input_extensions"], "iso;gcm;ciso;gcz;rvz;wia")
+        self.assertEqual(base["input_extensions"], "iso;gcm;ciso;gcz;rvz;wia;zip;7z;tgc;gz;xz;zst;bz2;001")
         for game, (title, build, disc, _) in GAMES.items():
             v = values(self.tmp / "games" / (game + ".txt"))
             self.assertEqual((v["game"], v["exe"], v["build"], v["product"]), (game, game + ".exe", build, disc))
