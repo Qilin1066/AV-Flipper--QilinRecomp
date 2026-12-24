@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <vector>
 
 #include "interp.hpp"
@@ -357,6 +358,61 @@ void sprites() {
     check(b.counts().paired == 1 && std::fabs(out[0].posmtx[0][3] - 1.5f) < 1e-5f, "one of another number of corners moves as its matrix does");
     interp::set_sprites({});
 }
+// A screen split in four, each player's camera a unit from the next one's and all looking one way (the
+// start of a race), 21:9: each moves from its own older place. A reflection that comes into the first player's
+// view as one goes from the last's (as many views as before) moves nobody on to the next one's camera.
+void four_views() {
+    struct Seen {
+        int player;
+        float x;
+        bool mirrored;
+    };
+    const auto frame = [](gx::Frame& f, uint64_t serial, std::initializer_list<Seen> seen) {
+        number(f, serial);
+        for (const Seen& s : seen) {
+            const auto view = uint16_t(f.views.size());
+            add_view(f);
+            gx::View& v = f.views.back();
+            v.m[3] = -s.x, v.projection[0] = 2.0f / (64.0f / 27.0f);
+            if (s.mirrored) v.m[10] = -1.0f;
+            // (The model stands at the world's origin.)
+            gx::Load l{};
+            l.tag = 0x80001000u, l.view = view;
+            std::memcpy(l.mv, v.m, sizeof l.mv);
+            gx::State st{};
+            std::memcpy(st.posmtx, l.mv, sizeof l.mv);
+            st.projection[0][0] = v.projection[0], st.projection[1][1] = v.projection[2];
+            st.projection[2][2] = v.projection[4], st.projection[2][3] = v.projection[5], st.projection[3][2] = -1.0f;
+            gx::Draw d{};
+            d.state = uint32_t(f.states.size());
+            const int x = s.player % 2 * 320, y = s.player / 2 * 224;
+            d.viewport[0] = float(x), d.viewport[1] = float(y), d.viewport[2] = 320, d.viewport[3] = 224;
+            d.scissor[0] = x, d.scissor[1] = y, d.scissor[2] = 320, d.scissor[3] = 224;
+            f.state_info.push_back(info(view, uint32_t(f.loads.size())));
+            f.loads.push_back(l), f.states.push(st), f.draws.push_back(d);
+        }
+    };
+    gx::Frame a, b, c, d;
+    frame(a, 70, {{0, 0, false}, {1, 1, false}, {2, 2, false}, {3, 3, false}});
+    frame(b, 71, {{0, 0.2f, false}, {1, 1.2f, false}, {2, 2.2f, false}, {3, 3.2f, false}});
+    interp::Blender blender;
+    check(blender.pair(a, b) && blender.counts().cuts == 0 && blender.counts().paired == 4, "four players' cameras pair");
+    auto out = blended(blender, b, 0.5f, "four views");
+    bool right = true;
+    for (size_t p = 0; p < 4; ++p) right = right && std::fabs(out[p].posmtx[0][3] + (float(p) + 0.1f)) < 1e-5f && out[p].projection[0][0] == b.views[p].projection[0];
+    check(right, "each half way from its own older place, the wide projection kept");
+
+    frame(c, 72, {{0, 0.4f, false}, {1, 1.4f, false}, {2, 2.4f, false}, {3, 3.4f, false}, {3, 3.4f, true}});
+    check(blender.pair(b, c) && blender.counts().cuts == 1 && blender.counts().paired == 4, "a reflection come into one view: the four cameras still pair");
+    out = blended(blender, c, 0.5f, "a reflection come in");
+    for (size_t p = 0; p < 4; ++p) right = right && std::fabs(out[p].posmtx[0][3] + (float(p) + 0.3f)) < 1e-5f;
+    check(right, "each half way");
+
+    frame(d, 73, {{0, 0.6f, false}, {0, 0.6f, true}, {1, 1.6f, false}, {2, 2.6f, false}, {3, 3.6f, false}});
+    blender.pair(c, d);
+    out = blended(blender, d, 0.5f, "a reflection gone and another come");
+    check(blender.counts().paired == 4 && std::fabs(out[2].posmtx[0][3] + 1.5f) < 1e-5f && std::fabs(out[3].posmtx[0][3] + 2.5f) < 1e-5f, "as many views, one player's more and another's less: the cameras between keep their own");
+}
 }  // namespace
 
 int main() {
@@ -369,6 +425,7 @@ int main() {
     turned_copies();
     rolling_balls();
     sprites();
+    four_views();
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;
 }

@@ -116,7 +116,10 @@ def main():
             "__pycache__", ".gradle", "build", "generated", "local.properties", "*.apk", "*.aab", "*.keystore", "*.jks"))
         (kit / "lib").mkdir()
         shutil.copy2(a.build / "android-kit/lib/libavf_android_kit.a", kit / "lib")
-        shutil.copytree(root / "runtime/include", kit / "include")
+        # Only what lifted code includes (kit.cmake's list): they are part of the phone's cache keys.
+        (kit / "include/qilin/rt").mkdir(parents=True)
+        for header in ("cpu", "native_memory", "system"):
+            shutil.copy2(root / f"runtime/include/qilin/rt/{header}.hpp", kit / "include/qilin/rt")
         shutil.copy2(root / "host/src/dsp_core.hpp", kit / "include")
         shutil.copy2(a.games / "game.txt", kit)
         shutil.copytree(a.games / "games", kit / "games")

@@ -362,6 +362,17 @@ void test_hud() {
         hud::set_panes(true);
         scene("whole-screen marks in a split screen", hud::Place::edges, aspect, whole_marks,
               {{0, 321, "the right view's left part"}, {1, 480, "a mark in the right side"}, {2, 320, "a question across the split"}, {3, 320, "its answer"}}, 4);
+        // Three players: the first has the upper half, whole.
+        scene("whole-screen marks with three players", hud::Place::edges, aspect,
+              [](Gx& g) {
+                  g.scissor(0, 0, 640, 239), g.quad(16, 10, 76, 40);     // 0: the first player's
+                  g.scissor(321, 241, 319, 239), g.quad(336, 250, 396, 280);  // 1: the third's
+                  g.scissor(0, 0, 640, 480);
+                  g.quad(100, 100, 220, 124);   // 2: a mark over the upper half
+                  g.quad(268, 60, 372, 84);     // 3: one in its middle
+                  g.quad(108, 300, 212, 324), g.quad(428, 330, 532, 354);  // 4, 5: one in the middle of each lower quarter
+              },
+              {{2, 0, "a mark at the upper view's left"}, {3, 320, "one in its middle"}, {4, 160, "one in the second player's view"}, {5, 480, "and in the third's"}}, 6);
         hud::set_panes(false);
         scene("whole-screen marks, no panes", hud::Place::edges, aspect, whole_marks, {{1, 640, "a mark in the right side"}}, 4);
 
@@ -458,7 +469,43 @@ void test_hud() {
         scene("a text with a wide line", hud::Place::edges, aspect, [&](Gx& g) { line(g, 38, 200), line(g, 28, 221), line(g, 6, 242); },
               {{0, 320, "the wide line's first letter"}, {37, 320, "its last"}, {38, 320, "the next line"}, {66, 320, "the short last line"}}, 72);
         scene("a wide line on its own", hud::Place::edges, aspect, [&](Gx& g) { line(g, 38, 200), line(g, 6, 300); },
-              {{0, kLeave, "its first letter"}, {38, 0, "a word far below"}}, 44);
+              {{0, 320, "its first letter"}, {37, 320, "its last"}, {38, 0, "a word far below"}}, 44);
+        // The same in one draw. And what is no text: a border of tiles from side to side, in many draws and in one, and a band.
+        scene("a wide line in one draw", hud::Place::edges, aspect,
+              [](Gx& g) { for (int i = 0; i < 15; ++i) g.quad(float(14 + 41 * i), 40, float(48 + 41 * i), 70, i == 0); },
+              {{0, 320, "the line"}}, 1);
+        scene("borders of tiles", hud::Place::edges, aspect,
+              [](Gx& g) {
+                  for (int i = 0; i < 20; ++i) g.quad(float(32 * i), 0, float(32 * i + 32), 32);
+                  for (int i = 0; i < 20; ++i) g.quad(float(32 * i), 448, float(32 * i + 32), 480, i == 0);
+                  g.quad(16, 200, 624, 230);
+              },
+              {{0, kLeave, "the first tile"}, {19, kLeave, "the last"}, {20, kLeave, "a border in one draw"}, {21, kLeave, "a band"}}, 22);
+        // A notice about the middle between two gauges: they keep their sides. Arrows on its own line go with it.
+        const auto word = [](Gx& g, float left, float right) {
+            for (int i = 0; i < 7; ++i) g.quad(left + float(i) * (right - left) / 7, 330, left + float(i + 1) * (right - left) / 7 - 4, 380);
+        };
+        scene("a notice between gauges", hud::Place::edges, aspect,
+              [&](Gx& g) { g.quad(10, 322, 86, 396), word(g, 96, 548), g.quad(556, 250, 600, 420); },
+              {{0, 0, "the gauge at the left"}, {1, 320, "the notice's first letter"}, {7, 320, "its last"}, {8, 640, "the gauge at the right"}}, 9);
+        // A small text whose first and last letters are of another height than most.
+        scene("a line of a small text", hud::Place::edges, aspect,
+              [](Gx& g) {
+                  g.quad(52, 404, 62, 416);
+                  for (int i = 0; i < 43; ++i) g.quad(float(64 + 12 * i), 400, float(74 + 12 * i), 416);
+                  g.quad(580, 398, 590, 420);
+              },
+              {{0, 320, "its first letter"}, {1, 320, "the next"}, {44, 320, "its last"}}, 45);
+        scene("a score about a clock", hud::Place::edges, aspect,  // a ball, 00, an arrow, 1:00, an arrow, 00, a ball
+              [&](Gx& g) {
+                  g.quad(20, 36, 72, 88), g.quad(76, 42, 108, 82), g.quad(110, 42, 142, 82), g.quad(150, 48, 226, 76);
+                  for (int i = 0; i < 4; ++i) g.quad(float(250 + 35 * i), 42, float(285 + 35 * i), 82);
+                  g.quad(414, 48, 490, 76), g.quad(498, 42, 530, 82), g.quad(532, 42, 564, 82), g.quad(568, 36, 620, 88);
+              },
+              {{0, 0, "a ball"}, {1, 0, "its number"}, {4, 320, "the clock"}, {11, 640, "the other ball"}}, 12);
+        scene("a notice between arrows", hud::Place::edges, aspect,
+              [&](Gx& g) { g.quad(40, 330, 86, 380), word(g, 96, 548), g.quad(556, 330, 602, 380); },
+              {{0, 320, "the arrow at the left"}, {1, 320, "the notice's first letter"}, {8, 320, "the arrow at the right"}}, 9);
         // Two blanks in a text ("1 BANANA  LEFT"): one text still. Letters of another height so far off aren't.
         scene("a text with two blanks", hud::Place::edges, aspect,
               [](Gx& g) {

@@ -637,70 +637,27 @@ int main(int argc, char** argv) {
         rt::log("save recovery: %s: the saves stay as they were", restore_error.c_str());
         start_notes.push_back("The save chosen to restore couldn't be restored (" + restore_error + "): the saves are as they were.");
     }
-    avf::load_game(folder);
-#if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)  // (these show every fatal error already)
-    if (!headless && !offscreen)
-        avf::on_dvd_lost([](const char* message) { SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, avf::game().title, message, nullptr); });
-#endif
-    // The natives, at the places of the build main.dol has chosen (load_game; build.hpp).
-    rt::provide(avf::os_replacements());
-    rt::provide(avf::dvd_replacements());
-    rt::provide(avf::vi_replacements());
-    rt::provide(avf::thread_replacements());
-    rt::provide(avf::pad_replacements());
-    rt::provide(avf::card_replacements());
-    rt::provide(avf::exi_replacements());
-    rt::provide(avf::ar_replacements());
-    rt::provide(avf::rel_replacements());  // the disc's modules, wherever the game links them
-    rt::provide(avf::enhance::replacements());  // the cameras' aspect (a wider picture)
-    rt::provide(avf::mtxtag::replacements());   // tagged matrix loads (pictures between frames)
-    rt::provide(avf::music_ring::replacements());  // the streamed music, right again after a gap
-    if (avf::game().hooks) rt::provide(avf::game().hooks());  // the game's own (game.hpp)
     const std::filesystem::path data = qilin::host::user_folder();
-    if (avf::build::current().triforce()) {  // an arcade game: its cabinet's memories, controls and card reader
-        rt::provide(avf::triforce_replacements());
-        avf::triforce::start(data);
-        avf::triforce::set_input_source(avf::cabinet_inputs);
-        avf::g_before_exit = [] {
-            if (!avf::triforce::flush()) rt::log("the cabinet's memories couldn't all be written to the data folder");
-        };
-    }
-    avf::build::check_described();
-
     std::vector<std::string> settings_problems = std::move(start_notes);  // (the settings file's lines that didn't read: said on screen once the menu is there)
     avf::Settings settings = avf::load_settings(data, &settings_problems);
     avf::enhance::set_draw_distance(settings.draw_distance);
-    // SRAM's language and sound mode; progressive scan always on an NTSC build (its flag on, a component
-    // cable in: vi.cpp takes the yes), the saved 50 or 60 Hz on a PAL one.
-    avf::set_console(settings.language, settings.sound != 0, true, settings.eu_rgb60);
+    // What the system's sound mixer and the like call the game (before SDL starts its video or sound).
+    SDL_SetHint(SDL_HINT_APP_NAME, avf::game().window_title);
     // The picture's shape (enhance.hpp: the cameras' aspect widened); 4:3 by default.
     float aspect = 4.0f / 3.0f;
     std::unique_ptr<qilin::host::Display> display;
     std::unique_ptr<avf::Renderer> renderer;
     std::unique_ptr<avf::Menu> menu;
-    // Texture packs (texture.hpp): textures/load and textures/dump in the data folder, as the settings
-    // say; told again only when they change or `again` (the menu's Reload): telling reads the load folder again.
-    auto apply_texture_packs = [&, told = -1](bool again = false) mutable {
-        const int now = (settings.texture_load ? 1 : 0) | (settings.texture_dump ? 2 : 0);
-        if (!renderer || (now == told && !again)) return;
-        told = now;
-        avf::gx::set_texture_packs(settings.texture_load ? data / "textures" / "load" : std::filesystem::path{},
-                                     settings.texture_dump ? data / "textures" / "dump" : std::filesystem::path{});
-    };
-    unsigned renderer_scale = 1;
-    // What the system's sound mixer and the like call the game (before SDL starts its video or sound).
-    SDL_SetHint(SDL_HINT_APP_NAME, avf::game().window_title);
-    // What was compiled since the last save, kept for next time (before_exit, from any thread).
-    static std::atomic<avf::Renderer*> pipelines_of{nullptr};
-    // The window, the device and what draws with it: at the start, and again after the device was
-    // lost (below), when `again`.
-    const auto start_drawing = [&](bool again) {
+    constexpr int kOffscreenW = 1280, kOffscreenH = 960;
+    // The window and the menu, at the start and after a lost device (`again`). A window shows
+    // "Starting..." from here on.
+    const auto open_window = [&](bool again) {
         qilin::host::Gpu::prefer(settings.gpu);
         qilin::host::Display::Options o;
         o.title = avf::game().window_title;
         o.headless = offscreen;
         if (!offscreen && settings.window_w && settings.window_h) o.width = settings.window_w, o.height = settings.window_h;  // as last left
-        if (offscreen) o.width = 1280, o.height = 960;  // what AVF_DUMP saves: the picture as shown (4:3, the game's frame filling it), 960 lines
+        if (offscreen) o.width = kOffscreenW, o.height = kOffscreenH;  // what AVF_DUMP saves: the picture as shown (4:3, the game's frame filling it), 960 lines
         o.fullscreen = settings.fullscreen;
         o.monitor = settings.monitor;
         o.picture = avf::picture_of(settings);
@@ -715,17 +672,101 @@ int main(int argc, char** argv) {
             if (menu->ok()) {
                 menu->set_starting(!again);
                 menu->tick();
-                display->present_again();  // Give the window a picture before the renderer and audio initialise.
+                display->present_again();  // Give the window a picture before the disc is opened, and the renderer and audio start.
             }
         } else if (offscreen && std::getenv("AVF_MENU")) {  // a scripted menu, drawn into the offscreen picture (menu.hpp)
             menu = std::make_unique<avf::Menu>(*display, settings, data);
             if (!menu->ok()) menu.reset();
         }
+    };
+    // With a window, it comes before the disc: the drive the image is on may be asleep, and for the
+    // seconds it takes to wake there was nothing to see, as if the program hadn't started. (The rest
+    // of the drawing waits for main.dol, which chooses the build.)
+    if (!headless && !offscreen) {
+#if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)  // (these show every fatal error already)
+        // A window that closed again without a word would be worse than none: what is wrong with the disc is said in a box.
+        const auto show = [](const char* message) { SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, avf::game().title, message, nullptr); };
+#endif
+        open_window(false);
+#if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
+        rt::on_fatal(show);
+#endif
+        const auto began = std::chrono::steady_clock::now();
+        avf::load_game(folder, [&] {
+            if (!display->poll()) {
+                rt::log("window closed while the disc was being opened");
+                std::fflush(nullptr);
+                std::_Exit(0);  // (the thread that opens it may be waiting for its drive)
+            }
+#if defined(QILIN_IOS) || defined(QILIN_ANDROID)
+            if (display->in_background()) {  // (the system allows no drawing there)
+                SDL_Delay(50);
+                return;
+            }
+#endif
+            if (menu && menu->ok()) {
+                if (std::chrono::steady_clock::now() - began > std::chrono::seconds(2))
+                    menu->notify("Opening the disc image. A drive that was asleep takes a while.", 500);
+                menu->tick();
+                display->present_again();
+            }
+            SDL_Delay(10);
+        });
+#if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
+        rt::on_fatal(nullptr);
+        avf::on_dvd_lost(show);
+#endif
+    } else {
+        avf::load_game(folder);
+    }
+    // The natives, at the places of the build main.dol has chosen (load_game; build.hpp).
+    rt::provide(avf::os_replacements());
+    rt::provide(avf::dvd_replacements());
+    rt::provide(avf::vi_replacements());
+    rt::provide(avf::thread_replacements());
+    rt::provide(avf::pad_replacements());
+    rt::provide(avf::card_replacements());
+    rt::provide(avf::exi_replacements());
+    rt::provide(avf::ar_replacements());
+    rt::provide(avf::rel_replacements());  // the disc's modules, wherever the game links them
+    rt::provide(avf::enhance::replacements());  // the cameras' aspect (a wider picture)
+    rt::provide(avf::mtxtag::replacements());   // tagged matrix loads (pictures between frames)
+    rt::provide(avf::music_ring::replacements());  // the streamed music, right again after a gap
+    if (avf::game().hooks) rt::provide(avf::game().hooks());  // the game's own (game.hpp)
+    if (avf::build::current().triforce()) {  // an arcade game: its cabinet's memories, controls and card reader
+        rt::provide(avf::triforce_replacements());
+        avf::triforce::start(data);
+        avf::triforce::set_input_source(avf::cabinet_inputs);
+        avf::g_before_exit = [] {
+            if (!avf::triforce::flush()) rt::log("the cabinet's memories couldn't all be written to the data folder");
+        };
+    }
+    avf::build::check_described();
+
+    // SRAM's language and sound mode; progressive scan always on an NTSC build (its flag on, a component
+    // cable in: vi.cpp takes the yes), the saved 50 or 60 Hz on a PAL one.
+    avf::set_console(settings.language, settings.sound != 0, true, settings.eu_rgb60);
+    // Texture packs (texture.hpp): textures/load and textures/dump in the data folder, as the settings
+    // say; told again only when they change or `again` (the menu's Reload): telling reads the load folder again.
+    auto apply_texture_packs = [&, told = -1](bool again = false) mutable {
+        const int now = (settings.texture_load ? 1 : 0) | (settings.texture_dump ? 2 : 0);
+        if (!renderer || (now == told && !again)) return;
+        told = now;
+        avf::gx::set_texture_packs(settings.texture_load ? data / "textures" / "load" : std::filesystem::path{},
+                                     settings.texture_dump ? data / "textures" / "dump" : std::filesystem::path{});
+    };
+    unsigned renderer_scale = 1;
+    // What was compiled since the last save, kept for next time (before_exit, from any thread).
+    static std::atomic<avf::Renderer*> pipelines_of{nullptr};
+    // The window (if it isn't there yet), the device and what draws with it: at the start, and again after the device was
+    // lost (below), when `again`.
+    const auto start_drawing = [&](bool again) {
+        if (!display) open_window(again);
         // The render resolution: auto is the smallest whole multiple whose 480 picture lines fill the
         // window as it is now (full screen: the screen). The renderer keeps it for the run.
         int window_w = 0, window_h = 0;
         if (auto* w = static_cast<SDL_Window*>(display->sdl_window())) SDL_GetWindowSizeInPixels(w, &window_w, &window_h);
-        else window_w = int(o.width), window_h = int(o.height);  // offscreen: its picture's (2x for 960 lines, not the 3x of no size)
+        else window_w = kOffscreenW, window_h = kOffscreenH;  // offscreen: its picture's (2x for 960 lines, not the 3x of no size)
         unsigned scale = avf::render_scale(settings, window_h, window_w,
                                            avf::aspect_ratio(settings, window_h > 0 ? float(window_w) / float(window_h) : 4.0f / 3.0f));
         if (settings.scale == 0) rt::log("render resolution auto: %ux for a window %d pixels high", scale, window_h);
@@ -896,6 +937,7 @@ int main(int argc, char** argv) {
     std::unordered_map<uint32_t, uint64_t> xfb_frame;  // the frame that last copied to each XFB (AVF_LATENCY)
     uint32_t newest_xfb = 0;                           // the frame buffer the newest frame copied to
     std::unique_ptr<avf::gx::Frame> waiting_frame;    // taken while waiting to present, drawn next pass
+    bool first_held = false;                          // it is the first with draws, its pipelines not built yet (Renderer::ready)
     bool newest_foretold = false;                      // the newest frame's copy is foretold, its real one not yet come
     bool vi_pending = false;                           // a retrace waiting for that real copy, until confirm_by
     uint32_t pending_xfb = 0, pending_w = 0, pending_h = 0;
@@ -968,7 +1010,7 @@ int main(int argc, char** argv) {
         main_doing("starting to draw again after the graphics device was lost");
         qilin::host::throw_lost(false);  // (no second one is caught while what is left of the first is cleared)
         avf::gx::set_rendering(false);   // the game's frames are dropped, so nothing of it waits here
-        waiting_frame.reset();
+        waiting_frame.reset(), first_held = false;
         const auto drop_frames = [] { while (auto f = avf::gx::next_frame(0)) avf::gx::recycle_frame(std::move(f)); };
         if (menu && menu->is_open()) menu->close_now();
         const auto pass_until = [&](std::chrono::seconds most, const auto& done) {
@@ -1098,7 +1140,7 @@ int main(int argc, char** argv) {
             if (avf::android_touch::take_menu_request()) menu->request_toggle();  // (its Settings button)
 #endif
             // No picture from the game yet: "Starting..." over the black (presented below).
-            menu->set_starting(g_pictures_shown.load(std::memory_order_relaxed) == 0);
+            menu->set_starting(g_pictures_shown.load(std::memory_order_relaxed) == 0 || first_held);
             menu->tick();
 #if defined(QILIN_ANDROID)
             // The touch controller gives the game nothing while the menu is up, nor until it is let go after.
@@ -1108,7 +1150,9 @@ int main(int argc, char** argv) {
             if (const std::string problem = avf::take_card_problem(); !problem.empty()) menu->notify(problem);
             // The disc image couldn't be read (dvd.cpp): which, and how to check it. The game's own message
             // stays until the program is closed, so this does too, near enough.
-            if (const std::string problem = avf::take_dvd_problem(); !problem.empty()) menu->notify(problem, 3'600'000);
+            // (Music that couldn't be read is said for a while only: the game goes on.)
+            bool stays = false;
+            if (const std::string problem = avf::take_dvd_problem(&stays); !problem.empty()) menu->notify(problem, stays ? 3'600'000 : 20'000);
             if (menu->quit_requested() && !quit_by) leave("quit from the settings menu");
             if (menu->take_controls_changed()) look_up_controls();
             if (menu->take_reload_textures()) apply_texture_packs(true);  // (read now; drawn from once the menu closes)
@@ -1373,6 +1417,11 @@ int main(int argc, char** argv) {
                     avf::gx::recycle_frame(std::move(f));
                     continue;
                 }
+                first_held = !renderer->ready(*f);
+                if (first_held) {
+                    waiting_frame = std::move(f);
+                    break;
+                }
                 if (!f->confirming) ++taken;  // (AVF_LATENCY numbers the passes' frames)
                 main_doing("drawing a frame of the game (the GPU, or compiling a pipeline new to this run)");
                 const avf::held::Wait drawing("the main thread", "a frame of the game to be drawn (above: what for)");
@@ -1417,12 +1466,18 @@ int main(int argc, char** argv) {
         // Until the game's first picture, the window isn't left empty: the menu's "Starting..."
         // with its seconds, over black, four times a second. (The game's start-up can take a
         // minute or more before it draws anything, and a black window looked like a hang.)
-        if (menu && menu->ok() && g_pictures_shown.load(std::memory_order_relaxed) == 0) {
+        if (menu && menu->ok() && (first_held || g_pictures_shown.load(std::memory_order_relaxed) == 0)) {
             static uint64_t next_starting_ms = 0;
             if (const uint64_t now_ms = SDL_GetTicks(); now_ms >= next_starting_ms) {
                 next_starting_ms = now_ms + 250;
                 display->present_again();
             }
+        }
+        // The first frame that draws anything waits for its pipelines (Renderer::ready), the "Starting..."
+        // above still there: nothing else is shown until then.
+        if (first_held) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            continue;
         }
         // Every second: the retrace rate follows the display (it may have moved, or changed mode).
         if (display) {

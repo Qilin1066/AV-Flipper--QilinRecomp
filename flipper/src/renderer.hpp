@@ -81,6 +81,11 @@ public:
     // renderer is made: on a GPU without dynamic blend state their pipelines are built from the
     // start, beside the drawing, so that few draws are left to wait for one.
     static void known_states(std::span<const gx::PipelineKey> states);
+    // Whether the pipelines of this frame's draws are there: false only for the first frame that draws
+    // anything, on a GPU without dynamic blend state, while they are built (asked for here, beside
+    // this thread). The caller can go on showing that the game is starting, and ask again; drawn all the
+    // same, the frame's draws wait for them.
+    bool ready(const gx::Frame& frame);
     // Tests: the next work given to the GPU is answered with VK_ERROR_DEVICE_LOST.
     void lose_device();
     // On a GPU without dynamic blend state (renderer.cpp's blend_worker): pipelines built beside the

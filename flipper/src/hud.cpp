@@ -45,6 +45,8 @@
 #include <cmath>
 #include <cstring>
 #include <numeric>
+#include <utility>
+#include <vector>
 
 namespace avf::hud {
 namespace {
@@ -121,7 +123,14 @@ struct Flat {
     bool follows;
     bool clip;             // its scissor clips a pane: squeezed with it
     bool inset;            // a picture in a viewport of its own (a map): the viewport is what is placed
+    bool text;             // a line of letters nearly as wide as the view, in one draw (row_of_letters)
 };
+constexpr float kLetter = 0.1f;   // of the view's width: a letter's at most
+constexpr float kMargin = 0.005f;  // of the view's width: what ends this far inside its sides isn't a band across it
+bool inside(float x0, float x1, float left, float right) {
+    const float margin = kMargin * (right - left);
+    return x0 >= left + margin && x1 <= right - margin;
+}
 
 // The extent of a draw's vertices as the vertex shader places them.
 template <class V>
@@ -356,10 +365,30 @@ void part_draws(gx::Frame& f) {
     }
 }
 
+// (set_own_places) Whether a draw is one line of letters: four quads or more, each a letter wide, of like
+// heights and side by side. The view is `width` pixels wide.
+bool row_of_letters(const gx::Frame& f, gx::Draw one, const gx::State& s, float width) {
+    constexpr uint32_t kMost = 6 * 64;  // indices
+    const uint32_t first = one.first_index, count = one.index_count;
+    if (one.pipeline.topology != 0 || one.direct || s.projection[3][3] != 1.0f || count < 6 * 4 || count > kMost || count % 6 != 0) return false;
+    const float across = 0.5f * std::fabs(one.viewport[2]);  // pixels in one of clip space
+    one.index_count = 6;
+    float top = 1e30f, bottom = -1e30f, high = 0;
+    for (uint32_t at = 0; at < count; at += 6) {
+        one.first_index = first + at;
+        float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
+        extent(f, one, s, lo, hi);
+        if (!(hi[0] >= lo[0]) || (hi[0] - lo[0]) * across > kLetter * width) return false;
+        top = std::min(top, lo[1]), bottom = std::max(bottom, hi[1]), high = std::max(high, hi[1] - lo[1]);
+    }
+    return bottom - top <= 1.5f * high;
+}
+
 // The flat parts placed: squeezed back to their proportions on a picture `w` times wider than the
 // game drew it for (1: not widened), and moved in by the insets (fractions of the view).
 void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
-    if (g_own_places.load(std::memory_order_relaxed) && p == Place::edges) part_draws(f);
+    const bool own_places = g_own_places.load(std::memory_order_relaxed);
+    if (own_places && p == Place::edges) part_draws(f);
 
     float frame_width, frame_height;
     frame_size(f, frame_width, frame_height);
@@ -438,7 +467,11 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
         fl.top = view.y0, fl.bottom = view.y1;
         const float view_width = fl.right - fl.left, middle = 0.5f * (fl.left + fl.right);
         if (!(view_width > 0)) continue;
-        if (std::min(fl.x1, fl.right) - std::max(fl.x0, fl.left) >= kFills * view_width) continue;
+        fl.text = false;
+        if (std::min(fl.x1, fl.right) - std::max(fl.x0, fl.left) >= kFills * view_width) {
+            fl.text = own_places && inside(fl.x0, fl.x1, fl.left, fl.right) && row_of_letters(f, d, s, view_width);
+            if (!fl.text) continue;
+        }
         // Half a picture or a quarter of one, from the view's middle to well past its side: the game drew
         // an effect over the whole view in parts, and wide already.
         const auto half = [&](float inner, float beyond) { return std::fabs(inner) <= 0.01f * view_width && beyond >= 0.1f * view_width; };
@@ -500,7 +533,7 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
         for (uint32_t i = 0; i < flats.size(); ++i) away[i] = sides[root(i)] != 0;
         for (uint32_t i = 0; i < flats.size(); ++i)
             if (!away[i]) part[i] = i;  // (a part is away whole, or not at all)
-    } else if (g_own_places.load(std::memory_order_relaxed)) {
+    } else if (own_places) {
         // What is drawn about the view's very middle (a word that falls past a score, a box beside it) has
         // its place there, and a group that lies at one side without it keeps its own.
         struct Group {
@@ -512,6 +545,55 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
         groups.assign(flats.size(), {});
         const auto centred = [](const Flat& q) { return std::fabs((q.x0 + q.x1) - (q.left + q.right)) <= 0.01f * (q.right - q.left); };
         for (uint32_t i = 0; i < flats.size(); ++i) part[i] = root(i);
+        // A notice about the middle ("ROUND 1", "FALL OUT") whose first letter comes near a gauge at the view's
+        // side, or its last near one at the other: what stands by the side, beyond the notice and taller than
+        // its letters, keeps its side. (In a text of small letters, what is beyond a row of one height is its own.)
+        constexpr float kSide = 0.2f;     // of the view's width: what is by its side
+        constexpr float kNotice = 0.06f;  // of its height: a notice's letters at least
+        thread_local std::vector<uint8_t> done;
+        done.assign(flats.size(), 0);
+        for (uint32_t i = 0; i < flats.size(); ++i) {
+            const Flat& a = flats[i];
+            const float view_width = a.right - a.left;
+            const auto letter = [&](const Flat& q) { return q.x1 - q.x0 <= 1.5f * kLetter * view_width; };  // (a notice's are large)
+            if (done[i] || a.follows || !letter(a) || a.y1 - a.y0 < kNotice * (a.bottom - a.top)) continue;
+            const auto lined_up = [&](const Flat& q) { return std::max(std::fabs(a.y0 - q.y0), std::fabs(a.y1 - q.y1)) <= 0.1f * std::max(a.y1 - a.y0, q.y1 - q.y0); };
+            thread_local std::vector<std::pair<float, float>> letters;  // from, to
+            letters.clear();
+            for (uint32_t j = i; j < flats.size(); ++j) {
+                const Flat& q = flats[j];
+                if (part[j] != part[i] || !letter(q) || !lined_up(q)) continue;
+                done[j] = 1, letters.emplace_back(q.x0, q.x1);
+            }
+            if (letters.size() < 4) continue;
+            // (A blank between two at most: a score's numbers either side of a clock aren't one text.)
+            std::sort(letters.begin(), letters.end());
+            const float lo = letters.front().first;
+            float hi = letters.front().second;
+            bool one_text = true;
+            for (const auto& [from, to] : letters) one_text = one_text && from - hi <= 1.2f * (a.y1 - a.y0), hi = std::max(hi, to);
+            if (!one_text || std::fabs((lo + hi) - (a.left + a.right)) > 0.04f * view_width || hi - lo < view_width / 3) continue;
+            for (const bool at_left : {true, false}) {
+                uint32_t first = ~0u;
+                float top = 1e30f, bottom = -1e30f;  // of what is beyond
+                bool apart = true;
+                const auto beyond = [&](const Flat& q) { return at_left ? 0.5f * (q.x0 + q.x1) < lo : 0.5f * (q.x0 + q.x1) > hi; };
+                for (uint32_t j = 0; j < flats.size() && apart; ++j) {
+                    const Flat& q = flats[j];
+                    if (part[j] != part[i] || !beyond(q)) continue;
+                    first = std::min(first, j), top = std::min(top, q.y0), bottom = std::max(bottom, q.y1);
+                    apart = !lined_up(q) && (at_left ? q.x1 <= q.left + kSide * view_width : q.x0 >= q.right - kSide * view_width);
+                }
+                if (first == ~0u || !apart || bottom - top < 1.25f * (a.y1 - a.y0)) continue;
+                // (The first of what stays is its part's name: it may have been one of those.)
+                const uint32_t whole = part[i];
+                uint32_t rest = ~0u;
+                for (uint32_t j = 0; j < flats.size(); ++j)
+                    if (part[j] == whole && !beyond(flats[j])) rest = std::min(rest, j);
+                for (uint32_t j = 0; j < flats.size(); ++j)
+                    if (part[j] == whole) part[j] = beyond(flats[j]) ? first : rest;
+            }
+        }
         for (uint32_t i = 0; i < flats.size(); ++i) {
             Group& g = groups[part[i]];
             if (centred(flats[i])) {
@@ -558,17 +640,21 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
         y0[r] = std::min(y0[r], flats[i].y0), y1[r] = std::max(y1[r], flats[i].y1);
     }
 
-    // (set_own_places) Lines of letters, one under the other: a text. One line as wide as the view would be left
-    // as it is, a picture across it; with other lines above or below, the whole text goes about the middle.
+    // (set_own_places) A line of letters nearly as wide as the view would be left as it is, a picture across
+    // it. One that ends inside both of the view's sides (a border made of tiles doesn't), or has other lines
+    // above or below, goes about the middle, with the whole text it is of.
     thread_local std::vector<uint8_t> text;  // by root: a line of such a text
     text.assign(flats.size(), 0);
-    if (!together && p != Place::stretched && g_own_places.load(std::memory_order_relaxed)) {
+    if (p != Place::stretched)
+        for (uint32_t i = 0; i < flats.size(); ++i)
+            if (flats[i].text) text[root(i)] = 1;
+    if (!together && p != Place::stretched && own_places) {
         thread_local std::vector<uint32_t> letters;  // by root: how many, 0 with anything in the part that isn't one
         thread_local std::vector<uint32_t> lines, todo;
         letters.assign(flats.size(), 0);
         for (uint32_t i = 0; i < flats.size(); ++i) ++letters[root(i)];
         for (uint32_t i = 0; i < flats.size(); ++i)
-            if (flats[i].follows || flats[i].x1 - flats[i].x0 > 0.1f * (flats[i].right - flats[i].left)) letters[root(i)] = 0;
+            if (flats[i].follows || flats[i].x1 - flats[i].x0 > kLetter * (flats[i].right - flats[i].left)) letters[root(i)] = 0;
         lines.clear(), todo.clear();
         for (uint32_t i = 0; i < flats.size(); ++i)
             if (part[i] == i && letters[i] >= 4) lines.push_back(i);
@@ -580,7 +666,7 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
         };
         for (const uint32_t a : lines)
             if (std::min(x1[a], flats[a].right) - std::max(x0[a], flats[a].left) >= kFills * (flats[a].right - flats[a].left) &&
-                std::any_of(lines.begin(), lines.end(), [&](uint32_t b) { return a != b && next(a, b); }))
+                (inside(x0[a], x1[a], flats[a].left, flats[a].right) || std::any_of(lines.begin(), lines.end(), [&](uint32_t b) { return a != b && next(a, b); })))
                 text[a] = 1, todo.push_back(a);
         while (!todo.empty()) {
             const uint32_t a = todo.back();
@@ -591,17 +677,19 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
     }
 
     // (set_panes) A part drawn under the whole screen but lying in one side of a screen split down its
-    // middle: that side is its view. With something across the split over the same lines (a menu, a
-    // question), it may be a piece of that and stays the screen's.
+    // middle there (with three players, only the lower half is): that side is its view. With something across
+    // the split over the same lines (a menu, a question), it may be a piece of that and stays the screen's.
     if (!together && g_panes.load(std::memory_order_relaxed)) {
         const float half = 0.5f * frame_width, slack = 0.02f * frame_width;
         const auto whole = [&](const Flat& a) { return a.right - a.left >= kFills * frame_width; };
-        const bool split = std::any_of(ports.begin(), ports.end(), [&](const Box& q) { return std::fabs(q.x0 - half) <= slack && q.x1 >= frame_width - slack; });
+        const auto split_at = [&](float y) {
+            return std::any_of(ports.begin(), ports.end(), [&](const Box& q) { return std::fabs(q.x0 - half) <= slack && q.x1 >= frame_width - slack && q.y0 <= y && y <= q.y1; });
+        };
         thread_local std::vector<uint8_t> side;
         side.assign(flats.size(), 0);
-        for (uint32_t i = 0; i < flats.size() && split; ++i) {
+        for (uint32_t i = 0; i < flats.size(); ++i) {
             const uint32_t r = root(i);
-            if (!whole(flats[i]) || flats[i].follows || (x0[r] < half && x1[r] > half)) continue;
+            if (!whole(flats[i]) || flats[i].follows || (x0[r] < half && x1[r] > half) || !split_at(0.5f * (y0[r] + y1[r]))) continue;
             bool across_split = false;
             for (uint32_t j = 0; j < flats.size() && !across_split; ++j) {
                 const uint32_t q = root(j);

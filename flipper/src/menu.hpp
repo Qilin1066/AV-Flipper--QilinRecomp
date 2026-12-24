@@ -21,8 +21,10 @@
 // the main thread. Runtime code: no std::format.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -122,9 +124,17 @@ private:
     void draw_frame_times();
     void bind(const Binding& b);
     void take_capture_frame();
-    void say_screenshot();  // what became of an F12 picture, once it is written
+    void start_capture();
     void finish_capture();
     void take_screenshot();
+    void pictures_section();    // the Game page's buttons for both
+    void say_pictures();        // what became of a screenshot or a capture, once it is written
+    void picture_done(std::string said, std::filesystem::path written);  // (from the thread that wrote it)
+    bool may_save_picture();
+    std::filesystem::path picture_folder(const char* name) const;
+#if defined(QILIN_ANDROID)
+    void share_next_picture();
+#endif
 
     qilin::host::Display& display_;
     Settings& s_;
@@ -162,16 +172,27 @@ private:
     std::vector<std::string> sound_devices_;
     bool sound_devices_loaded_ = false;
     unsigned running_scale_ = 1;
-    // F9: the frames still to take, and those taken (PNG).
+    // F9: the frames still to take, and the capture under way.
     unsigned frames_wanted_ = 0;
-    std::vector<std::vector<uint8_t>> frames_;
-    unsigned frames_lost_ = 0;  // pictures of the capture that couldn't be kept (out of memory)
+    struct Report {
+        unsigned asked = 0;                        // (the main loop's)
+        std::vector<std::vector<uint8_t>> frames;  // as PNG (the writer's thread's)
+        std::atomic<unsigned> lost{0};             // that couldn't be kept (out of memory)
+    };
+    std::shared_ptr<Report> report_;
     // When F9 was pressed or the most recent frame arrived.
     uint64_t capture_last_frame_ms_ = 0;
     bool capture_stuck_ = false;
-    // F12's pictures are encoded and written beside the game: a busy disk held it for seconds.
+    // F12's and F9's pictures are encoded and written beside the game: a busy disk held it for seconds.
+    struct PictureDone {
+        std::string said;                // for the player
+        std::filesystem::path file;      // where it is, if it was written
+    };
+    unsigned pictures_writing_ = 0;      // posted and not yet said (the main loop's)
+    std::string picture_note_;           // what became of the last one, on the Game page
+    std::vector<std::filesystem::path> to_share_;  // Android: written, to go where the player says
     std::mutex shot_lock_;
-    std::string shot_said_;             // (shot_lock_) for the player, from the writer
+    std::vector<PictureDone> shots_done_;  // (shot_lock_) from the writer
     qilin::host::Later shot_writer_{2};  // (after what it writes to: it ends first)
     // AVF_MENU (scripted()): the steps, the next one, and the pictures left before it.
     struct ScriptStep {

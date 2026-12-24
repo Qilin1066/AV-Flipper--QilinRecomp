@@ -20,13 +20,17 @@
 #include <cctype>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -229,6 +233,7 @@ uint32_t g_failed_heard = 0;  // how often the game has been told
 std::string g_failure;        // what failed, and the image's name
 std::mutex g_problem_lock;
 std::string g_problem;  // take_dvd_problem's, under the lock
+bool g_problem_stays = false;
 std::atomic<void (*)(const char*)> g_show_lost{nullptr};  // on_dvd_lost
 // The end of a game that shows no message of its own: the log and, with a window, a message box.
 [[noreturn]] void disc_lost(Cpu* c) {
@@ -340,18 +345,25 @@ void complete_stream(Cpu& c, const Command& cmd) {
     finish(c, cmd, state, result, true);
 }
 
+std::string image_name() {
+    const auto name = game_disc().path().filename().u8string();
+    return std::string(name.begin(), name.end());
+}
+std::string how_to_check([[maybe_unused]] const std::string& image) {
+#if defined(QILIN_ANDROID)  // (no command line here, and the image is the app's own copy: LauncherActivity's button)
+    return "Close the game and choose your disc image again.";
+#elif defined(QILIN_IOS)
+    return "Copy the image to this device again.";
+#else
+    return "To check it: qilin-disc verify \"" + image + "\"";
+#endif
+}
+
 // A read that can't be had, however often it was tried: the drive's fatal error (cbForStateError's end).
 void fail_drive(Cpu& c, uint32_t length, uint32_t offset, const std::string& why) {
-    const auto name = game_disc().path().filename().u8string();
-    const std::string image(name.begin(), name.end());
+    const std::string image = image_name();
     std::string problem = "The disc image " + image + " can't be read.\nIt is damaged, or was removed, or the drive it is on stopped answering.\n";  // (short lines: the menu doesn't wrap them)
-#if defined(QILIN_ANDROID)  // (no command line here, and the image is the app's own copy: LauncherActivity's button)
-    problem += "Close the game and choose your disc image again.";
-#elif defined(QILIN_IOS)
-    problem += "Copy the image to this device again.";
-#else
-    problem += "To check it: qilin-disc verify \"" + image + "\"";
-#endif
+    problem += how_to_check(image);
     char where[64];
     std::snprintf(where, sizeof where, " (%u bytes at %08X: ", length, offset);
     g_failure = problem + where + why + ")";
@@ -362,7 +374,39 @@ void fail_drive(Cpu& c, uint32_t length, uint32_t offset, const std::string& why
     rt::log("DVD: %s. The game is told of a fatal disc error, as by the console's drive", g_failure.c_str());
     g_failed = true, g_failed_at = time_base();
     const std::lock_guard lock(g_problem_lock);
-    g_problem = std::move(problem);
+    g_problem = std::move(problem), g_problem_stays = true;
+}
+
+// The streamed music's bytes (the audio layer's own thread). Tried again for less long than the
+// game's reads (0.7 s: the bytes read ahead last a little longer than that); what stays unread plays
+// as silence, and the game goes on. The player is told, once a run.
+constexpr unsigned kStreamTries = 3;
+bool read_stream(uint64_t offset, uint8_t* out, size_t bytes) {
+    const std::span to(out, bytes);
+    auto read = game_disc().read(offset, to);
+    // (One run of tries for the whole of a damaged track, not one for each part of it.)
+    static std::atomic<bool> gave_up{false}, told{false};
+    const unsigned first_ms = dvd_retry::first_ms();
+    unsigned retries = 0;
+    for (; !read && !gave_up.load(std::memory_order_relaxed) && retries < kStreamTries; ++retries) {
+        rt::log("streamed music: %zu bytes at %08llX can't be read (%s): trying again", bytes, static_cast<unsigned long long>(offset),
+                read.error().c_str());
+        std::this_thread::sleep_for(dvd_retry::wait(retries, first_ms));
+        read = game_disc().read(offset, to);
+    }
+    if (read) {
+        gave_up.store(false, std::memory_order_relaxed);
+        return true;
+    }
+    gave_up.store(true, std::memory_order_relaxed);
+    if (told.exchange(true)) return false;
+    const std::string image = image_name();
+    rt::log("streamed music: %zu bytes at %08llX of %s can't be read (%s): silence in their place", bytes,
+            static_cast<unsigned long long>(offset), image.c_str(), read.error().c_str());
+    const std::lock_guard lock(g_problem_lock);
+    if (g_problem.empty())  // (a failed read's word is the weightier one)
+        g_problem_stays = false, g_problem = "A part of the music can't be read from the disc image " + image + ":\nit is silent there, and the game goes on.\n" + how_to_check(image);
+    return false;
 }
 // Whether the game has taken note, so its own message is up. Super Monkey Ball asks once and then
 // only shows it (800ACB10); the others ask again at each frame of it, and F-Zero GX's music library
@@ -482,7 +526,7 @@ void DVDInit(Cpu&) {  // OSInit calls it, and the game again
     if (done) return;
     done = true;
     // (Called from the audio's thread: the disc's reads may come from several at once.)
-    set_disc_stream_reader([](uint64_t offset, uint8_t* out, size_t bytes) { return game_disc().read(offset, std::span(out, bytes)).has_value(); });
+    set_disc_stream_reader(read_stream);
     add_timer_source(poll_drive, [] {
         if (g_busy && !g_completion_posted) return std::max(g_done_at, g_look_at);
         return g_failed && !failure_shown() ? g_failed_at + kFailedUnheard * kTimerHz : UINT64_MAX;
@@ -740,8 +784,9 @@ void DVDGetCurrentDiskID(Cpu& c) { c.r[3] = 0x80000000u; }  // where the boot RO
 
 }  // namespace
 
-std::string take_dvd_problem() {
+std::string take_dvd_problem(bool* stays) {
     const std::lock_guard lock(g_problem_lock);
+    if (stays) *stays = g_problem_stays;
     return std::exchange(g_problem, {});
 }
 void on_dvd_lost(void (*show)(const char*)) { g_show_lost = show; }

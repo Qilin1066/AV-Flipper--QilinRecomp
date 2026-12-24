@@ -468,7 +468,12 @@ int main() {
     uint8_t streamed[16];
     bool same = avf::g_stream_reader && avf::g_stream_reader(kBig + 5, streamed, sizeof streamed);
     for (uint32_t i = 0; same && i < sizeof streamed; ++i) same = streamed[i] == byte_at(kBig + 5 + i);
-    check(same && !avf::g_stream_reader(uint64_t{1} << 40, streamed, sizeof streamed), "the audio layer reads the disc's bytes, and hears when it can't");
+    check(same && avf::take_dvd_problem().empty(), "the audio layer reads the disc's bytes");
+    check(!avf::g_stream_reader(uint64_t{1} << 40, streamed, sizeof streamed), "and hears when it can't");
+    bool stays = true;
+    const std::string silent = avf::take_dvd_problem(&stays);
+    check(silent.contains("music") && silent.contains(path.filename().string()) && !stays, "of which the player is told, for a while");
+    check(!avf::g_stream_reader(uint64_t{1} << 40, streamed, sizeof streamed) && avf::take_dvd_problem().empty(), "but once");
 
     // F-Zero AX reads the disc's own header, by its place on the disc.
     qilin::set_running_build(*qilin::region_for("GFZJ8P", 0));

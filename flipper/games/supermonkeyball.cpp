@@ -26,11 +26,12 @@ struct Cameras {
         return qilin::rt::peek16(mode_place()) == kMenus || now == kLogos[0] || now == kLogos[1];
     }
     // The tables of names: headings over columns, each a line of its own. (The name entry, whose table
-    // and ranking are one submode, and the ranking the title shows.)
+    // and ranking are one submode, and the ranking the title shows.) And Monkey Fight, whose four players'
+    // panels are a row from edge to edge.
     static bool together() {
-        constexpr uint32_t kNameEntry[2] = {0x3F, 0x40}, kRanking[2] = {0x0B, 0x0C};
+        constexpr uint32_t kNameEntry[2] = {0x3F, 0x40}, kRanking[2] = {0x0B, 0x0C}, kFight[2] = {0x94, 0x95};
         const uint32_t now = submode();
-        return now == kNameEntry[0] || now == kNameEntry[1] || now == kRanking[0] || now == kRanking[1];
+        return now == kNameEntry[0] || now == kNameEntry[1] || now == kRanking[0] || now == kRanking[1] || now == kFight[0] || now == kFight[1];
     }
     static float line_heights() { return 1e9f; }  // any
     static bool targets() { return false; }

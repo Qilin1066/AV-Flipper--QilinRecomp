@@ -52,4 +52,24 @@ bool hashing();
 bool hashing_frames();  // also each frame's own picture (AVF_PICTURE_HASHES=shown: only those presented, half the read-backs)
 void hash_picture(const std::vector<uint8_t>& rgba, double game_seconds, const char* what);
 
+// AVF_SLOW_FRAMES=<ms>: each time two pictures are presented further apart than that, one line in
+// the log says what the main thread did between them, so that a hitch has a name (the first 200).
+// The main thread only: its work is marked with Timed, each mark's time less that of those within it.
+enum class Part : uint8_t { kFence, kTextures, kImages, kBuffers, kPipelines, kGiveBack, kCopies, kWriting, kSubmit, kDrawing, kBetween, kPresent, kCount };
+bool following_slow();
+class Timed {
+public:
+    explicit Timed(Part part);
+    ~Timed();
+    Timed(const Timed&) = delete;
+    Timed& operator=(const Timed&) = delete;
+
+private:
+    Part part_;
+    Timed* outer_ = nullptr;
+    uint64_t t0_ = 0, within_ = 0;  // (t0_ 0: not following)
+};
+// The picture has been chosen and goes to the display: until presented(), Part::kPresent.
+void showing();
+
 }  // namespace avf::latency

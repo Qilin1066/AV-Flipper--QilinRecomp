@@ -4,14 +4,18 @@
 #include "triforce/triforce.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <mutex>
+#include <span>
 #include <string>
 #include <system_error>
 #include <vector>
 
 #include "os.hpp"
 #include "qilin/rt/file.hpp"
+#include "save_history.hpp"
 #include "triforce/host_ram.hpp"
 
 namespace avf {
@@ -51,7 +55,10 @@ uint8_t* guest_range(Cpu& c, uint32_t address, uint32_t bytes, const char* what)
 }
 
 // The player's card back as its file. A card the machine sold doesn't replace the one there:
-// that one moves aside, under the first free number.
+// that one moves aside, under the first free number, with the copies kept of it. One written over
+// is kept in the save history first, as a memory card's file
+// is. Unlike the game's own saves, this one goes on without the copy: the card is out of the reader
+// by now, and nothing could hand it over again.
 bool store_card(const std::filesystem::path& file, const LicenceCard& card, bool is_new) {
     std::error_code ec;
     if (is_new && std::filesystem::exists(file, ec)) {
@@ -59,6 +66,8 @@ bool store_card(const std::filesystem::path& file, const LicenceCard& card, bool
             std::filesystem::path aside = file.parent_path() / ("licence-card-" + std::to_string(n) + ".bin");
             if (std::filesystem::exists(aside, ec)) continue;
             if (!ec) rt::rename_file(file, aside, ec);
+            if (std::string why; !ec && !move_save_history(file.parent_path(), file, aside, why))
+                rt::log("arcade card: the old licence card's kept copies stay under its first name (%s)", why.c_str());
             break;
         }
         if (ec || std::filesystem::exists(file, ec)) {
@@ -67,6 +76,11 @@ bool store_card(const std::filesystem::path& file, const LicenceCard& card, bool
         }
     }
     const std::vector<uint8_t> bytes = card_to_bytes(card);
+    if (std::string before; rt::read_file(file, before)) {
+        if (std::equal(before.begin(), before.end(), bytes.begin(), bytes.end(), [](char a, uint8_t b) { return static_cast<uint8_t>(a) == b; })) return true;
+        if (std::string why; !backup_save(file.parent_path(), file, why))
+            rt::log("arcade card: the licence card as it was couldn't be kept in save-backups (%s)", why.c_str());
+    }
     if (rt::write_file_atomically(file, {reinterpret_cast<const char*>(bytes.data()), bytes.size()}, &ec)) return true;
     rt::log("arcade card: the licence card couldn't be saved (%s)", ec.message().c_str());
     return false;

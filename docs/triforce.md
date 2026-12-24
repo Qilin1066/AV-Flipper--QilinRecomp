@@ -65,6 +65,12 @@ card button puts in. Buying another moves it aside as `licence-card-1.bin`, then
 ever overwritten. To play with an older card, close the program and swap the files' names. To keep a card
 safe or take it to another computer, copy its file.
 
+The card is written whole through a temporary file. Before it changes, the card as it was is copied to
+`save-backups/licence-card.bin.history`; the five latest copies are kept, and the settings menu's "Previous
+saves" lists them ("Arcade: licence-card") and puts one back at a restart, as it does for a memory card's
+saves. A card moved aside takes its copies with it. The rankings and the machine's own memory
+(`arcade-rankings.bin`, `arcade-backup.bin`) have no such copies.
+
 **The test menu** is the arcade owner's: tests of the controls, lamps and card reader, the game's
 assignments, the adjustment of wheel and pedals, race records and bookkeeping. F2 opens it, by a restart of the game, so not in the middle of a race. The service key (9)
 moves down the list and F2 chooses. In the input test page, which shows each control as you use it, press 9
@@ -101,7 +107,7 @@ a length that is too small: `1F` says 0 and has four bytes, `21` says 2 and has 
 | `10` | operator's switches, 0 for on (`40` test, `80` service), then the bus: `10` started, `01` a node has no address |
 | `11`, `15`, `16` | serial number (16 characters, a dash fifth), firmware and logic versions |
 | `12` | bus power and reset |
-| `14` | four 16-bit counters (answered as zeros) |
+| `14` | four 16-bit counters (answered as zeros: the library stores them and nothing in the game reads them) |
 | `1F` | 20 bytes; the fifth is the region: 1 Japan, 2 USA, 3 export |
 | `21`, `22` | the serial ports' speeds |
 | `23`, `24` | the serial ports' busy flags (only asked of firmware 00.34 and later; this one says 00.33) |
@@ -170,7 +176,9 @@ With a blank `arcade-backup.bin` the adjustment screen follows (see "Playing").
 ## The licence card
 
 With its settings at their defaults the game expects a reader, and stops if none answers. This one
-always answers, with no card in it. The game asks for a cleaning card at the first start of each day
+always answers, with no card in it. It has every command the game asks for: `10`, `20`, `33`, `40`,
+`53`, `78`, `7A`, `7C`, `80`, `A0`, `B0` and `D0`. The game's driver could send one more, `C1`, but
+nothing in the game asks it to; it would stop the program by name. The game asks for a cleaning card at the first start of each day
 and waits for it; the reader says at once that its heads are clean. The card button puts the player's card
 (`licence-card.bin`) in the mouth or takes it out. A card the machine sells becomes that file
 when it is given back; a card already there moves aside to `licence-card-1.bin` and so on. What is
@@ -187,6 +195,14 @@ and is left alone.
 The board reports no media board type, so the game never sends it a program from the disc and never
 looks for a network: it runs as a cabinet on its own. Linked cabinets aren't there; turning on more
 than one cabinet in the test menu makes the game wait for a network.
+
+What the game expects of a cabinet alone, from its code: the link's start (800D86FC) waits for the media
+board's memory to be ready, once, and then looks at the number of cabinets. With one it is done
+(800DA81C, 800D70C4): no packet is made and nothing is waited for. That is the answer it gets.
+
+The game makes each new licence card's number from the media board's serial number and the date and time to
+the minute. There is no such serial here and none is made up, so the cards of every copy of this program
+have the same machine's number in them; two cards differ by when they were bought.
 
 The game asks for the arcade board's own TV format, 6. It has NTSC's lines and rate, and the game's
 library calls it NTSC when asked, so the runtime shows it as NTSC. 24 MB of memory is enough: the

@@ -16,6 +16,8 @@
 #include <limits>
 #include <numeric>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 #include "qilin/path.hpp"
 #include "qilin/rt/file.hpp"
@@ -324,6 +326,60 @@ void Blender::middles(const gx::Frame& f, std::vector<Middle>& out) {
     }
 }
 
+void Blender::places(const gx::Frame& f, std::vector<Place>& out) {
+    out.assign(f.views.size(), {});
+    for (size_t v = 0; v < out.size(); ++v) out[v].side = handedness(f.views[v].m) < 0 ? -1 : 1;
+    for (const gx::Draw& d : f.draws) {
+        if (d.state >= f.state_info.size() || f.state_info[d.state].view >= out.size()) continue;
+        const float* v = d.viewport;
+        const Place at{std::max(std::min(v[0], v[0] + v[2]), float(d.scissor[0])), std::max(std::min(v[1], v[1] + v[3]), float(d.scissor[1])),
+                       std::min(std::max(v[0], v[0] + v[2]), float(d.scissor[0] + d.scissor[2])),
+                       std::min(std::max(v[1], v[1] + v[3]), float(d.scissor[1] + d.scissor[3])), 1};
+        Place& most = out[f.state_info[d.state].view];
+        if (at.x1 > at.x0 && at.y1 > at.y0 && (at.x1 - at.x0) * (at.y1 - at.y0) > (most.x1 - most.x0) * (most.y1 - most.y0))
+            most = {at.x0, at.y0, at.x1, at.y1, most.side};
+    }
+}
+
+// Which of the older frame's views each of the newer's was: a camera a player, and the reflections in
+// what it sees, drawn in the same order every frame. Those of one place on the screen, cameras apart
+// from reflections, pair by their order there, while there are as many: a reflection that comes into one
+// player's view, or goes, moves no camera on to the next one's. What is left (a view that grows or
+// moves) pairs by order, while as many are left, with what it lies over.
+void Blender::pair_views(const gx::Frame& prev, const gx::Frame& cur) {
+    places(prev, prev_places_), places(cur, cur_places_);
+    // The share of all they cover that both do (nothing drawn under either: the same); 0 for a camera and a mirror.
+    const auto shared = [](const Place& a, const Place& b) {
+        const auto area = [](const Place& q) { return std::max(q.x1 - q.x0, 0.0f) * std::max(q.y1 - q.y0, 0.0f); };
+        const float both = area({std::max(a.x0, b.x0), std::max(a.y0, b.y0), std::min(a.x1, b.x1), std::min(a.y1, b.y1), 1});
+        const float all = area(a) + area(b) - both;
+        if (a.side != b.side) return 0.0f;
+        return all > 0 ? both / all : 1.0f;
+    };
+    constexpr float kSame = 0.8f;  // (half the screen and all of it share 0.5)
+    const size_t before = prev.views.size(), now = cur.views.size();
+    older_view_.assign(now, kNone);
+    std::vector<uint8_t>& used = taken_;
+    used.assign(before, 0);
+    for (size_t v = 0; v < now; ++v) {
+        size_t rank = 0, here = 0, there = 0;
+        uint32_t older = kNone;
+        for (size_t o = 0; o < now; ++o)
+            if (shared(cur_places_[v], cur_places_[o]) >= kSame) here += 1, rank += o < v;
+        for (size_t o = 0; o < before; ++o)
+            if (shared(cur_places_[v], prev_places_[o]) >= kSame && there++ == rank) older = uint32_t(o);
+        if (here == there && older != kNone && !used[older]) older_view_[v] = older, used[older] = 1;
+    }
+    const size_t left_now = size_t(std::count(older_view_.begin(), older_view_.end(), kNone)), left_before = size_t(std::count(used.begin(), used.end(), uint8_t(0)));
+    if (left_now != left_before) return;
+    for (size_t v = 0, o = 0; v < now; ++v) {
+        if (older_view_[v] != kNone) continue;
+        while (used[o]) ++o;
+        if (shared(cur_places_[v], prev_places_[o]) > 0) older_view_[v] = uint32_t(o);
+        ++o;
+    }
+}
+
 bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
     ++pairs_;
     counts_ = {};
@@ -349,18 +405,13 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
         return false;
     }
     if (views == 0) return false;
-    // Views pair by their order in the frame, which holds while there are as
-    // many: a camera a player, drawn in the same order every frame. Another
-    // count is a change of scene.
-    if (prev.views.size() != views) {
-        last_step_.assign(views, -1.0f);
-        counts_.cuts = uint32_t(views);
-        return false;
-    }
+    pair_views(prev, cur);
     // A step is known only from the pair just before, ending at this pair's older frame: after a
     // frame that wasn't paired (the renderer had no pictures between for it, or it returned above)
     // the step before is a frame or more older, and its rule would let a cut through.
-    if (last_step_.size() != views || prev.serial != stepped_serial_) last_step_.assign(views, -1.0f);
+    if (last_step_.size() != prev.views.size() || prev.serial != stepped_serial_) last_step_.assign(prev.views.size(), -1.0f);
+    std::swap(step_before_, last_step_);
+    last_step_.assign(views, -1.0f);
     const auto from_parts = [](const PoseParts& p, Pose& o) {
         std::memcpy(o.q, p.q, sizeof o.q), std::memcpy(o.s, p.s, sizeof o.s), std::memcpy(o.t, p.t, sizeof o.t);
         o.rigid = p.rigid;
@@ -368,7 +419,13 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
     bool any = false;
     for (size_t v = 0; v < views; ++v) {
         ViewPair& vp = views_[v];
-        const gx::View& a = prev.views[v], &b = cur.views[v];
+        if (older_view_[v] == kNone) {  // (come into the frame: drawn as it is)
+            ++counts_.cuts;
+            if (g_probe) ++g_probe->cuts;
+            continue;
+        }
+        const gx::View& a = prev.views[older_view_[v]], &b = cur.views[v];
+        const float before = step_before_[older_view_[v]];  // the eye's movement in the pair before
         invert_rigid(b.m, vp.inverse);
         vp.has_projection = a.has_projection && b.has_projection;
         std::memcpy(vp.projection[0], a.projection, 24), std::memcpy(vp.projection[1], b.projection, 24);
@@ -387,8 +444,8 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
         // (A reflection's camera is mirrored in both frames, its third axis the other way about.)
         const bool rigid = pa.rigid && pb.rigid && std::fabs(pa.s[0] - 1) < 1e-2f && std::fabs(pb.s[0] - 1) < 1e-2f && (pa.s[2] > 0) == (pb.s[2] > 0);
         vp.mirror = pb.s[2] > 0 ? 1.0f : -1.0f;
-        const bool cut = !rigid || dot < kCutTurn || (step > kCutStep * far_z && last_step_[v] >= 0 && step > 6.0f * last_step_[v]) ||
-                         (last_step_[v] < 0 && far_z > 0 && step > kCutStep * far_z);
+        const bool cut = !rigid || dot < kCutTurn || (step > kCutStep * far_z && before >= 0 && step > 6.0f * before) ||
+                         (before < 0 && far_z > 0 && step > kCutStep * far_z);
         if (g_probe) {
             g_probe->far_sum += far_z, g_probe->far_max = std::max(g_probe->far_max, far_z), g_probe->step_max = std::max(g_probe->step_max, step);
             ++g_probe->view_step[far_z > 0 ? Probe::bucket(step / far_z) : 0];
@@ -517,7 +574,7 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
                 const int side = handedness(m1);
                 for (size_t j = nearest ? 0 : i; j < (nearest ? m : std::min(i + 1, m)); ++j) {
                     const uint32_t pj = prev_keys_[p + j].index;
-                    if (prev.loads[pj].view != view) continue;
+                    if (prev.loads[pj].view != older_view_[view]) continue;
                     const float* m0 = prev_model(pj);
                     const float own = apart2(m1, m0);
                     if (!(own <= most * most)) continue;

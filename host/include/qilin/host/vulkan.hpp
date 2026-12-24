@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <mutex>
 #include <vector>
 
 namespace qilin::host {
@@ -167,7 +168,7 @@ struct Buffer {
 };
 // Memory for small images, taken from the driver in blocks. A driver's allocation costs it a good
 // part of a millisecond, and a game's new scene brings dozens of textures in one frame.
-// One thread's (the renderer's).
+// Any thread (destroy: once no other uses it).
 class ImageMemory {
 public:
     static constexpr VkDeviceSize kBlock = 32u << 20, kLargest = 4u << 20;  // a larger image has memory of its own
@@ -185,6 +186,7 @@ private:
         uint32_t type;
         std::vector<Place> used;  // in order
     };
+    std::mutex lock_;
     std::vector<Block> blocks_;
 };
 

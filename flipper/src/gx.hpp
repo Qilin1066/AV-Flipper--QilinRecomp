@@ -531,6 +531,7 @@ struct Frame {
     std::vector<Compose> composes;
     std::vector<Packet> packets;
     std::vector<Texture> textures;  // new this frame
+    std::shared_ptr<void> made_textures;  // ... already on their way to the GPU, their texels gone from here (texture.hpp's set_make_textures)
     std::vector<CopyFetch> fetches; // copies read back at its end, before `released` go
     std::vector<int32_t> released;  // texture ids no longer used
     bool alpha_target = true;       // the EFB has alpha (RGBA6_Z24)
@@ -549,7 +550,7 @@ struct Frame {
     void clear() {
         vertices.clear(), small.clear(), tiny.clear(), ground.clear(), lit.clear(), indices.clear(), states.clear(), draws.clear(), copies.clear(), composes.clear(), packets.clear();
         state_info.clear(), loads.clear(), views.clear();
-        textures.clear(), fetches.clear(), released.clear();
+        textures.clear(), made_textures.reset(), fetches.clear(), released.clear();
         alpha_target = true;
         captured = false;
         foretold = confirming = false;

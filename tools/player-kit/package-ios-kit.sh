@@ -91,7 +91,7 @@ cp "$build/ios-kit/lib/libavf_ios_kit.a" "$out/lib/"
 for g in $GAMES; do cp "$build/ios-kit/lib/lib${g}_ios.a" "$out/lib/"; done
 cp "$build/ios-kit/build-flags.txt" "$out/"
 # What the lifted code includes, as the desktop kit's include/ (kit.cmake's install).
-cp "$root"/runtime/include/qilin/rt/*.hpp "$out/include/qilin/rt/"
+for h in cpu native_memory system; do cp "$root/runtime/include/qilin/rt/$h.hpp" "$out/include/qilin/rt/"; done  # (kit.cmake's list)
 cp "$root/host/src/dsp_core.hpp" "$out/include/"
 cp -R "$here/ios/QilinGame.xcodeproj" "$here/ios/Assets.xcassets" "$here/ios/Info.plist" "$here/ios/QilinGame.xcconfig" \
       "$here/ios/app.c" "$out/xcode/"

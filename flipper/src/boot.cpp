@@ -4,9 +4,19 @@
 #include "qilin/rt/report.hpp"
 #include "boot.hpp"
 
+#include <atomic>
+#include <cstdint>
 #include <cstring>
+#include <exception>
+#include <filesystem>
+#include <functional>
+#include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 #include "build.hpp"
 #include "dol.hpp"
@@ -16,6 +26,7 @@
 #include "os.hpp"
 #include "threads.hpp"
 #include "qilin/rt/system.hpp"
+#include "qilin/rt/thread.hpp"
 
 namespace qilin::gen {
 extern const char kDolSha256[];
@@ -78,6 +89,49 @@ void write_boot_info(std::span<const uint8_t> header, std::span<const uint8_t> b
 
 std::optional<qilin::disc::Disc> g_disc;
 
+// The image as first read, or why it can't be. The thread shares it, so one still waiting for a
+// drive when the player closes the window touches nothing that has gone.
+struct Opened {
+    std::filesystem::path path;
+    std::optional<qilin::disc::Disc> disc;
+    std::vector<uint8_t> dol;
+    std::string disc_error, dol_error;
+    std::atomic<bool> done{false};
+
+    void run() {
+        try {
+            auto found = qilin::disc::Disc::open(path);
+            if (!found) {
+                disc_error = found.error();
+            } else {
+                disc.emplace(std::move(*found));
+                if (auto file = disc->dol()) dol.assign(file->begin(), file->end());
+                else dol_error = file.error();
+            }
+        } catch (const std::exception& e) {  // (out of memory: on this thread nobody else would catch it)
+            disc.reset();
+            disc_error = std::string("the disc can't be opened: ") + e.what();
+        }
+        done.store(true, std::memory_order_release);
+    }
+};
+
+std::shared_ptr<Opened> open_disc(const std::filesystem::path& path, const std::function<void()>& waiting) {
+    auto opened = std::make_shared<Opened>();
+    opened->path = path;
+    if (waiting) {
+        try {
+            rt::start_thread([opened] { opened->run(); }).detach();
+        } catch (const std::system_error&) {  // (no thread to be had: here, then, with nobody told meanwhile)
+            opened->run();
+        }
+        while (!opened->done.load(std::memory_order_acquire)) waiting();
+    } else {
+        opened->run();
+    }
+    return opened;
+}
+
 }  // namespace
 
 const qilin::disc::Disc& game_disc() {
@@ -85,10 +139,10 @@ const qilin::disc::Disc& game_disc() {
     return *g_disc;
 }
 
-void load_game(const std::filesystem::path& path) {
-    auto disc = qilin::disc::Disc::open(path);
-    if (!disc) rt::fatal(nullptr, "%s", disc.error().c_str());
-    g_disc.emplace(std::move(*disc));
+void load_game(const std::filesystem::path& path, const std::function<void()>& waiting) {
+    const std::shared_ptr<Opened> opened = open_disc(path, waiting);
+    if (!opened->disc) rt::fatal(nullptr, "%s", opened->disc_error.c_str());
+    g_disc.emplace(std::move(*opened->disc));
     const qilin::disc::Header& header = g_disc->header();
     // This program holds one game's code (game.hpp): its disc, and no other.
     const Game& g = game();
@@ -101,9 +155,8 @@ void load_game(const std::filesystem::path& path) {
                   header.game_id.c_str(), other ? ")" : "", header.revision, std::string(expected->title).c_str(), g.disc_id,
                   expected->revision);
     }
-    const auto file = g_disc->dol();
-    if (!file) rt::fatal(nullptr, "%s", file.error().c_str());
-    auto dol = qilin::Dol::parse(*file);
+    if (!opened->dol_error.empty()) rt::fatal(nullptr, "%s", opened->dol_error.c_str());
+    auto dol = qilin::Dol::parse(opened->dol);
     if (!dol) rt::fatal(nullptr, "%s: main.dol: %s", qilin::utf8_path(path).c_str(), dol.error().c_str());
     // main.dol chooses the description, by its SHA-256, never the disc ID alone.
     if (qilin::build_for(*dol) != expected)

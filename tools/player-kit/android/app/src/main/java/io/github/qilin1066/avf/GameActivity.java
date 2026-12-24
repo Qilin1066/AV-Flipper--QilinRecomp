@@ -118,12 +118,14 @@ public final class GameActivity extends SDLActivity {
         if (controls == null || isFinishing()) { super.onBackPressed(); return; }
         openSettings();
     }
-    // The settings menu exporting a save (flipper/src/menu.cpp's Picker): SDL's dialog for a new file
-    // gives it neither a name nor a type, and a type of "any" may put another ending on the name.
+    // The settings menu exporting a save, a screenshot or a report (flipper/src/menu.cpp's Picker): SDL's
+    // dialog for a new file gives it neither a name nor a type, and a type of "any" may put another
+    // ending on the name.
     @Override public void startActivityForResult(Intent intent, int requestCode) {
         if (Intent.ACTION_CREATE_DOCUMENT.equals(intent.getAction())) {
             String name = nativeGetHint("QILIN_EXPORT_NAME");
-            intent.setType("application/octet-stream");
+            intent.setType(name != null && name.endsWith(".png") ? "image/png"
+                : name != null && name.endsWith(".tar") ? "application/x-tar" : "application/octet-stream");
             if (name != null && !name.isEmpty()) intent.putExtra(Intent.EXTRA_TITLE, name);
         }
         super.startActivityForResult(intent, requestCode);

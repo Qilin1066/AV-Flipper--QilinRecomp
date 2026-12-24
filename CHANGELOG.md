@@ -19,6 +19,8 @@ Nothing has been released. All four games run and play in scripted tests on Wind
 - Music that a busy PC interrupted goes on as it should, in all four games: it could stop for good in the Super Monkey Balls and stutter to its end in the F-Zeros.
 - The launcher of the family's other projects as it is now (28): five languages, a read-only folder explained, no cut titles.
 - Memory cards in the settings menu: the saves on each card listed, copied out to a `.gci` file, brought in (`.gci`, `.gcs`, `.sav`) or deleted, and card B put in or taken out while the game runs.
+- The settings menu's Game page saves a screenshot or a bug report by a button, for touch and controllers; on Android each goes where you choose. Neither holds the menu, and neither makes the game wait for the disk.
+- The first build of a game waits less for one large file on a PC with many cores: the C++ is split into files of like size. The Android app keeps what it has compiled, so a build that was stopped goes on from there and an app update compiles only what changed.
 - F12 saves a picture of the game (`screenshots`), and the window comes back at the size it was left.
 - Controllers: back paddles, Share and the touchpad can be assigned; quick taps between two reads count; two controllers of one kind are told apart.
 - The sound follows a change of the Windows volume or of the device's rate, and fades instead of clicking when it is interrupted.
@@ -29,7 +31,8 @@ Nothing has been released. All four games run and play in scripted tests on Wind
 - Sound at the console's true rates (48042.7 and 32028.5 Hz).
 - A slow host drive makes a load longer instead of stopping the game.
 - A graphics driver that stops while you play no longer ends the game: the window closes for a moment, everything is made again and the game goes on. If it happens three times in two minutes, a message says so; saves stay safe.
-- On phones and other GPUs that can't set blending per draw, a new effect's pipeline is built beside the drawing instead of in it.
+- On phones and other GPUs that can't set blending per draw, a new effect's pipeline is built beside the drawing instead of in it, and "Starting..." stays until those of the first picture are there.
+- Most hitches where a new scene begins are shorter: its textures and buffers are made beside the drawing.
 - On those GPUs the effects each game is known to use are built from the start, so few are left to wait for (`tools/blend_states.py`).
 - On Android, building pipelines and other background work leave the phone's fastest cores to the game.
 - A display list the game makes again while the GPU thread is behind no longer changes a frame already sent.

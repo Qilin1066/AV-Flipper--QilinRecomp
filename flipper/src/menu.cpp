@@ -11,10 +11,16 @@
 
 #include <algorithm>
 #include <array>
-#include <iterator>
-#include <mutex>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
+#include <filesystem>
+#include <iterator>
+#include <memory>
+#include <mutex>
 #include <ctime>
 #include <new>
 #include <string>
@@ -61,11 +67,27 @@ constexpr const char* kClose = "Close";
 constexpr const char* kFrameTimes = "Frame times";
 constexpr const char* kPress = "Press a pad's button, stick or trigger, or a key... (%u s)";
 constexpr const char* kPressReset = "Press any pad's button, or a key... (%u s)";
+constexpr const char* kRemove = "Pressed by (tap one to remove it)";
+constexpr const char* kComeBack = "(a tap, or any button, comes back)";
+#if defined(QILIN_ANDROID)
+constexpr const char* kNoControllers = "None connected: the touch controls (if they are on) or a keyboard play the first controller port.";
+#else
+constexpr const char* kNoControllers = "None connected: a keyboard plays the first controller port.";
+#endif
+constexpr const char* kFill = "Fill the screen";
+constexpr const char* kAutoScale = "Auto (the screen's size: %ux now)";
+constexpr const char* kAutoScaleSays = "Auto follows the screen's height. The GPU's work grows with the square.";
 #else
 constexpr const char* kClose = "Close (Esc)";
 constexpr const char* kFrameTimes = "Frame times (F3)";
 constexpr const char* kPress = "Press a key, a pad's button, stick or trigger, or click... (Esc: cancel, %u s)";
 constexpr const char* kPressReset = "Press a key, any pad's button, or click... (Esc: cancel, %u s)";
+constexpr const char* kRemove = "Pressed by (click one to remove it)";
+constexpr const char* kComeBack = "(any key or button comes back)";
+constexpr const char* kNoControllers = "None connected: the keyboard plays the first controller port.";
+constexpr const char* kFill = "Fill the window";
+constexpr const char* kAutoScale = "Auto (the window's size: %ux now)";
+constexpr const char* kAutoScaleSays = "Auto follows the window's height. The GPU's work grows with the square.";
 #endif
 // What an option that needs the game patched says beside it (enhance.hpp).
 constexpr const char* kNeedsAspect = "(not in this game yet: its cameras haven't been found; the picture is 4:3)";
@@ -84,6 +106,22 @@ PFN_vkVoidFunction load_offscreen(const char* name, void*) {
 }
 void check(VkResult r) {
     if (r < 0) qilin::rt::log("settings menu: Vulkan error %d", int(r));
+}
+
+// The next item, with this text and `more` beside it, on the last one's line, if the whole of it fits
+// there: on a phone or in a narrow window it goes under it, where it was cut off or squeezed into a
+// column a word wide.
+void beside(const char* text, float more = 0.0f) {
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + ImGui::CalcTextSize(text).x + more <= right) ImGui::SameLine();
+}
+// (more: a box or a round button before the text; a button's own edges)
+float tick_width() { return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x; }
+float button_width() { return 2 * ImGui::GetStyle().FramePadding.x; }
+// An explanation in grey, beside the last item or under it.
+void explain(const char* text) {
+    beside(text);
+    ImGui::TextDisabled("%s", text);
 }
 
 uint32_t lowest_bit(uint32_t v) { return v & (~v + 1); }
@@ -142,6 +180,78 @@ std::string input_label(const Binding& b) {
         if (SDL_StepUTF8(&at, nullptr) > 0xFF) return binding_label(b);
     return label;
 }
+
+#if defined(QILIN_ANDROID)
+// Android has no folder both the app and the player can name: a save goes out to, and comes in from,
+// the place chosen in the system's file picker (SDL's dialogs; GameActivity.java gives the new file its
+// name). The picker covers the game, so its answer comes later, on the app's own thread and perhaps to
+// another Menu (one made again after a lost device): it is kept here for whichever ticks next.
+struct Picker {
+    std::mutex lock;
+    enum class Asked { nothing, export_to, import_from, picture_to } asked = Asked::nothing;
+    bool answered = false;
+    std::string uri, error;      // (neither: the picker was closed)
+    std::filesystem::path file;  // the copy to go out
+    uint32_t slot = 0;           // the card it is for
+    bool replace = false;
+};
+Picker g_picker;
+bool picker_free() {
+    const std::lock_guard lock(g_picker.lock);
+    return g_picker.asked == Picker::Asked::nothing;
+}
+// Copies on their way out or in; an import's in a folder of its own, cleared after it.
+std::filesystem::path sharing_folder(const std::filesystem::path& folder) { return folder / "sharing"; }
+void SDLCALL picker_answered(void*, const char* const* files, int) {
+    const std::lock_guard lock(g_picker.lock);
+    if (!files) g_picker.error = SDL_GetError();
+    else if (files[0]) g_picker.uri = files[0];
+    g_picker.answered = true;
+}
+// Asks for a place, unless one is being chosen already.
+bool ask_picker(Picker::Asked what, SDL_Window* window, uint32_t slot, bool replace, const std::filesystem::path& file) {
+    {
+        const std::lock_guard lock(g_picker.lock);
+        if (g_picker.asked != Picker::Asked::nothing) return false;
+        g_picker.asked = what, g_picker.answered = false;
+        g_picker.uri.clear(), g_picker.error.clear();
+        g_picker.file = file, g_picker.slot = slot, g_picker.replace = replace;
+    }
+    if (what != Picker::Asked::import_from) {
+        SDL_SetHint("QILIN_EXPORT_NAME", qilin::utf8_path(file.filename()).c_str());
+        SDL_ShowSaveFileDialog(picker_answered, nullptr, window, nullptr, 0, nullptr);
+    } else {
+        SDL_ShowOpenFileDialog(picker_answered, nullptr, window, nullptr, 0, nullptr, false);
+    }
+    return true;
+}
+// One file's bytes to another, either a path or what the picker gave; no more than `most` (0: any size).
+bool copy_file(const std::string& from, const std::string& to, size_t most, std::string& error) {
+    SDL_IOStream* in = SDL_IOFromFile(from.c_str(), "rb");
+    if (!in) {
+        error = std::string("it can't be read: ") + SDL_GetError();
+        return false;
+    }
+    SDL_IOStream* out = SDL_IOFromFile(to.c_str(), "wb");
+    if (!out) error = std::string("it can't be written there: ") + SDL_GetError();
+    std::vector<uint8_t> bytes(size_t{256} << 10);
+    size_t size = 0;
+    while (error.empty()) {
+        const size_t got = SDL_ReadIO(in, bytes.data(), bytes.size());
+        size += got;
+        if (got == 0) {
+            if (SDL_GetIOStatus(in) != SDL_IO_STATUS_EOF) error = std::string("it can't be read: ") + SDL_GetError();
+            break;
+        }
+        if (most && size > most) error = "it is larger than a whole card";
+        else if (SDL_WriteIO(out, bytes.data(), got) != got) error = std::string("it can't be written there: ") + SDL_GetError();
+    }
+    SDL_CloseIO(in);
+    // (Closed whatever happened; a full disk or a lost connection may only show there.)
+    if (out && !SDL_CloseIO(out) && error.empty()) error = std::string("it can't be written there: ") + SDL_GetError();
+    return error.empty();
+}
+#endif
 
 }  // namespace
 
@@ -227,6 +337,12 @@ Menu::Menu(host::Display& display, Settings& settings, std::filesystem::path fol
         ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cb);
     });
     display.set_event_hook([this](const void* e) { return handle(e); });
+#if defined(QILIN_ANDROID)
+    if (picker_free()) {  // (what a program ended meanwhile left there)
+        std::error_code ec;
+        std::filesystem::remove_all(sharing_folder(folder_), ec);
+    }
+#endif
     ok_ = true;
     if (!window) {
         qilin::rt::log("the settings menu: %zu scripted steps (AVF_MENU), drawn into the offscreen picture", script_.size());
@@ -402,10 +518,7 @@ bool Menu::handle(const void* event) {
                 return true;
             }
             if (!e.key.repeat && e.key.key == SDLK_F9) {  // a capture of the next frames, for a report
-                if (!frames_wanted_) {
-                    frames_wanted_ = kCaptureFrames, frames_.clear();
-                    capture_last_frame_ms_ = SDL_GetTicks();
-                }
+                start_capture();
                 return true;
             }
             // F12: a screenshot, unless the player has made it a control (it isn't kept for the program).
@@ -525,10 +638,10 @@ void Menu::tick() {
         ImGui::GetIO().ClearInputKeys();
     }
     run_script();
-    say_screenshot();
 #if defined(QILIN_ANDROID)
     take_picked_file();
 #endif
+    say_pictures();
     ImGuiIO& io = ImGui::GetIO();
     if (open_ && capture_ >= 0) {
         // A pad's button, stick or trigger, or a click, pressed since it began sets the control.
@@ -552,7 +665,7 @@ void Menu::tick() {
     if (frames_wanted_ && (open_ || SDL_GetTicks() - capture_last_frame_ms_ >= 1000)) {
         capture_stuck_ = !open_;
         if (capture_stuck_) qilin::rt::log("F9: no new frame for a second: finishing the capture");
-        if (frames_.empty()) take_capture_frame();
+        if (!report_ || report_->asked == 0) take_capture_frame();
         finish_capture();
         capture_stuck_ = false;
     }
@@ -596,43 +709,46 @@ void Menu::frame_shown() {
     if (--frames_wanted_ == 0) finish_capture();
 }
 
+void Menu::start_capture() {
+    if (frames_wanted_ || !may_save_picture()) return;
+    frames_wanted_ = kCaptureFrames, report_ = std::make_shared<Report>();
+    capture_last_frame_ms_ = SDL_GetTicks();
+}
+
 void Menu::take_capture_frame() {
     // A large window's pictures (8K: 130 MB each as RGBA, then the PNG) can be more than the memory
     // left: the capture goes on without that one and says so, rather than the allocation's
     // exception ending the game (it was thrown out of the main loop).
+    if (!report_) report_ = std::make_shared<Report>();
+    ++report_->asked;
+    const auto lost = [](Report& to) {
+        if (to.lost++ == 0) qilin::rt::log("F9: not enough memory for a picture of the capture: it goes on without");
+    };
     try {
         uint32_t w = 0, h = 0;
-        const std::vector<uint8_t> rgba = display_.capture(w, h);
-        auto png = host::png_rgb(rgba, w, h);
-        if (!png.empty()) frames_.push_back(std::move(png));
+        auto rgba = std::make_shared<std::vector<uint8_t>>(display_.capture(w, h));
+        shot_writer_.post([report = report_, rgba, w, h, lost] {
+            try {
+                auto png = host::png_rgb(*rgba, w, h);
+                if (!png.empty()) report->frames.push_back(std::move(png));
+            } catch (const std::bad_alloc&) {
+                lost(*report);
+            }
+        });
     } catch (const std::bad_alloc&) {
-        if (frames_lost_++ == 0) qilin::rt::log("F9: not enough memory for a picture of the capture: it goes on without");
+        lost(*report_);
     }
 }
 
 // captures/capture-<date>-<time>.tar in the data folder: the pictures, the
-// log so far, the settings, and what the program knows of the machine.
+// log so far, the settings, and what the program knows of the machine. Written by the pictures'
+// thread, after the last of them is encoded.
 void Menu::finish_capture() {
     frames_wanted_ = 0;
     std::fflush(nullptr);  // the log, as far as it has got
     char stamp[32] = "unknown";
     const std::time_t now = std::time(nullptr);
     if (const std::tm* local = std::localtime(&now)) std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", local);
-    const std::filesystem::path dir = folder_ / "captures";
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-    // A second capture within the same second gets a name of its own instead of replacing the first.
-    const std::string base = std::string("capture-") + stamp;
-    std::string name = base;
-    for (int n = 2; n < 100 && std::filesystem::exists(dir / (name + ".tar"), ec); ++n) name = base + "-" + std::to_string(n);
-    const std::filesystem::path file = dir / (name + ".tar");
-    host::TarWriter tar(file);
-    for (size_t i = 0; i < frames_.size(); ++i)
-        tar.add(name + "/frame_" + std::to_string(i + 1) + ".png", frames_[i].data(), frames_[i].size());
-    const std::string settings = settings_text(s_);
-    tar.add_text(name + "/" + settings_name(), settings);
-    const std::string log = std::string(game().exe) + ".log";
-    tar.add_text_file(name + "/" + log, folder_ / log);  // (a run with AVF_SAVE_DIR elsewhere has none here: left out)
     std::string info = std::string("AV-Flipper QilinRecomp ") + AVF_VERSION + " (" + qilin::rt::platform() + "): " + game().title + "\n";
     info += "graphics device: " + display_.device_name() + "\n";
     info += "render resolution: " + std::to_string(running_scale_) + "x\n";
@@ -644,24 +760,51 @@ void Menu::finish_capture() {
                   ft.average_ms, ft.low1_fps, ft.low01_fps, ft.worst_ms, unsigned(ft.frames));
     info += line;
     for (const std::string& detail : frame_details_) info += detail + "\n";
-    info += "frames captured: " + std::to_string(frames_.size()) +
-            (open_            ? " (the settings menu was open: the paused picture)\n"
-             : capture_stuck_ ? " (the game stopped drawing before capture completed)\n"
-                              : "\n");
-    if (frames_lost_) info += "pictures left out for lack of memory: " + std::to_string(frames_lost_) + "\n";
     info += "game frames so far: " + std::to_string(frame_count()) + "\n";
-    tar.add_text(name + "/info.txt", info);
-    const bool ok = tar.close();
-    frames_.clear();
-    frames_lost_ = 0;
-    banner_ = ok ? "Captured for a report: " + qilin::utf8_path(file) : "The capture couldn't be written to " + qilin::utf8_path(file);
-    banner_until_ = SDL_GetTicks() + kBannerMs;
-    qilin::rt::log("%s", banner_.c_str());
+    const char* state = open_            ? " (the settings menu was open: the paused picture)\n"
+                        : capture_stuck_ ? " (the game stopped drawing before capture completed)\n"
+                                         : "\n";
+    ++pictures_writing_;
+    shot_writer_.post([this, report = std::exchange(report_, nullptr), info = std::move(info), state, base = std::string("capture-") + stamp,
+                       settings = settings_text(s_), dir = picture_folder("captures"), folder = folder_] {
+        std::string said;
+        std::filesystem::path written;
+        try {
+            std::error_code ec;
+            std::filesystem::create_directories(dir, ec);
+            // A second capture within the same second gets a name of its own instead of replacing the first.
+            std::string name = base;
+            for (int n = 2; n < 100 && std::filesystem::exists(dir / (name + ".tar"), ec); ++n) name = base + "-" + std::to_string(n);
+            const std::filesystem::path file = dir / (name + ".tar");
+            host::TarWriter tar(file);
+            for (size_t i = 0; i < report->frames.size(); ++i)
+                tar.add(name + "/frame_" + std::to_string(i + 1) + ".png", report->frames[i].data(), report->frames[i].size());
+            tar.add_text(name + "/" + settings_name(), settings);
+            const std::string log = std::string(game().exe) + ".log";
+            tar.add_text_file(name + "/" + log, folder / log);  // (a run with AVF_SAVE_DIR elsewhere has none here: left out)
+            std::string text = info + "frames captured: " + std::to_string(report->frames.size()) + state;
+            if (report->lost) text += "pictures left out for lack of memory: " + std::to_string(report->lost) + "\n";
+            tar.add_text(name + "/info.txt", text);
+            if (tar.close()) said = "Captured for a report: " + qilin::utf8_path(file), written = file;
+            else said = "The capture couldn't be written to " + qilin::utf8_path(file);
+        } catch (const std::exception& e) {  // (out of memory, above all: no reason to end the game)
+            said = std::string("The capture couldn't be saved: ") + e.what();
+        }
+        picture_done(std::move(said), std::move(written));
+    });
+}
+
+// What the pictures' thread has to say of one (and where it is), for the main loop's next pass.
+void Menu::picture_done(std::string said, std::filesystem::path written) {
+    qilin::rt::log("%s", said.c_str());
+    const std::lock_guard lock(shot_lock_);
+    shots_done_.push_back({std::move(said), std::move(written)});
 }
 
 // F12: the last picture as it is shown (the settings' passes and look; not the menu over it), as a PNG in
 // screenshots/ in the data folder, named by the time.
 void Menu::take_screenshot() {
+    if (!may_save_picture()) return;
     uint32_t w = 0, h = 0;
     std::vector<uint8_t> rgba;
     try {
@@ -670,7 +813,7 @@ void Menu::take_screenshot() {
         rgba.clear();
     }
     if (rgba.empty() || size_t{w} * h * 4 != rgba.size()) {
-        notify("No picture to save yet.", kBannerMs);
+        notify(picture_note_ = "No picture to save yet.", kBannerMs);
         return;
     }
     // Opaque whatever the window's format kept in its alpha: a viewer showed a picture with a
@@ -679,8 +822,10 @@ void Menu::take_screenshot() {
     char stamp[32] = "unknown";
     const std::time_t now = std::time(nullptr);
     if (const std::tm* local = std::localtime(&now)) std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", local);
-    shot_writer_.post([this, w, h, rgba = std::move(rgba), dir = folder_ / "screenshots", base = std::string("avf-") + stamp] {
+    ++pictures_writing_;
+    shot_writer_.post([this, w, h, rgba = std::move(rgba), dir = picture_folder("screenshots"), base = std::string("avf-") + stamp] {
         std::string said = "The screenshot couldn't be saved: too many in this second.", error;
+        std::filesystem::path written;
         try {
             std::error_code ec;
             std::filesystem::create_directories(dir, ec);
@@ -690,24 +835,55 @@ void Menu::take_screenshot() {
                 if (made == host::NewPng::kept) continue;  // (one this second already: the next name)
                 said = made == host::NewPng::written ? "Screenshot: " + qilin::utf8_path(file)
                                                      : "The screenshot couldn't be saved to " + qilin::utf8_path(file) + ": " + error;
+                if (made == host::NewPng::written) written = file;
                 break;
             }
         } catch (const std::exception& e) {  // (out of memory, above all: no reason to end the game)
             said = std::string("The screenshot couldn't be saved: ") + e.what();
         }
-        qilin::rt::log("%s", said.c_str());
-        const std::lock_guard lock(shot_lock_);
-        shot_said_ = std::move(said);
+        picture_done(std::move(said), std::move(written));
     });
 }
 
-void Menu::say_screenshot() {
-    std::string said;
+void Menu::say_pictures() {
+    std::vector<PictureDone> done;
     {
         const std::lock_guard lock(shot_lock_);
-        said.swap(shot_said_);
+        done.swap(shots_done_);
     }
-    if (!said.empty()) banner_ = std::move(said), banner_until_ = SDL_GetTicks() + kBannerMs;
+    for (PictureDone& d : done) {
+        if (pictures_writing_) --pictures_writing_;
+        picture_note_ = std::move(d.said);
+#if defined(QILIN_ANDROID)
+        if (!d.file.empty()) {  // (written in the app's own folder, which no other app sees)
+            picture_note_ = "Choose where to save it.";
+            to_share_.push_back(std::move(d.file));
+            continue;
+        }
+#endif
+        banner_ = picture_note_, banner_until_ = SDL_GetTicks() + kBannerMs;
+    }
+#if defined(QILIN_ANDROID)
+    share_next_picture();
+#endif
+}
+
+// The game's picture (never the menu's) and a report for a bug, by buttons: a phone and a controller
+// have no F12 or F9.
+void Menu::pictures_section() {
+    ImGui::SeparatorText("Pictures of the game");
+    const bool busy = pictures_writing_ > 0 || frames_wanted_ > 0;
+    ImGui::BeginDisabled(busy);
+    if (button("Save a screenshot")) take_screenshot();
+    beside("Save a bug report", button_width());
+    if (button("Save a bug report")) start_capture();
+    ImGui::EndDisabled();
+    if (busy) picture_note_ = "Saving...";
+    if (!picture_note_.empty()) ImGui::TextWrapped("%s", picture_note_.c_str());
+    ImGui::TextDisabled("The paused picture, without this menu. A bug report holds the picture, the settings and the log: send it with what went wrong.");
+#if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
+    ImGui::TextDisabled("While playing, F12 saves a screenshot, and F9 a report with the next four pictures.");
+#endif
 }
 
 // F3: how evenly frames reach the screen, top left. The lows are the frame
@@ -756,7 +932,9 @@ void Menu::draw_hint() {
     ImGui::Begin("##hint", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
                      ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::PushTextWrapPos(size.x - 4 * pad);  // (a long path ran off a narrow screen)
     ImGui::TextUnformatted(SDL_GetTicks() < banner_until_ ? banner_.c_str() : kHint);
+    ImGui::PopTextWrapPos();
     ImGui::End();
 }
 
@@ -776,12 +954,14 @@ void Menu::draw_starting() {
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
                      ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings);
     const unsigned seconds = static_cast<unsigned>((SDL_GetTicks() - starting_since_) / 1000);
+    ImGui::PushTextWrapPos(size.x * 0.9f);
     ImGui::Text("Starting %s... %u s", game().title, seconds);
 #if defined(QILIN_IOS) || defined(QILIN_ANDROID)
     if (seconds >= 10) ImGui::TextUnformatted("This takes longer while the device is busy with other work.");
 #else
     if (seconds >= 10) ImGui::TextUnformatted("This takes longer while the PC is busy with other work.");
 #endif
+    ImGui::PopTextWrapPos();
     ImGui::End();
 }
 
@@ -810,7 +990,9 @@ void Menu::draw_menu() {
     if (ImGui::Button("Quit the game")) ImGui::OpenPopup("Quit the game?");
     if (ImGui::BeginPopupModal("Quit the game?", nullptr,
                                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove)) {
+        ImGui::PushTextWrapPos(std::min(ImGui::GetFontSize() * 32.0f, size.x * 0.85f));
         ImGui::Text("Quit %s? Progress since the game last saved is lost.", game().title);
+        ImGui::PopTextWrapPos();
         if (ImGui::Button("Keep playing") || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
             ImGui::IsKeyPressed(ImGui::GetIO().ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceDown : ImGuiKey_GamepadFaceRight, false))
             ImGui::CloseCurrentPopup();
@@ -863,7 +1045,7 @@ void Menu::controls_page() {
             if (devices[j].name == devices[i].name) ++same, before += j < i;
         if (same > 1) devices[i].name += " (" + std::to_string(before + 1) + ")";
     }
-    if (devices.empty()) ImGui::TextDisabled("None connected: the keyboard plays the first controller port.");
+    if (devices.empty()) ImGui::TextDisabled("%s", kNoControllers);
     for (const auto& device : devices) ImGui::BulletText("%s", device.name.c_str());
     // The four ports: who plays each.
     if (ImGui::BeginTable("ports", 4, ImGuiTableFlags_SizingStretchProp)) {
@@ -927,16 +1109,17 @@ void Menu::controls_page() {
         if (ImGui::SliderInt(label, &v, lo, hi, "%d%%", ImGuiSliderFlags_AlwaysClamp)) value = unsigned(v);
     };
     percent("Stick dead zone", s_.stick_deadzone, 0, 50);
-    percent("Trigger click (where L and R press)", s_.trigger_threshold, 5, 95);
-    percent("Stick press threshold (a stick bound to a button)", s_.stick_threshold, 5, 95);
+    percent("Trigger click (L and R)", s_.trigger_threshold, 5, 95);
+    percent("Stick press threshold", s_.stick_threshold, 5, 95);
+    ImGui::TextDisabled("How far a stick set for a button goes before it presses it.");
     percent("Rumble strength", s_.rumble_strength, 0, 100);
     display_.set_input_thresholds(s_.stick_threshold, s_.trigger_threshold);
 
     ImGui::SeparatorText("The GameCube controller's controls");
     for (unsigned p = 0; p < kPlayers; ++p) {
-        if (p) ImGui::SameLine();
         char label[16];
         std::snprintf(label, sizeof label, "Player %u", p + 1);
+        if (p) beside(label, tick_width());
         ImGui::BeginDisabled(capture_ >= 0);
         if (ImGui::RadioButton(label, player_ == p)) player_ = p, note_.clear();
         ImGui::EndDisabled();
@@ -945,7 +1128,7 @@ void Menu::controls_page() {
     auto& controls = s_.players[player_].controls;
     if (ImGui::BeginTable("bindings", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch, 0.28f);
-        ImGui::TableSetupColumn("Pressed by (click one to remove it)", ImGuiTableColumnFlags_WidthStretch, 0.57f);
+        ImGui::TableSetupColumn(kRemove, ImGuiTableColumnFlags_WidthStretch, 0.57f);
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch, 0.15f);
         ImGui::TableHeadersRow();
         for (unsigned c = 0; c < kControlCount; ++c) {
@@ -963,7 +1146,7 @@ void Menu::controls_page() {
                 if (list.empty()) ImGui::TextDisabled("unused");
                 for (size_t i = 0; i < list.size(); ++i) {
                     ImGui::PushID(int(i));
-                    if (i) ImGui::SameLine();
+                    if (i) beside(input_label(list[i]).c_str(), button_width());
                     if (ImGui::SmallButton(input_label(list[i]).c_str())) {
                         list.erase(list.begin() + std::ptrdiff_t(i));
                         controls_changed_ = true;
@@ -1006,7 +1189,7 @@ void Menu::controls_page() {
             if (s_.reset.empty()) ImGui::TextDisabled("unused");
             for (size_t i = 0; i < s_.reset.size(); ++i) {
                 ImGui::PushID(int(i) + 1000);
-                if (i) ImGui::SameLine();
+                if (i) beside(input_label(s_.reset[i]).c_str(), button_width());
                 if (ImGui::SmallButton(input_label(s_.reset[i]).c_str())) {
                     s_.reset.erase(s_.reset.begin() + std::ptrdiff_t(i));
                     controls_changed_ = true;
@@ -1126,7 +1309,11 @@ void Menu::display_page() {
         int hud = int(s_.hud);
         if (ImGui::Combo("HUD (wider than 4:3)", &hud, kHud, 3)) s_.hud = Hud(hud);
         ImGui::EndDisabled();
+#if defined(QILIN_ANDROID)
+        if (can) ImGui::TextDisabled("(wider: more at the sides)");  // (no other app sees the settings file)
+#else
         if (can) ImGui::TextDisabled("(wider: more at the sides; any width:height in %s)", settings_name().c_str());
+#endif
         else ImGui::TextDisabled("%s", kNeedsAspect);
         // The HUD moved in from the screen's edges (hud.hpp's insets), as in the other Qilin recomps.
         static constexpr const char* kPlacement[] = {"Original", "Custom"};
@@ -1144,7 +1331,7 @@ void Menu::display_page() {
     {
         // The render resolution, with the size it gives.
         const auto name = [&](unsigned k) {
-            if (k == 0) std::snprintf(label, sizeof label, "Auto (the window's size: %ux now)", running_scale_);
+            if (k == 0) std::snprintf(label, sizeof label, kAutoScale, running_scale_);
             else std::snprintf(label, sizeof label, k == 1 ? "%ux, %ux%u (the original)" : "%ux, %ux%u", k, 640 * k, 480 * k);
             return label;
         };
@@ -1154,24 +1341,22 @@ void Menu::display_page() {
                 if (ImGui::Selectable(name(k), s_.scale == k)) s_.scale = k;
             ImGui::EndCombo();
         }
-        ImGui::TextDisabled(s_.scale == 0 ? "Auto follows the window's height. The GPU's work grows with the square."
+        ImGui::TextDisabled("%s", s_.scale == 0 ? kAutoScaleSays
                                           : "The GPU's work grows with the square: 4x is 16 times the pixels of 1x.");
     }
     int mode = int(s_.scaling);
     ImGui::RadioButton("Whole multiples (sharpest)", &mode, int(host::Scaling::integer));
-    ImGui::SameLine();
+    beside("Fit (keeps its shape)", tick_width());
     ImGui::RadioButton("Fit (keeps its shape)", &mode, int(host::Scaling::fit));
-    ImGui::SameLine();
-    ImGui::RadioButton("Fill the window", &mode, int(host::Scaling::stretch));
+    beside(kFill, tick_width());
+    ImGui::RadioButton(kFill, &mode, int(host::Scaling::stretch));
     s_.scaling = host::Scaling(mode);
     ImGui::Checkbox("SMAA anti-aliasing", &s_.smaa);
-    ImGui::SameLine();
-    ImGui::TextDisabled("(smooths jagged edges; with a higher render resolution, smoother still)");
+    explain("(smooths jagged edges; with a higher render resolution, smoother still)");
     ImGui::BeginDisabled(!display_.fsr_available());
     ImGui::Checkbox("AMD FSR 1 upscaling", &s_.fsr);
     ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::TextDisabled(!display_.fsr_available()                    ? "(this graphics device has no compute shaders)"
+    explain(!display_.fsr_available()                    ? "(this graphics device has no compute shaders)"
                         : s_.scaling == host::Scaling::integer ? "(not at whole multiples)"
                                                                : "(where the picture is shown larger than it's drawn)");
     // (FSR 3's sharpening is this one too: with FSR 3 on and FSR 1 off it couldn't be set here.)
@@ -1181,14 +1366,14 @@ void Menu::display_page() {
     }
     int look = int(s_.look);
     ImGui::RadioButton("Plain", &look, int(host::Look::plain));
-    ImGui::SameLine();
+    beside("CRT television", tick_width());
     ImGui::RadioButton("CRT television", &look, int(host::Look::crt));
     s_.look = host::Look(look);
     if (s_.look == host::Look::crt) {
         int scan = int(s_.scanlines), mask = int(s_.mask);
         if (ImGui::SliderInt("Scanlines", &scan, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) s_.scanlines = unsigned(scan);
         if (ImGui::SliderInt("Phosphor stripes", &mask, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) s_.mask = unsigned(mask);
-        ImGui::TextDisabled("The raster is the console's own lines: it shows best at Whole multiples, or a large window.");
+        ImGui::TextDisabled("The raster is the console's own lines: it shows best at Whole multiples, or drawn large.");
     } else {
         ImGui::Checkbox("Smooth (bilinear; off: sharp pixels)", &s_.smooth);
     }
@@ -1196,8 +1381,7 @@ void Menu::display_page() {
     // (Unlimited presents without waiting for the display whatever the box says: said, as ticking it
     // changed nothing to be seen.)
     if (s_.vsync && s_.frame_rate == FrameRate::unlimited && enhance::frame_rate_supported()) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("(off while the frame rate is Unlimited)");
+        explain("(off while the frame rate is Unlimited)");
     }
     {
         static constexpr const char* kRates[] = {"60 (original)", "60", "The display's refresh rate", "Unlimited", "A number of my own"};
@@ -1211,7 +1395,11 @@ void Menu::display_page() {
                 s_.frame_rate_hz = unsigned(hz);
             // Left at 60, it's the file's "60" (each frame as it comes), as it would read back at the next start
             if (ImGui::IsItemDeactivatedAfterEdit() && s_.frame_rate_hz == 60) s_.frame_rate = FrameRate::sixty;
+#if defined(QILIN_IOS) || defined(QILIN_ANDROID)
+            ImGui::TextDisabled("(with vsync, no more than the display's refresh)");
+#else
             ImGui::TextDisabled("(Ctrl+click to type a number; with vsync, no more than the display's refresh)");
+#endif
         }
         if (s_.frame_rate != FrameRate::original && s_.frame_rate != FrameRate::sixty) {
             int delay = int(std::min(s_.interpolation_delay, 100u));
@@ -1241,8 +1429,7 @@ void Menu::display_page() {
     ImGui::Checkbox("Low latency (with vsync: at most one frame waiting)", &s_.low_latency);
     ImGui::EndDisabled();
     if (!display_.gpu().present_wait) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("(this graphics device can't wait for a frame to reach the screen)");
+        explain("(this graphics device can't wait for a frame to reach the screen)");
     }
     ImGui::Checkbox(kFrameTimes, &s_.performance_overlay);
 #if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)  // iPadOS and Android: the display's own refresh, no modes to choose
@@ -1257,8 +1444,7 @@ void Menu::display_page() {
     if (!display_.mode_note().empty()) ImGui::TextWrapped("%s", display_.mode_note().c_str());
 #endif
     if (ImGui::Button("Look at the picture")) peek_ = true;
-    ImGui::SameLine();
-    ImGui::TextDisabled("(any key or button comes back)");
+    explain(kComeBack);
 
     ImGui::SeparatorText("Enhancements");
     const float limit = display_.gpu().max_anisotropy;
@@ -1324,8 +1510,7 @@ void Menu::display_page() {
             ImGui::TextDisabled("Temporal anti-aliasing of the 3D scene, before the effects and the HUD, in MSAA's place.");
         if (s_.fsr3 != Fsr3::off) {
             ImGui::Checkbox("FSR 3 frame generation", &s_.fsr3_frame_generation);
-            ImGui::SameLine();
-            ImGui::TextDisabled("(a frame made between each two; a display of 120 Hz or more)");
+            explain("(a frame made between each two; a display of 120 Hz or more)");
         }
     }
     char distance_label[24];
@@ -1356,9 +1541,10 @@ void Menu::display_page() {
     }
     ImGui::TextDisabled("In use: %s. A change takes effect the next time the game starts.", display_.device_name().c_str());
 
+#if !defined(QILIN_ANDROID)  // (their folders are the app's own there: no other app can put a file in them, or take one out)
     ImGui::SeparatorText("Texture packs");
     ImGui::Checkbox("Load texture packs", &s_.texture_load);
-    ImGui::SameLine();
+    beside("Reload texture pack", button_width());
     ImGui::BeginDisabled(!s_.texture_load);
     if (ImGui::Button("Reload texture pack")) reload_textures_ = true;
     ImGui::EndDisabled();
@@ -1367,6 +1553,7 @@ void Menu::display_page() {
     ImGui::TextDisabled("Each texture the game draws saved once to textures/dump, named <hash>_<format>_<width>x<height>.png.");
     ImGui::TextDisabled("Both take effect when the menu closes (loading switched on reads the folder again; Reload reads it again for "
                         "files added, edited or removed while the game runs).");
+#endif
 }
 
 void Menu::restart_game() {
@@ -1396,75 +1583,6 @@ std::filesystem::path typed_path(const char* text) {
     if (t.size() >= 2 && t.front() == '"' && t.back() == '"') t = t.substr(1, t.size() - 2);
     return qilin::native_path(t);
 }
-#else
-// Android has no folder both the app and the player can name: a save goes out to, and comes in from,
-// the place chosen in the system's file picker (SDL's dialogs; GameActivity.java gives the new file its
-// name). The picker covers the game, so its answer comes later, on the app's own thread and perhaps to
-// another Menu (one made again after a lost device): it is kept here for whichever ticks next.
-struct Picker {
-    std::mutex lock;
-    enum class Asked { nothing, export_to, import_from } asked = Asked::nothing;
-    bool answered = false;
-    std::string uri, error;      // (neither: the picker was closed)
-    std::filesystem::path file;  // the copy to go out
-    uint32_t slot = 0;           // the card it is for
-    bool replace = false;
-};
-Picker g_picker;
-std::filesystem::path sharing_folder(const std::filesystem::path& folder) { return folder / "sharing"; }
-void SDLCALL picker_answered(void*, const char* const* files, int) {
-    const std::lock_guard lock(g_picker.lock);
-    if (!files) g_picker.error = SDL_GetError();
-    else if (files[0]) g_picker.uri = files[0];
-    g_picker.answered = true;
-}
-// Asks for a place, unless one is being chosen already.
-bool ask_picker(Picker::Asked what, SDL_Window* window, uint32_t slot, bool replace, const std::filesystem::path& file) {
-    {
-        const std::lock_guard lock(g_picker.lock);
-        if (g_picker.asked != Picker::Asked::nothing) return false;
-        g_picker.asked = what, g_picker.answered = false;
-        g_picker.uri.clear(), g_picker.error.clear();
-        g_picker.file = file, g_picker.slot = slot, g_picker.replace = replace;
-    }
-    if (what == Picker::Asked::export_to) {
-        SDL_SetHint("QILIN_EXPORT_NAME", qilin::utf8_path(file.filename()).c_str());
-        SDL_ShowSaveFileDialog(picker_answered, nullptr, window, nullptr, 0, nullptr);
-    } else {
-        SDL_ShowOpenFileDialog(picker_answered, nullptr, window, nullptr, 0, nullptr, false);
-    }
-    return true;
-}
-// One file's bytes to another, either a path or what the picker gave; no more than `most`.
-bool copy_file(const std::string& from, const std::string& to, size_t most, std::string& error) {
-    size_t size = 0;
-    SDL_IOStream* in = SDL_IOFromFile(from.c_str(), "rb");
-    std::vector<uint8_t> bytes;
-    bool ok = in != nullptr;
-    while (ok) {
-        bytes.resize(size + (size_t{64} << 10));
-        const size_t got = SDL_ReadIO(in, bytes.data() + size, size_t{64} << 10);
-        size += got;
-        if (size > most) {
-            error = "it is larger than a whole card";
-            SDL_CloseIO(in);
-            return false;
-        }
-        if (got == 0) {
-            ok = SDL_GetIOStatus(in) == SDL_IO_STATUS_EOF;
-            break;
-        }
-    }
-    if (!ok) error = std::string("it can't be read: ") + SDL_GetError();
-    if (in) SDL_CloseIO(in);
-    if (!ok) return false;
-    SDL_IOStream* out = SDL_IOFromFile(to.c_str(), "wb");
-    ok = out && SDL_WriteIO(out, bytes.data(), size) == size;
-    if (!ok) error = std::string("it can't be written there: ") + SDL_GetError();
-    // (Closed whatever happened; a full disk or a lost connection may only show there.)
-    if (out && !SDL_CloseIO(out) && ok) error = std::string("it can't be written there: ") + SDL_GetError(), ok = false;
-    return ok;
-}
 #endif
 }  // namespace
 
@@ -1481,6 +1599,24 @@ void Menu::take_picked_file() {
         asked = std::exchange(g_picker.asked, Picker::Asked::nothing);
         g_picker.answered = false;
         uri = g_picker.uri, error = g_picker.error, file = g_picker.file, slot = g_picker.slot, replace = g_picker.replace;
+    }
+    if (asked == Picker::Asked::picture_to) {
+        if (uri.empty()) {
+            picture_note_ = error.empty() ? "Not saved: no place was chosen." : "Not saved: " + error;
+            std::error_code gone;
+            std::filesystem::remove(file, gone);
+            return;
+        }
+        // (On the pictures' thread: a report is tens of megabytes, and the place may be another app's, over a network.)
+        ++pictures_writing_;
+        shot_writer_.post([this, uri, file] {
+            std::string why, name = qilin::utf8_path(file.filename());
+            const bool ok = copy_file(qilin::utf8_path(file), uri, 0, why);
+            std::error_code gone;
+            std::filesystem::remove(file, gone);
+            picture_done(ok ? "Saved " + name + " to the place you chose." : name + " wasn't saved: " + why, {});
+        });
+        return;
     }
     constexpr size_t kMost = size_t{20} << 20;  // (a card's 16 MB and a card manager's header over it)
     const bool out = asked == Picker::Asked::export_to;
@@ -1510,9 +1646,38 @@ void Menu::take_picked_file() {
     if (!error.empty()) card_note_ = (out ? "Not exported: " : "Not imported: ") + error;
     if (!error.empty() || !uri.empty()) qilin::rt::log("saves: %s", card_note_.c_str());
     std::error_code ec;
-    std::filesystem::remove_all(sharing_folder(folder_), ec);  // (the copies on the way)
+    if (out) std::filesystem::remove(file, ec);
+    else std::filesystem::remove_all(file.parent_path(), ec);
+}
+
+// The next picture or report written, offered to the file picker once it is free.
+void Menu::share_next_picture() {
+    if (to_share_.empty() || !picker_free()) return;
+    if (ask_picker(Picker::Asked::picture_to, static_cast<SDL_Window*>(display_.sdl_window()), 0, false, to_share_.front()))
+        to_share_.erase(to_share_.begin());
 }
 #endif
+
+// Where a picture or a report is written: on Android the app's own folder, from where the picker's place gets it.
+std::filesystem::path Menu::picture_folder(const char* name) const {
+#if defined(QILIN_ANDROID)
+    (void)name;
+    return sharing_folder(folder_);
+#else
+    return folder_ / name;
+#endif
+}
+
+// Whether another can be saved now: on Android one at a time, as each asks where it goes.
+bool Menu::may_save_picture() {
+#if defined(QILIN_ANDROID)
+    if (pictures_writing_ || !to_share_.empty() || !picker_free()) {
+        notify("The last picture is still being saved.", kBannerMs);
+        return false;
+    }
+#endif
+    return true;
+}
 
 // The memory cards (card.hpp's manager: the game is parked while the menu is open): each slot's
 // saves with their size, time and game; a save exported as a .gci, imported (a .gci, .gcs or .sav),
@@ -1561,13 +1726,19 @@ void Menu::cards_section() {
             if (button("Take card B out", true)) {
                 std::string error;
                 card_note_ = set_card_inserted(slot, false, error)
+#if defined(QILIN_ANDROID)
+                                 ? std::string("Card B is out. Its saves are kept until it goes back in.")
+#else
                                  ? "Card B is out: its folder is now " + qilin::utf8_path(card_folder(slot)) + ".removed, kept as it is until it goes back in."
+#endif
                                  : "Card B: " + error;
                 changed();
             }
         }
         if (open) {
+#if !defined(QILIN_ANDROID)
             ImGui::TextDisabled("%s", qilin::utf8_path(card_folder(slot)).c_str());
+#endif
             if (saves.empty()) ImGui::TextDisabled("No saves.");
             if (!saves.empty() && ImGui::BeginTable("saves", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
                 // The numbers, the time and the buttons as wide as they are, the names sharing the rest: as
@@ -1654,15 +1825,16 @@ void Menu::cards_section() {
     ImGui::InputText("Export to (a folder)", export_folder_, sizeof export_folder_);
     ImGui::InputText("Import from (a .gci, .gcs or .sav file)", import_path_, sizeof import_path_);
 #endif
-    ImGui::Checkbox("Replace this game's save of the same name (kept in the previous saves first)", &import_replace_);
+    ImGui::Checkbox("Import over a save of the same name", &import_replace_);
+    explain("(the one it replaces is kept in the previous saves)");
     for (uint32_t slot = 0; slot < 2; ++slot) {
         if (!card_present(slot)) continue;
-        if (slot) ImGui::SameLine();
         char label[32];
         std::snprintf(label, sizeof label, "Import onto card %c", char('A' + slot));
+        if (slot) beside(label, button_width());
 #if defined(QILIN_ANDROID)
         if (button(label) && ask_picker(Picker::Asked::import_from, static_cast<SDL_Window*>(display_.sdl_window()), slot, import_replace_,
-                                        sharing_folder(folder_) / "chosen-save"))
+                                        sharing_folder(folder_) / "import" / "chosen-save"))
             card_note_.clear();
 #else
         ImGui::BeginDisabled(!import_path_[0]);
@@ -1696,10 +1868,14 @@ void Menu::cards_section() {
 }
 
 void Menu::game_page() {
+    pictures_section();
+
     ImGui::SeparatorText("Sound and language");
     int volume = int(s_.volume);
     if (ImGui::SliderInt("Volume", &volume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) s_.volume = unsigned(volume);
+#if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)  // (there the game is paused when another app is in front)
     ImGui::Checkbox("Mute when unfocused", &s_.mute_unfocused);
+#endif
     static constexpr const char* kOutputs[] = {"Stereo", "Surround (5.1 decoded from Dolby Surround)", "The device's own (surround where it has six speakers)"};
     int output = int(s_.sound_output);
     if (ImGui::Combo("Sound output (from the next start)", &output, kOutputs, 3)) s_.sound_output = host::SoundOutput(output);
@@ -1719,7 +1895,7 @@ void Menu::game_page() {
     if (ImGui::SliderInt("Sound latency (from the next start)", &latency, int(host::AudioOut::kLeastLatencyMs), int(host::AudioOut::kMostLatencyMs),
                          "%d ms", ImGuiSliderFlags_AlwaysClamp))
         s_.sound_latency_ms = unsigned(latency);
-    ImGui::TextDisabled("Sound queued ahead of the device: less is closer to the picture; too little for the PC, gaps (the log says).");
+    ImGui::TextDisabled("Sound queued ahead of the device: less is closer to the picture; too little, and the sound has gaps.");
 #if defined(_WIN32)
     ImGui::Checkbox("Exclusive sound: the device for the game alone, less lag (from the next start)", &s_.sound_exclusive);
 #endif
@@ -1736,7 +1912,7 @@ void Menu::game_page() {
         }
     }
 
-    ImGui::SeparatorText("The console's own settings (read the next time the game starts)");
+    ImGui::SeparatorText("The console's own settings (from the next start)");
     static constexpr const char* kSound[] = {"Mono", "Stereo"};
     int sound = std::clamp(int(s_.sound), 0, 1);
     if (ImGui::Combo("Sound", &sound, kSound, 2)) s_.sound = unsigned(sound);
@@ -1769,12 +1945,14 @@ void Menu::game_page() {
     if (!restore_note_.empty()) ImGui::TextWrapped("%s", restore_note_.c_str());
 
     ImGui::SeparatorText("About");
-    ImGui::TextWrapped("%s, AV-Flipper QilinRecomp %s: a static recompilation, the game's own code compiled for this computer.",
+    ImGui::TextWrapped("%s, AV-Flipper QilinRecomp %s: a static recompilation, the game's own code compiled for this device.",
                        game().title, AVF_VERSION);
     ImGui::TextWrapped("Graphics: Vulkan. Window, sound and input: SDL3 (zlib). Menu: Dear ImGui (MIT). SMAA (MIT, Jimenez et al.). "
                        "AMD FidelityFX FSR 1 and FidelityFX Super Resolution 3 (MIT).");
+#if !defined(QILIN_ANDROID)  // (the app's own folder, which no other app shows)
     ImGui::TextWrapped("Settings file: %s", qilin::utf8_path(settings_file(folder_)).c_str());
-    ImGui::TextWrapped("Saves, captures and the pipeline cache: %s", qilin::utf8_path(folder_).c_str());
+    ImGui::TextWrapped("Saves, screenshots, captures and the pipeline cache: %s", qilin::utf8_path(folder_).c_str());
+#endif
 }
 
 }  // namespace avf

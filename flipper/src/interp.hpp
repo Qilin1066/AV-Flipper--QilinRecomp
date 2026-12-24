@@ -282,7 +282,15 @@ private:
     uint64_t pairs_ = 0, plan_pair_ = ~uint64_t{0};  // pair() calls, and the one the plan is of
     bool index_own_ = false;                         // index_ is the frame's own rows (no picture's)
     std::vector<ViewPair> views_;
-    std::vector<float> last_step_;    // each view's eye movement in the pair before (below 0: not known)
+    struct Place {  // where on the screen a view is drawn (its largest draw's viewport inside its scissor), EFB pixels
+        float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        int side = 1;  // -1: its camera mirrors (a reflection's)
+    };
+    static void places(const gx::Frame& f, std::vector<Place>& out);
+    void pair_views(const gx::Frame& prev, const gx::Frame& cur);
+    std::vector<Place> prev_places_, cur_places_;
+    std::vector<uint32_t> older_view_;             // each view's, in the older frame (kNone: none)
+    std::vector<float> last_step_, step_before_;  // each view's eye movement in the pair before (below 0: not known)
     uint64_t stepped_serial_ = ~uint64_t{0};  // the newer frame of the pair last_step_ is from (gx::Frame::serial)
     std::vector<float> blended_;      // scratch: twelve floats a load, then two a view (begin_picture)
     std::vector<float> inverse_;      // scratch: ten floats a load, its blended matrix's 3x3 inverse and 1 (0: none)

@@ -479,6 +479,7 @@ bool is_depth(VkFormat f) {
 
 bool ImageMemory::take(const Gpu& gpu, const VkMemoryRequirements& req, uint32_t type, VkDeviceMemory& memory, VkDeviceSize& at) {
     if (req.size > kLargest) return false;
+    std::lock_guard l(lock_);
     const auto fit = [&](Block& b) {  // the first gap it fits in
         VkDeviceSize from = 0;
         for (size_t i = 0; i <= b.used.size(); ++i) {
@@ -505,6 +506,7 @@ bool ImageMemory::take(const Gpu& gpu, const VkMemoryRequirements& req, uint32_t
 }
 
 void ImageMemory::give(const Gpu& gpu, VkDeviceMemory memory, VkDeviceSize at) {
+    std::lock_guard l(lock_);
     const auto b = std::find_if(blocks_.begin(), blocks_.end(), [&](const Block& x) { return x.memory == memory; });
     if (b == blocks_.end()) return;
     std::erase_if(b->used, [&](const Place& p) { return p.at == at; });

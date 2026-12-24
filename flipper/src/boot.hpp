@@ -2,6 +2,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <string>
 
@@ -16,7 +17,10 @@ namespace avf {
 // Open the game's disc (an image: .iso, .gcm, .ciso, .gcz, .wia or .rvz; or an extracted folder
 // with sys/ and files/), put its main.dol (checked against the build of this
 // program's game: game.hpp, builds.hpp) into MEM1, and the boot information in low memory.
-void load_game(const std::filesystem::path& disc);
+// The image is opened, and main.dol read, on a thread of their own: the drive it is on may have to
+// spin up first. `waiting`, where given, is called over and over on this thread meanwhile. Whatever
+// is wrong is said on this thread (rt::fatal), after it.
+void load_game(const std::filesystem::path& disc, const std::function<void()>& waiting = {});
 // The disc load_game opened: everything the drive reads comes from it (dvd.cpp).
 const qilin::disc::Disc& game_disc();
 
@@ -31,8 +35,9 @@ std::span<const qilin::rt::Provided> dvd_replacements();
 std::string dvd_last_open();
 void log_dvd_state();
 // Why the game was told of a disc error, for the player, once ("": nothing new). Its own message says
-// only that one has occurred. Any thread.
-std::string take_dvd_problem();
+// only that one has occurred. Also, once a run, of streamed music that couldn't be read. `stays`: the
+// game can't go on, so the word needn't make room for it. Any thread.
+std::string take_dvd_problem(bool* stays = nullptr);
 // How the player is shown a disc error that stops the program (a message box), besides the log.
 void on_dvd_lost(void (*show)(const char* message));
 // Bytes just read from the disc, before the game is given them (rel_module.cpp keeps the modules'; the reader thread).

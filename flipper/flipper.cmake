@@ -444,7 +444,7 @@ if(BUILD_TESTING)
     add_test(NAME flipper_folder_lock_test COMMAND flipper_folder_lock_test)
 
     # F-Zero AX's cabinet: its boards, controls, card reader and saved memories, without the game.
-    add_executable(flipper_triforce_test flipper/tests/triforce_test.cpp ${avf_triforce_sources})
+    add_executable(flipper_triforce_test flipper/tests/triforce_test.cpp ${avf_triforce_sources} ${avf_src}/save_history.cpp)
     target_include_directories(flipper_triforce_test PRIVATE ${avf_src})
     target_link_libraries(flipper_triforce_test PRIVATE qilin_dol qilin_rt qilin_warnings Threads::Threads)
     add_test(NAME flipper_triforce_test COMMAND flipper_triforce_test)

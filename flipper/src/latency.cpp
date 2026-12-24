@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <iterator>
 #include <mutex>
 #include <random>
 #include <string>
@@ -16,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "recorder.hpp"
 #include "qilin/path.hpp"
 #include "qilin/rt/file.hpp"
 #include "qilin/rt/options.hpp"
@@ -199,7 +201,9 @@ void frame_drawn(uint64_t number) {
     std::lock_guard l(g_lock);
     if (g_press.handed && !g_press.drawn && number >= g_press.frame) g_press.drawn = now_ns();
 }
+static void slow_presented();
 void presented(uint64_t newest) {
+    if (following_slow()) slow_presented();
     g_pictures.fetch_add(1, std::memory_order_relaxed);
     if (!g_following.load(std::memory_order_relaxed)) return;
     std::lock_guard l(g_lock);
@@ -213,6 +217,72 @@ void presented(uint64_t newest) {
 }  // namespace avf::latency
 
 namespace avf::latency {
+// ---- AVF_SLOW_FRAMES (all of it the main thread's)
+namespace {
+constexpr size_t kParts = size_t(Part::kCount);
+uint64_t g_part_ns[kParts] = {};
+unsigned g_part_times[kParts] = {};
+Timed* g_timed = nullptr;  // the innermost mark
+uint64_t g_showing = 0, g_presented_at = 0;
+double slow_from_ms() {
+    static const double ms = rt::parse_finite_real(std::getenv("AVF_SLOW_FRAMES") ? std::getenv("AVF_SLOW_FRAMES") : "0").value_or(0);
+    return ms;
+}
+}  // namespace
+bool following_slow() {
+    static const bool on = slow_from_ms() > 0;
+    return on;
+}
+Timed::Timed(Part part) : part_(part) {
+    if (!following_slow()) return;
+    outer_ = std::exchange(g_timed, this);
+    t0_ = now_ns();
+}
+Timed::~Timed() {
+    if (!t0_) return;
+    const uint64_t ns = now_ns() - t0_;
+    g_part_ns[size_t(part_)] += ns - std::min(ns, within_);
+    ++g_part_times[size_t(part_)];
+    if (outer_) outer_->within_ += ns;
+    g_timed = outer_;
+}
+void showing() {
+    if (following_slow()) g_showing = now_ns();
+}
+static void slow_presented() {
+    const uint64_t t = now_ns();
+    if (g_showing) g_part_ns[size_t(Part::kPresent)] += t - g_showing, ++g_part_times[size_t(Part::kPresent)];
+    g_showing = 0;
+    const gx::RecorderStats& s = gx::recorder_stats();
+    const uint64_t decoder[4] = {s.record_ns.load(std::memory_order_relaxed), s.decode_ns.load(std::memory_order_relaxed),
+                                 s.texture_bytes.load(std::memory_order_relaxed), s.images_made.load(std::memory_order_relaxed)};
+    static uint64_t before[4] = {};
+    static unsigned said = 0;
+    const uint64_t gap = g_presented_at ? t - g_presented_at : 0;
+    if (double(gap) >= slow_from_ms() * 1e6 && said < 200) {
+        ++said;
+        static constexpr const char* kNames[kParts] = {"waiting for the GPU", "textures", "making images", "making buffers", "waiting for pipelines", "giving images back",
+                                                       "copies for the CPU", "waiting for the writer", "submitting", "drawing", "pictures between", "presenting"};
+        std::string line;
+        uint64_t in_all = 0;
+        for (size_t i = 0; i < kParts; ++i) {
+            in_all += g_part_ns[i];
+            if (g_part_ns[i] < 200'000) continue;
+            char part[80];
+            std::snprintf(part, sizeof part, "%s %.1f (%u), ", kNames[i], double(g_part_ns[i]) / 1e6, g_part_times[i]);
+            line += part;
+        }
+        rt::log("slow frame: %.1f ms between two pictures; the main thread, in ms (times): %sthe rest %.1f; %llu images made; meanwhile the GPU thread worked %.1f, "
+                "%.1f of it decoding %llu KB of textures",
+                double(gap) / 1e6, line.c_str(), double(gap - std::min(gap, in_all)) / 1e6, static_cast<unsigned long long>(decoder[3] - before[3]),
+                double(decoder[0] - before[0]) / 1e6, double(decoder[1] - before[1]) / 1e6, static_cast<unsigned long long>((decoder[2] - before[2]) >> 10));
+    }
+    std::copy(std::begin(decoder), std::end(decoder), before);
+    std::fill(std::begin(g_part_ns), std::end(g_part_ns), uint64_t{0});
+    std::fill(std::begin(g_part_times), std::end(g_part_times), 0u);
+    g_presented_at = now_ns();
+}
+
 bool checking() {
     static const bool on = std::getenv("AVF_LATENCY_CHECK") != nullptr;
     return on && (g_following.load(std::memory_order_relaxed) || g_pictures.load(std::memory_order_relaxed) <= g_check_tail.load(std::memory_order_relaxed));

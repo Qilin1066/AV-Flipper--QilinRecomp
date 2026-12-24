@@ -27,6 +27,7 @@
 #include "renderer.hpp"
 #include "qilin/host/cache_file.hpp"
 #include "held.hpp"
+#include "latency.hpp"
 #include "interp.hpp"
 #include "recorder.hpp"
 #include "priority.hpp"
@@ -53,6 +54,8 @@
 #include <thread>
 #include <type_traits>
 #include <unordered_map>
+#include <iterator>
+#include <utility>
 #include <vector>
 
 #include "qilin/host/paths.hpp"
@@ -193,6 +196,7 @@ struct Slot {
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
     Buffer vertices, indices, states, staging;
+    std::vector<Buffer> ahead_staging;  // make_ahead's, whose texels its frame's commands copy
     // FSR 3: the frame's blocks, then those of last frame's matrices and their table (the scene's motion).
     Buffer before;
     Placement vertices_place, indices_place, states_place, constants_place;
@@ -1135,6 +1139,143 @@ struct Renderer::Impl {
         return hash_memory(address & 0x01FFFFFFu, w.bytes) != w.hash;
     }
 
+    // ---- a new scene's textures and buffers, made beside the drawing
+    //
+    // The first frame of a scene brings its textures at once, a stage's hundreds, and needs larger
+    // buffers than any before. Making the images and buffers took the main thread up to 60 ms (F-Zero
+    // GX's demo), in which it showed no picture. The recorder's thread does it as the frame ends (make_ahead, by
+    // gx::set_make_textures), before the frame is handed over; the main thread only records the copies.
+    // A few textures (an animation's, a movie's) are left to it, which has the spare images.
+    static constexpr size_t kAheadTextures = 16, kAheadBytes = size_t(4) << 20;  // from this many, or this much
+    struct Ahead;
+    struct AheadHome {  // what the Aheads share: outlives the renderer while frames hold any
+        std::mutex lock;
+        std::set<Ahead*> live;
+        std::vector<Buffer> buffers;  // no longer in use: the next one's, else freed by make_ahead
+        std::vector<Image> images;    // of frames never drawn, and spares not wanted again: freed likewise
+        std::vector<Buffer> old;      // the slots' buffers outgrown: freed likewise
+        struct Ready {
+            VkBufferUsageFlags usage;
+            Buffer buffer;
+        };
+        std::vector<Ready> ready;     // the slots' next buffers (make_buffers), taken by ensure
+        VkDeviceSize have[4][kMaxSlots] = {};  // each kind's (kSlotBuffers) size in each slot, in the GPU's memory (0: not there)
+    };
+    // The kinds of a slot's buffers that grow with a frame (ensure's with a Placement).
+    static constexpr VkBufferUsageFlags kSlotBuffers[4] = {VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                                                           VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                                           VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT};
+    struct Ahead {
+        std::shared_ptr<AheadHome> home;
+        Buffer staging;
+        std::vector<Image> images;        // one for each of the frame's textures; none once upload has them
+        std::vector<VkDeviceSize> at;     // where in `staging` each one's texels are
+        explicit Ahead(std::shared_ptr<AheadHome> h) : home(std::move(h)) {
+            std::lock_guard l(home->lock);
+            home->live.insert(this);
+        }
+        ~Ahead() {
+            std::lock_guard l(home->lock);
+            home->live.erase(this);
+            if (staging.buffer) home->buffers.push_back(staging);
+            home->images.insert(home->images.end(), images.begin(), images.end());
+        }
+        Ahead(const Ahead&) = delete;
+        Ahead& operator=(const Ahead&) = delete;
+    };
+    std::shared_ptr<AheadHome> ahead_home = std::make_shared<AheadHome>();
+    std::atomic<bool> replaying{false};  // keep_replay, for the recorder's thread
+    bool ahead_on = false;               // make_ahead is called
+    unsigned ready_unused = 0;           // frames since make_buffers last made any (the recorder's thread)
+    // The recorder's thread: a frame that needs larger buffers than the slots have (a scene's first: tens
+    // of megabytes, 6 ms for each buffer) has them made here, for ensure to take. One of each kind a
+    // frame, until there is one for each slot: the driver holds up the main thread's work for the GPU while
+    // memory is given out (80 ms, with all of a scene's at once).
+    void make_buffers(const gx::Frame& f) {
+        size_t grounds = 0;
+        for (const gx::Draw& d : f.draws) grounds += has_constants(d.pipeline.small_vertices);
+        const size_t states = f.states.size(), state_bytes = f.states.gpu_bytes();
+        VkDeviceSize written[4] = {f.vertices.size() * sizeof(gx::Vertex) + f.small.size() * sizeof(gx::SmallVertex) + f.tiny.size() * sizeof(gx::TinyVertex) +
+                                       f.ground.size() * sizeof(gx::GroundVertex) + f.lit.size() * sizeof(gx::LitVertex) + 64 + grounds * sizeof(GroundConstants),
+                                   f.indices.size() * 4, state_bytes + 16, states * sizeof(gx::DrawConstants)};
+        VkDeviceSize need[4] = {written[0], written[1], written[2], written[3]};
+        if (replaying.load(std::memory_order_relaxed)) need[2] += states * (size_t(std::popcount(interp::kBlendedBlocks)) * gx::States::kBlock + kTableRow);
+        VkDeviceSize make[4] = {};
+        std::vector<AheadHome::Ready> unused;
+        {
+            std::lock_guard l(ahead_home->lock);
+            // The slots that have room for `bytes` of a kind, or will have.
+            const auto enough = [&](size_t i, VkDeviceSize bytes) {
+                const auto& have = ahead_home->have[i];
+                const auto slots_with = std::count_if(have, have + slot_count(), [&](VkDeviceSize size) { return size >= bytes; });
+                const auto coming = std::count_if(ahead_home->ready.begin(), ahead_home->ready.end(),
+                                                  [&](const AheadHome::Ready& b) { return b.usage == kSlotBuffers[i] && b.buffer.size >= bytes; });
+                return slots_with + coming >= std::ptrdiff_t(slot_count());
+            };
+            for (size_t i = 0; i < 4; ++i) {
+                if (enough(i, need[i])) continue;
+                if (i == 3) {  // (as make_constants: many states share theirs)
+                    written[3] = need[3] = count_constants(f) * sizeof(gx::DrawConstants);
+                    if (enough(3, need[3])) continue;
+                }
+                if (written[i] + written[i] / 2 >= kOnGpuFrom) make[i] = need[i] + need[i] / 2;
+            }
+            if (!ahead_home->ready.empty() && ++ready_unused > kBackAfter) unused.swap(ahead_home->ready);
+        }
+        for (AheadHome::Ready& b : unused) b.buffer.destroy(gpu);
+        for (size_t i = 0; i < 4; ++i) {
+            if (!make[i]) continue;
+            Buffer b;
+            if (no_gpu_mapped.load(std::memory_order_relaxed) || !on_gpu_mapped(b, make[i], kSlotBuffers[i])) return;
+            ready_unused = 0;
+            std::lock_guard l(ahead_home->lock);
+            ahead_home->ready.push_back({kSlotBuffers[i], b});
+        }
+    }
+    // The recorder's thread.
+    void make_ahead(gx::Frame& f) {
+        const bool before = host::throw_lost(true);
+        try {
+            make_buffers(f);
+            make_textures(f);
+        } catch (const host::DeviceLost&) {  // (the main thread says it, at its next call; this frame isn't drawn)
+        }
+        host::throw_lost(before);
+    }
+    void make_textures(gx::Frame& f) {
+        size_t total = 0;
+        for (const gx::Texture& t : f.textures) total += t.rgba.size();
+        const bool many = total && (f.textures.size() >= kAheadTextures || total >= kAheadBytes);
+        std::vector<Buffer> buffers, outgrown;
+        std::vector<Image> images;
+        {
+            std::lock_guard l(ahead_home->lock);
+            buffers.swap(ahead_home->buffers), images.swap(ahead_home->images), outgrown.swap(ahead_home->old);
+        }
+        for (Image& im : images) im.destroy(gpu);
+        for (Buffer& b : outgrown) b.destroy(gpu);
+        Buffer staging;
+        for (Buffer& b : buffers) {
+            if (many && !staging.buffer && b.size >= total) staging = b;
+            else b.destroy(gpu);
+        }
+        if (!many) return;
+        auto made = std::make_shared<Ahead>(ahead_home);
+        made->staging = staging;
+        if (!staging.buffer) made->staging = Buffer::host_visible(gpu, total, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        made->images.reserve(f.textures.size()), made->at.reserve(f.textures.size());
+        VkDeviceSize at = 0;
+        for (const gx::Texture& t : f.textures) {
+            made->images.push_back(Image::create(gpu, t.width, t.height, kColor, kUploaded, t.levels, VK_SAMPLE_COUNT_1_BIT, &image_memory));
+            std::memcpy(static_cast<uint8_t*>(made->staging.mapped) + at, t.rgba.data(), t.rgba.size());
+            made->at.push_back(at);
+            at += t.rgba.size();
+        }
+        gx::recorder_stats().images_made.fetch_add(f.textures.size(), std::memory_order_relaxed);
+        for (gx::Texture& t : f.textures) std::vector<uint8_t>().swap(t.rgba);
+        f.made_textures = std::move(made);
+    }
+
     // An image of this size and use: a spare one if there is one.
     Image obtain(uint32_t w, uint32_t h, uint32_t levels, VkImageUsageFlags usage) {
         for (size_t i = 0; i < spares.size(); ++i) {
@@ -1146,11 +1287,18 @@ struct Renderer::Impl {
                 return found;
             }
         }
+        const latency::Timed mark(latency::Part::kImages);
         gx::recorder_stats().images_made.fetch_add(1, std::memory_order_relaxed);
         return Image::create(gpu, w, h, kColor, usage, levels, VK_SAMPLE_COUNT_1_BIT, &image_memory);
     }
     // A frame's garbage, its fence passed: spare now. Old spares go.
     void recycle(Slot& s) {
+        const latency::Timed mark(latency::Part::kGiveBack);
+        if (!s.ahead_staging.empty()) {
+            std::lock_guard l(ahead_home->lock);
+            ahead_home->buffers.insert(ahead_home->buffers.end(), s.ahead_staging.begin(), s.ahead_staging.end());
+            s.ahead_staging.clear();
+        }
         // The cap: at least a frame's worth of what comes back. A fight makes
         // ~75 EFB copies a frame, each replacing last frame's image; capping
         // below that destroyed images every frame only to make them again.
@@ -1163,7 +1311,12 @@ struct Renderer::Impl {
         std::erase_if(spares, [this](Spare& sp) {
             if (frames - sp.since <= kSpareFrames || sp.image.image == shown) return false;
             forget_texture_sets(sp.image.view);
-            sp.image.destroy(gpu);
+            if (!ahead_on) {
+                sp.image.destroy(gpu);
+                return true;
+            }
+            std::lock_guard l(ahead_home->lock);  // (hundreds after a change of scene)
+            ahead_home->images.push_back(sp.image);
             return true;
         });
         while (spares.size() > cap) {  // the oldest first
@@ -1239,6 +1392,8 @@ struct Renderer::Impl {
             VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &ti};
             check(vkCreateSemaphore(gpu.device, &si, nullptr, &cpu_timeline), "vkCreateSemaphore (timeline)");
             gx::set_ticket_wait(wait_ticket, this);
+            if (const char* e = std::getenv("AVF_AHEAD"); !e || *e != '0')  // (=0: all by the main thread, to compare)
+                ahead_on = true, gx::set_make_textures([](void* me, gx::Frame& f) { static_cast<Impl*>(me)->make_ahead(f); }, this);
         }
         VkFormatProperties fp;
         vkGetPhysicalDeviceFormatProperties(gpu.physical, VK_FORMAT_D32_SFLOAT, &fp);
@@ -1422,6 +1577,7 @@ struct Renderer::Impl {
 
     void wait_fences(uint32_t n, const VkFence* fences) {
         const held::Wait wait("the main thread", "the GPU to finish a frame");
+        const latency::Timed mark(latency::Part::kFence);
         check(vkWaitForFences(gpu.device, n, fences, VK_TRUE, UINT64_MAX), "vkWaitForFences");
     }
 
@@ -1453,6 +1609,7 @@ struct Renderer::Impl {
         si.pCommandBufferInfos = &cbi;
         if (ticket) si.signalSemaphoreInfoCount = 1, si.pSignalSemaphoreInfos = &signal;
         const held::Wait wait("the main thread", "the driver to take a frame (vkQueueSubmit2)");
+        const latency::Timed mark(latency::Part::kSubmit);
         VkResult r = vkQueueSubmit2(gpu.queue, 1, &si, fence);
         if (lose_device) [[unlikely]] lose_device = false, r = VK_ERROR_DEVICE_LOST;  // (Renderer::lose_device)
         check(r, "vkQueueSubmit2");
@@ -1923,8 +2080,9 @@ struct Renderer::Impl {
             const bool is_new = requested.insert(key).second;
             if (is_new) remember(false, raw, shape, flags);
             if (promoted.insert(key).second) {  // new, or queued (remembered) and not ready yet: on screen now, so ahead of the queue
+                // (Handed over once the frame's draws are recorded: a scene's first frame has hundreds, and
+                // each trade wakes every worker.)
                 asks.push_back({false, key, gx::shape_words(shape)});
-                trade();
             }
         }
         const PipelineKey uber{k, samples};
@@ -1993,6 +2151,7 @@ struct Renderer::Impl {
     }
     void await_blend(const PipelineKey& key, const gx::PipelineKey& raw) {
         ask_blend(key, raw);
+        const latency::Timed mark(latency::Part::kPipelines);
         const held::Wait wait("the main thread", "a new blend state's pipeline (this GPU can't set blending per draw)");
         const auto t0 = std::chrono::steady_clock::now();
         std::vector<std::pair<PipelineKey, VkPipeline>> built;
@@ -2012,8 +2171,9 @@ struct Renderer::Impl {
         if (blend_waits <= 64) rt::log("pipelines: a draw waited %.0f ms for a new blend state's pipeline (this GPU can't set blending per draw)", ms);
     }
     // Before a frame's draws are recorded: what they need that isn't there is asked for, all at once.
-    void foresee_blends(const gx::Frame& f) {
-        if (!blend_worker.joinable()) return;
+    // Whether nothing is missing.
+    bool foresee_blends(const gx::Frame& f) {
+        if (!blend_worker.joinable()) return true;
         {
             std::vector<std::pair<PipelineKey, VkPipeline>> built;
             {
@@ -2023,7 +2183,7 @@ struct Renderer::Impl {
             take_blends(built);
         }
         gx::PipelineKey last{};
-        bool first = true;
+        bool first = true, all = true;
         for (const gx::Draw& d : f.draws) {
             const DrawBlend db = draw_blend(f, d);
             if (!first && same_bytes(db.key, last)) continue;
@@ -2032,7 +2192,19 @@ struct Renderer::Impl {
             if (const auto it = pipelines.find(key); it != pipelines.end() && it->second) continue;
             if (specialize_on && key.k.depth_out != 1 && specialized.contains({key.k, d.shape, out_flags(db.flags, out_of(d.shape)), samples})) continue;
             ask_blend(key, db.key);
+            all = false;
         }
+        return all;
+    }
+    // Renderer::ready: until the first frame that draws anything has all its pipelines.
+    bool first_ready = false;
+    bool ready(const gx::Frame& f) {
+        if (first_ready || f.draws.empty()) return true;
+        trade();  // (a worker may have been first with one)
+        first_ready = foresee_blends(f);
+        if (first_ready) return true;
+        std::lock_guard lock(blend_lock);
+        return blend_lost;  // (drawing it says so)
     }
     // Those likely next, once `key` is needed: its blend state with the vertices, primitives and
     // depth output of the others in use, and theirs with its own. At the end of the workers' queue,
@@ -2302,6 +2474,7 @@ struct Renderer::Impl {
     VkPipeline clear_pipeline(unsigned mask, bool depth) {  // (into the EFB: its samples)
         auto& p = clear_pipelines[mask | (depth ? 16u : 0u) | samples << 8];
         if (p) return p;
+        const latency::Timed mark(latency::Part::kPipelines);
         VkPipelineColorBlendAttachmentState b{};
         b.colorWriteMask = mask;
         p = make_pipeline(fs_vert, clear_frag, clear_layout, false, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, b, true, true, -1, false, nullptr,
@@ -2356,7 +2529,7 @@ struct Renderer::Impl {
     // kBackAfter frames in a row (a stage left for a menu); between the two, it stays where it is.
     static constexpr VkDeviceSize kOnGpuFrom = 256 * 1024, kBackBelow = kOnGpuFrom / 2;
     static constexpr uint32_t kBackAfter = 120;  // a slot's frames: every other frame, four seconds
-    bool no_gpu_mapped = false;  // (none of the GPU's memory is mapped, or it was full)
+    std::atomic<bool> no_gpu_mapped{false};  // (none of the GPU's memory is mapped, or it was full)
     void ensure(Buffer& b, VkDeviceSize size, VkBufferUsageFlags usage, Placement* where = nullptr, VkDeviceSize written = 0) {
         if (!written) written = size;
         bool want_gpu = false;
@@ -2367,15 +2540,34 @@ struct Renderer::Impl {
         } else if (b.size >= size) {
             return;
         }
+        const latency::Timed mark(latency::Part::kBuffers);
+        Buffer ready;
+        if (ahead_on) {  // the old one is freed by the recorder's thread, and the new one may be made already
+            std::lock_guard l(ahead_home->lock);
+            if (b.buffer) ahead_home->old.push_back(std::exchange(b, {}));
+            auto& made = ahead_home->ready;
+            const auto it = std::find_if(made.begin(), made.end(), [&](const auto& r) { return r.usage == usage && r.buffer.size >= size; });
+            if (where && want_gpu && it != made.end()) ready = it->buffer, made.erase(it);
+        }
         b.destroy(gpu);
         size = std::max<VkDeviceSize>(size + size / 2, 65536);
         if (!where) want_gpu = size >= kOnGpuFrom;
-        const bool on_gpu = want_gpu && !(usage & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) && on_gpu_mapped(b, size, usage);
+        bool on_gpu = ready.buffer != VK_NULL_HANDLE;
+        if (on_gpu) b = ready, size = b.size;
+        else on_gpu = want_gpu && !(usage & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) && on_gpu_mapped(b, size, usage);
         if (!on_gpu) b = Buffer::host_visible(gpu, size, usage);
         if (!where) return;
         if (where->on_gpu != on_gpu && moves_said < 16)
             ++moves_said, rt::log("render: a frame buffer (%llu KB) moves to the %s memory", static_cast<unsigned long long>(size >> 10), on_gpu ? "GPU's" : "host's");
         *where = {on_gpu, 0};
+        if (!ahead_on) return;
+        std::lock_guard l(ahead_home->lock);
+        for (unsigned i = 0; i < slot_count(); ++i) {
+            const Slot& s = slots[i];
+            const std::pair<const Buffer*, const Placement*> kinds[4] = {{&s.vertices, &s.vertices_place}, {&s.indices, &s.indices_place},
+                                                                         {&s.states, &s.states_place}, {&s.constants, &s.constants_place}};
+            for (size_t k = 0; k < 4; ++k) ahead_home->have[k][i] = kinds[k].second->on_gpu ? kinds[k].first->size : 0;
+        }
     }
     unsigned moves_said = 0;  // (the first few said)
     bool on_gpu_mapped(Buffer& b, VkDeviceSize size, VkBufferUsageFlags usage) {
@@ -2463,6 +2655,7 @@ struct Renderer::Impl {
         writer_wake.notify_one();
     }
     void finish_writing() {
+        const latency::Timed mark(latency::Part::kWriting);
         std::unique_lock lock(writer_lock);
         writer_done.wait(lock, [this] { return !writer_frame; });
     }
@@ -2647,18 +2840,47 @@ struct Renderer::Impl {
         vkCmdPipelineBarrier2(cmd, &d);
     }
 
-    void upload(VkCommandBuffer cmd, Slot& s, std::vector<gx::Texture>& list) {
+    void upload(VkCommandBuffer cmd, Slot& s, gx::Frame& f) {
+        std::vector<gx::Texture>& list = f.textures;
+        auto* const ahead = static_cast<Ahead*>(f.made_textures.get());
+        if (ahead && ahead->home != ahead_home) rt::fatal(nullptr, "render: a frame whose textures another renderer made");
+        const bool made = ahead && ahead->images.size() == list.size();
         VkDeviceSize total = 0;
         for (auto& t : list) total += t.rgba.size();
-        if (!total) return;
-        ensure(s.staging, total, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        if (list.empty() || (!total && !made)) return;
+        const latency::Timed mark(latency::Part::kTextures);
+        if (!made) ensure(s.staging, total, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        std::vector<Image> images;
+        images.reserve(list.size());
+        for (size_t i = 0; i < list.size(); ++i)
+            images.push_back(made ? ahead->images[i] : obtain(list[i].width, list[i].height, list[i].levels, kUploaded));
+        // The images' layouts changed all at once, before the copies and after.
+        std::vector<VkImageMemoryBarrier2> layouts(list.size());
+        const auto change = [&](VkImageLayout from, VkImageLayout to) {
+            for (size_t i = 0; i < list.size(); ++i) {
+                VkImageMemoryBarrier2& b = layouts[i];
+                b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+                b.srcStageMask = b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+                b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+                b.oldLayout = from, b.newLayout = to;
+                b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                b.image = images[i].image;
+                b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, 1};
+            }
+            VkDependencyInfo d{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            d.imageMemoryBarrierCount = uint32_t(layouts.size());
+            d.pImageMemoryBarriers = layouts.data();
+            vkCmdPipelineBarrier2(cmd, &d);
+        };
+        change(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkDeviceSize at = 0;
-        for (auto& t : list) {
-            std::memcpy(static_cast<uint8_t*>(s.staging.mapped) + at, t.rgba.data(), t.rgba.size());
-            Image im = obtain(t.width, t.height, t.levels, kUploaded);
-            host::transition(cmd, im.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-            std::vector<VkBufferImageCopy> regions;
-            VkDeviceSize off = at;
+        std::vector<VkBufferImageCopy> regions;
+        for (size_t i = 0; i < list.size(); ++i) {
+            const gx::Texture& t = list[i];
+            if (!made) std::memcpy(static_cast<uint8_t*>(s.staging.mapped) + at, t.rgba.data(), t.rgba.size());
+            regions.clear();
+            VkDeviceSize off = made ? ahead->at[i] : at;
             for (uint32_t l = 0, w = t.width, h = t.height; l < t.levels; ++l, w = std::max(1u, w / 2), h = std::max(1u, h / 2)) {
                 VkBufferImageCopy r{};
                 r.bufferOffset = off;
@@ -2667,12 +2889,20 @@ struct Renderer::Impl {
                 regions.push_back(r);
                 off += VkDeviceSize(w) * h * 4;
             }
-            vkCmdCopyBufferToImage(cmd, s.staging.buffer, im.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, uint32_t(regions.size()), regions.data());
-            host::transition(cmd, im.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            vkCmdCopyBufferToImage(cmd, made ? ahead->staging.buffer : s.staging.buffer, images[i].image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                   uint32_t(regions.size()), regions.data());
             at += t.rgba.size();
+        }
+        change(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        for (size_t i = 0; i < list.size(); ++i) {
+            const gx::Texture& t = list[i];
             auto old = textures.find(t.id);
             if (old != textures.end()) s.garbage.push_back(old->second);
-            textures[t.id] = {im, kUploaded, 0, t.lod_shift};
+            textures[t.id] = {images[i], kUploaded, 0, t.lod_shift};
+        }
+        if (made) {  // (its buffer goes back once the frame's fence passes: recycle)
+            s.ahead_staging.push_back(ahead->staging);
+            ahead->staging = {}, ahead->images.clear();
         }
     }
 
@@ -2680,6 +2910,19 @@ struct Renderer::Impl {
     // they come from are the same (a stage-1 frame's 1,165 states have a few hundred). Here where
     // each state's are (constants_of) and which state each is made from (constants_from):
     // write_buffers makes them.
+    static size_t count_constants(const gx::Frame& f) {
+        size_t runs = 0;
+        uint32_t last[gx::States::kBlocks] = {};
+        for (size_t i = 0; i < f.states.size(); ++i) {
+            uint32_t at[gx::States::kBlocks];
+            f.states.place(i, at);
+            bool same = i > 0;
+            for (uint32_t m = gx::kConstantBlocks; m && same; m &= m - 1) same = at[std::countr_zero(m)] == last[std::countr_zero(m)];
+            runs += !same;
+            std::memcpy(last, at, sizeof last);
+        }
+        return runs;
+    }
     void make_constants(const gx::Frame& f, Slot& s) {
         const size_t n = f.states.size();
         s.constants_of.resize(n);
@@ -2814,6 +3057,7 @@ struct Renderer::Impl {
         const uint32_t kind[3] = {p.format, p.flags, p.filter[0] != 0 || p.filter[2] != 0 ? 1u : 0u};
         VkPipeline& pipeline = copy_pipelines[uint64_t(kind[0]) | uint64_t(kind[1]) << 32 | uint64_t(kind[2]) << 40 | uint64_t(n) << 48];
         if (!pipeline) {
+            const latency::Timed mark(latency::Part::kPipelines);
             const VkSpecializationMapEntry entries[3] = {{0, 0, 4}, {1, 4, 4}, {2, 8, 4}};
             const VkSpecializationInfo si{3, entries, sizeof kind, kind};
             VkPipelineColorBlendAttachmentState b{};
@@ -3470,6 +3714,8 @@ struct Renderer::Impl {
     }
 
     void render(gx::Frame& f) {
+        const latency::Timed mark(latency::Part::kDrawing);
+        replaying.store(keep_replay, std::memory_order_relaxed);
         if (!keep_replay) discard_held();  // (back to the game's own frames: the frames held are history no pair may start from)
         apply_scale();
         collect_specialized();
@@ -3560,7 +3806,7 @@ struct Renderer::Impl {
             vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, timestamps, slot * 2);
         }
         foresee_blends(f);
-        upload(cmd, s, f.textures);
+        upload(cmd, s, f);
         barrier(cmd);
 
         const VkDescriptorSet states_set = states_set_for(s, s.states, s.constants);
@@ -3840,6 +4086,7 @@ struct Renderer::Impl {
         }
         if (scene.drawing) finish_scene(cmd, s, f), forget();
         close();
+        if (!asks.empty()) trade();
         if (probing) probe(probe_i);
         efb_resolve = 0;  // (the frame's end: nothing reads it)
         if (f.z_at >= 0 && size_t(f.z_at) >= f.packets.size()) keep_z(cmd, s, f.keep_color, f.alpha_target);
@@ -4004,6 +4251,7 @@ struct Renderer::Impl {
     // when it draws the picture (after all that read them before: the frame, the pictures before).
     // Only the copies to the frame buffer are made again, into `picture`.
     const Image* draw_picture(float phase, Image& picture) {
+        const latency::Timed mark(latency::Part::kBetween);
         const uint64_t cost0 = gx::now_ns();
         const gx::Frame& f = *held;
         const Slot& drawn = slots[slot];
@@ -4115,6 +4363,20 @@ struct Renderer::Impl {
         vkDeviceWaitIdle(gpu.device);
         poll_readbacks();
         gx::set_ticket_wait(nullptr, nullptr);
+        gx::set_make_textures(nullptr, nullptr);
+        {  // What frames not drawn yet, or kept, still hold goes with the device.
+            std::lock_guard l(ahead_home->lock);
+            for (Ahead* a : ahead_home->live) {
+                if (a->staging.buffer) ahead_home->buffers.push_back(a->staging);
+                ahead_home->images.insert(ahead_home->images.end(), a->images.begin(), a->images.end());
+                a->staging = {}, a->images.clear();
+            }
+            for (Buffer& b : ahead_home->buffers) b.destroy(gpu);
+            for (Buffer& b : ahead_home->old) b.destroy(gpu);
+            for (AheadHome::Ready& b : ahead_home->ready) b.buffer.destroy(gpu);
+            for (Image& im : ahead_home->images) im.destroy(gpu);
+            ahead_home->buffers.clear(), ahead_home->old.clear(), ahead_home->ready.clear(), ahead_home->images.clear();
+        }
         gx::z_kept(nullptr);
         for (Buffer& b : z_buffers)
             if (b.buffer) b.destroy(gpu);
@@ -4124,6 +4386,7 @@ struct Renderer::Impl {
             Slot& s = *each;
             for (Spare& g : s.garbage) g.image.destroy(gpu);
             for (Slot::Fetch& fetch : s.fetches) fetch.texels.destroy(gpu);  // (left only when the device was lost)
+            for (Buffer& b : s.ahead_staging) b.destroy(gpu);
             s.vertices.destroy(gpu);
             s.indices.destroy(gpu);
             s.states.destroy(gpu);
@@ -4189,6 +4452,7 @@ struct Renderer::Impl {
 
 void Renderer::known_states(std::span<const gx::PipelineKey> states) { Impl::known = states; }
 void Renderer::lose_device() { impl_->lose_device = true; }
+bool Renderer::ready(const gx::Frame& frame) { return impl_->ready(frame); }
 Renderer::BlendStates Renderer::blend_states() const {
     return {impl_->blend_new, impl_->blend_waits, impl_->foretold_in_all, impl_->stalls};
 }
@@ -4200,7 +4464,10 @@ Renderer::Renderer(host::Gpu& gpu, unsigned scale, unsigned anisotropy, unsigned
 }
 void Renderer::set_anisotropy(unsigned level) { impl_->set_anisotropy(level); }
 void Renderer::set_lod_bias(float bias) { impl_->set_lod_bias(bias); }
-void Renderer::set_shown(const host::Image* image) { impl_->shown = image ? image->image : VK_NULL_HANDLE; }
+void Renderer::set_shown(const host::Image* image) {
+    impl_->shown = image ? image->image : VK_NULL_HANDLE;
+    latency::showing();
+}
 void Renderer::request_scale(unsigned scale) { impl_->wanted_scale = std::clamp(scale, 1u, 8u); }
 unsigned Renderer::scale() const { return impl_->scale; }
 unsigned Renderer::requested_scale() const { return impl_->wanted_scale ? impl_->wanted_scale : impl_->asked_scale ? impl_->asked_scale : impl_->scale; }

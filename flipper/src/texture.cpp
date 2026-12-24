@@ -1976,6 +1976,16 @@ void textures_lost() {
     g_age_asked.fetch_add(1, std::memory_order_release);
 }
 
+namespace {
+std::mutex g_make_lock;  // (held while it works)
+MakeTextures g_make = nullptr;
+void* g_make_context = nullptr;
+}  // namespace
+void set_make_textures(MakeTextures make, void* context) {
+    std::lock_guard l(g_make_lock);
+    g_make = make, g_make_context = context;
+}
+
 void textures_end_frame(Frame& frame) {
     frame.textures_age = g_age;
     if (const uint32_t asked = textures_age(); asked != g_age) [[unlikely]] {
@@ -1986,6 +1996,10 @@ void textures_end_frame(Frame& frame) {
     }
     look_for_sent(frame);
     packs_end_frame(frame);
+    {
+        std::lock_guard l(g_make_lock);
+        if (g_make) g_make(g_make_context, frame);
+    }
     ++g_frame;
     if (!watching()) g_hashed.clear();
     else std::erase_if(g_hashed, [](const auto& e) { return g_hash_frame - e.second.frame > 600; });

@@ -4,12 +4,16 @@
 #include <chrono>
 #include <cstring>
 #include <filesystem>
+#include <cstdint>
 #include <initializer_list>
+#include <iterator>
 #include <string>
+#include <vector>
 
 #include "device_harness.hpp"
 #include "qilin/rt/file.hpp"
 #include "qilin/rt/thread.hpp"
+#include "save_history.hpp"
 #include "triforce/host_ram.hpp"
 #include "triforce/triforce.hpp"
 
@@ -323,6 +327,59 @@ void test_natives(const fs::path& folder) {
           "natives: both are files");
 }
 
+// The card button's file: kept in the save history before it changes, and put back from there.
+void test_card_file(const fs::path& folder) {
+    auto cpu = rt::new_cpu();
+    constexpr uint32_t out = 0x80100000, in = 0x80100100;
+    const auto send = [&](const std::vector<Entry>& entries) {
+        const Packet p = request(entries);
+        std::memcpy(rt::guest_ptr(out), p.data(), p.size());
+        const uint32_t args[] = {0, out, 128, in, 128, 0, 0, 0};
+        for (std::size_t i = 0; i < std::size(args); ++i) cpu.r[3 + i] = args[i];
+        for (const auto& n : avf::triforce_replacements())
+            if (n.address == 0x80191480) n.fn(cpu);
+    };
+    const auto job = [&](uint8_t command, const Bytes& settings) {
+        send({{0x32, card_command(command, settings)}});
+        send({{0x32, {0x05}}});
+    };
+    const auto press = [&] {
+        player.card = true;
+        send({});
+        player.card = false;
+        send({});
+    };
+    const auto file_bytes = [](const fs::path& file) {
+        std::string s;
+        rt::read_file(file, s);
+        return s;
+    };
+    const fs::path file = folder / "licence-card.bin";
+    LicenceCard card;
+    card.written = 7;
+    const Bytes as_file = card_to_bytes(card);
+    const std::string before(as_file.begin(), as_file.end());
+    check(rt::write_file_atomically(file, before), "card file: there");
+    press();                               // into the mouth
+    press();                               // and out again, unchanged
+    check(file_bytes(file) == before && avf::save_backups(folder).empty(), "card file: a card not written to leaves nothing to keep");
+    press();
+    job(0x33, {0x32, 0x31, 0x36});         // drawn in
+    Bytes track{0x30, 0x31, 0x30};
+    track.insert(track.end(), kTrackBytes, 0x5A);
+    job(0x53, track);
+    job(0x80, {});                         // given back
+    send({});
+    press();                               // and taken
+    const auto kept = avf::save_backups(folder);
+    const std::string after = file_bytes(file);
+    check(after != before && after.find(std::string(kTrackBytes, '\x5A')) != std::string::npos, "card file: written");
+    check(kept.size() == 1 && file_bytes(kept[0].file) == before, "card file: as it was, in the save history");
+    std::string error;
+    check(!kept.empty() && avf::request_save_restore(folder, kept[0].file, error) && avf::apply_save_restore(folder, error) && file_bytes(file) == before,
+          "card file: put back at the next start");
+}
+
 void test_ram(const fs::path& folder) {
     const fs::path file = folder / "ram.bin";
     {
@@ -354,6 +411,7 @@ int main() {
     test_board();
     test_ram(folder);
     test_natives(folder);
+    test_card_file(folder);
     fs::remove_all(folder, ec);
     std::printf("%d failures\n", harness::failures);
     return harness::failures ? 1 : 0;

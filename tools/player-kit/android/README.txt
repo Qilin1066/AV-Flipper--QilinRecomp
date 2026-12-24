@@ -71,7 +71,8 @@ GameCube controller as the PC games map it: the stick at the bottom left; A, wit
 at the sides; Start at the top. Put a finger down anywhere else on the right
 half and drag it to move the C-stick. Several fingers work at
 once. Tap Settings in-game (or use Android's Back) for the touch-operated
-settings menu, which pauses the game and has Quit the game. Controls &
+settings menu, which pauses the game and has Quit the game. Its Game page
+saves a screenshot or a bug report and asks where to put it. Controls &
 setup help has the details. Switch off "Use touch controls" in the app's
 start screen to play with a controller only.
 F-Zero AX by touch: Z puts in a coin, Start starts, R accelerates, L brakes,

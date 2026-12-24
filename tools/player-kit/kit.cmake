@@ -189,8 +189,13 @@ install(FILES "${kit_dir}/build-flags.txt" DESTINATION kit COMPONENT player)
 foreach(id IN ITEMS GMBE8P GM2E8P GFZE01 GFZJ8P)
     install(FILES ${CMAKE_SOURCE_DIR}/data/${id}/plan.tsv DESTINATION kit/plans/${id} COMPONENT player)
 endforeach()
-# What the lifted code includes: the runtime's headers (qilin lift's output) and
-# the DSP core's (qilin-dsp's).
-file(GLOB kit_headers ${CMAKE_SOURCE_DIR}/runtime/include/qilin/rt/*.hpp)
+# What the lifted code includes (qilin lift's output, and qilin-dsp's the DSP core's), and no other
+# header of the runtime's: every one here is part of each compiled file's key in the player's cache, so
+# an update that changed any of them compiled every game again. (package-android.py and
+# package-ios-kit.sh have the same list.)
+set(kit_headers)
+foreach(header IN ITEMS cpu native_memory system)
+    list(APPEND kit_headers ${CMAKE_SOURCE_DIR}/runtime/include/qilin/rt/${header}.hpp)
+endforeach()
 install(FILES ${kit_headers} DESTINATION kit/include/qilin/rt COMPONENT player)
 install(FILES ${CMAKE_SOURCE_DIR}/host/src/dsp_core.hpp DESTINATION kit/include COMPONENT player)

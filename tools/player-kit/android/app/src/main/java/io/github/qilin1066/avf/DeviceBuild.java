@@ -130,7 +130,25 @@ final class DeviceBuild {
                 }
             }
         }
+        writeText(kit.resolve("compiler-id"), compilerId(context, kit));
         writeText(marker, version);
+    }
+
+    // What the compiled files depend on besides themselves: the compiler, and every header it may read,
+    // by their contents (an app update that brings the same ones keeps the files).
+    private static String compilerId(Context context, Path kit) throws IOException {
+        List<String> parts = new ArrayList<>(List.of(ObjectCache.digest(tool(context, "qilin_clang").toPath())));
+        for (String folder : List.of("include", "clang/include", "sysroot/usr/include")) {
+            List<Path> headers;
+            try (Stream<Path> found = Files.walk(kit.resolve(folder))) {
+                headers = found.filter(Files::isRegularFile).sorted().collect(Collectors.toList());
+            }
+            for (Path header : headers) {
+                parts.add(kit.relativize(header).toString());
+                parts.add(ObjectCache.digest(header));
+            }
+        }
+        return ObjectCache.key(parts);
     }
 
     static void run(Context context, Path directory, String stage, List<String> args)
@@ -235,9 +253,9 @@ final class DeviceBuild {
     }
 
     // The generated code compiled and linked with the runtime into libmain.so in the stage folder:
-    // the same steps for the game and for the self-test.
+    // the same steps for the game and for the self-test (which keeps nothing: cache is null).
     private static Path compileAndLink(Context context, Path kit, Path stage, Path generated, String game,
-                                       Consumer<String> progress)
+                                       ObjectCache cache, Consumer<String> progress)
             throws IOException, InterruptedException {
         List<Path> sources;
         try (Stream<Path> entries = Files.list(generated)) {
@@ -249,26 +267,52 @@ final class DeviceBuild {
         Path include = kit.resolve("sysroot/usr/include");
         // Several at a time, the largest first, as many as the cores and the free memory allow (one
         // compiler's peak is game.txt's compile_memory_mb, as for the desktop launcher).
-        String[] objects = new String[sources.size()];
+        String[] objects = new String[sources.size()], keys = new String[sources.size()];
         List<Integer> order = new ArrayList<>();
-        for (int i = 0; i < sources.size(); ++i) order.add(i);
+        List<String> flags = new ArrayList<>(List.of("--target=" + PLATFORM,
+            "-std=c++23", "-O2", "-DNDEBUG", "-fPIC", "-ffp-contract=off", "-w", "-nostdinc"));
+        flags.addAll(DeviceRecipe.compilerFlags());
+        List<String> common = new ArrayList<>(flags);
+        if (cache != null) {
+            common.add(readText(kit.resolve("compiler-id")));
+            try (Stream<Path> entries = Files.list(generated)) {
+                for (Path header : entries.filter(file -> file.toString().endsWith(".hpp")).sorted().collect(Collectors.toList())) {
+                    common.add(header.getFileName().toString());
+                    common.add(ObjectCache.digest(header));
+                }
+            }
+        }
+        for (int i = 0; i < sources.size(); ++i) {
+            if (cache != null) {
+                List<String> parts = new ArrayList<>(common);
+                parts.add(sources.get(i).getFileName().toString());
+                parts.add(ObjectCache.digest(sources.get(i)));
+                keys[i] = ObjectCache.key(parts);
+                Path kept = cache.find(keys[i]);
+                if (kept != null) {
+                    objects[i] = kept.toString();
+                    continue;
+                }
+            }
+            order.add(i);
+        }
+        final int kept = sources.size() - order.size();
         order.sort(java.util.Comparator.comparingLong((Integer i) -> -sources.get(i).toFile().length()));
-        int jobs = compilersAtOnce(context, sources.size());
-        appendLog(context, "\nCompiling " + sources.size() + " files, " + jobs + " at a time\n");
-        progress.accept("Compiling 0 of " + sources.size() + " files…");
+        int jobs = compilersAtOnce(context, Math.max(1, order.size()));
+        appendLog(context, "\nCompiling " + order.size() + " files, " + jobs + " at a time (" + kept + " kept from an earlier build)\n");
+        progress.accept("Compiling " + kept + " of " + sources.size() + " files…");
         ExecutorService pool = Executors.newFixedThreadPool(jobs);
         try {
             ExecutorCompletionService<Void> compiles = new ExecutorCompletionService<>(pool);
             for (int i : order) {
                 String object = stage.resolve("chunk-" + i + ".o").toString();
                 objects[i] = object;
-                List<String> compile = new ArrayList<>(List.of(clang, "clang", "--target=" + PLATFORM,
-                    "-std=c++23", "-O2", "-DNDEBUG", "-fPIC", "-ffp-contract=off", "-w", "-nostdinc",
-                    "-isystem", include.resolve("c++/v1").toString(),
+                List<String> compile = new ArrayList<>(List.of(clang, "clang"));
+                compile.addAll(flags);
+                compile.addAll(List.of("-isystem", include.resolve("c++/v1").toString(),
                     "-isystem", kit.resolve("clang/include").toString(),
                     "-isystem", include.resolve(TRIPLE).toString(), "-isystem", include.toString(),
                     "-I", kit.resolve("include").toString(), "-I", generated.toString()));
-                compile.addAll(DeviceRecipe.compilerFlags());
                 compile.addAll(List.of("-c", sources.get(i).toString(), "-o", object));
                 String name = sources.get(i).getFileName().toString();
                 // Each compiler's words in a file of its own, then in the build log: several write at once.
@@ -278,10 +322,11 @@ final class DeviceBuild {
                     String said = readText(output.toPath());
                     if (!said.isEmpty()) appendLog(context, name + ": " + said + "\n");
                     if (code != 0) throw new IOException("Compiling " + name + " failed (" + code + "). See the build log.");
+                    if (cache != null) objects[i] = cache.keep(keys[i], Path.of(object)).toString();
                     return null;
                 });
             }
-            for (int done = 1; done <= sources.size(); ++done) {
+            for (int done = kept + 1; done <= sources.size(); ++done) {
                 try {
                     compiles.take().get();
                 } catch (ExecutionException e) {
@@ -347,7 +392,7 @@ final class DeviceBuild {
                     "lift", program.toString(), "-o", generated.toString()));
                 run(context, stage, "Self-test audio recompiler", List.of(tool(context, "qilin_dsp").getPath(),
                     "lift", "--words", words.toString(), "-o", generated.resolve("dsp_ucode.cpp").toString()));
-                Path output = compileAndLink(context, kit, stage, generated, DeviceRecipe.games(context).get(0), progress);
+                Path output = compileAndLink(context, kit, stage, generated, DeviceRecipe.games(context).get(0), null, progress);
                 if (Files.size(output) == 0) throw new IOException("The self-test linked an empty library.");
             } finally {
                 clearJob(stage);
@@ -374,7 +419,8 @@ final class DeviceBuild {
             Path generated = Files.createDirectory(stage.resolve("generated"));
             progress.accept("Recompiling your game image…");
             DeviceRecipe.generate(context, game, disc, kit, stage, generated);
-            Path output = compileAndLink(context, kit, stage, generated, game, progress);
+            ObjectCache cache = new ObjectCache(work.resolve("objects"));
+            Path output = compileAndLink(context, kit, stage, generated, game, cache, progress);
             if (!input.equals(inputId(context, game))) throw new IOException("The game image changed during compilation.");
             if (Files.size(output) == 0 || !output.toFile().setReadOnly())
                 throw new IOException("Could not make the game runtime read-only.");
@@ -383,6 +429,7 @@ final class DeviceBuild {
             Files.move(output, library(context, game).toPath(), StandardCopyOption.REPLACE_EXISTING,
                 StandardCopyOption.ATOMIC_MOVE);
             writeText(done, input);
+            cache.trim();
         } finally {
             clearJob(stage);
         }

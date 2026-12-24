@@ -236,11 +236,15 @@ struct Target {
         return px;
     }
     size_t last_draws = 0;  // the draws of the frame shown() drew last
+    bool made_ahead = false;  // ... had its new textures' images made already (Frame::made_textures)
+    bool when_ready = false;  // as main.cpp: a frame is held back until Renderer::ready
+    unsigned times_held = 0;
     // The frames recorded are drawn, and the frame buffer read back.
     // `hold`: the renderer keeps the frame, for pictures between it and the one before.
     std::vector<uint8_t> shown(bool hold = false) {
         while (auto f = gx::next_frame(0)) {
-            last_draws = f->draws.size();
+            last_draws = f->draws.size(), made_ahead = f->made_textures != nullptr;
+            for (; when_ready && !renderer.ready(*f); ++times_held) std::this_thread::sleep_for(std::chrono::milliseconds(1));
             if (hold) {
                 renderer.render_held(std::move(f));
             } else {
@@ -674,6 +678,28 @@ void z_textures(Target& t, Gx& g) {
         const uint8_t* p = at(px, 320, 264);
         if (!early) check(near(p, 0, 255, 0), "a Z texture (replace, Z after texturing) writes depth: " + rgb(p));
         else check(near(p, 255, 0, 0), "a Z texture with the Z test before texturing leaves depth alone: " + rgb(p));
+    }
+}
+
+// A new scene's textures in one frame: made on the recorder's thread as the frame ends, each where it
+// belongs; a frame of a few new ones leaves them to the renderer.
+void scene_textures(Target& t, Gx& g) {
+    constexpr uint32_t kAt = 0x00680000u;
+    for (const unsigned n : {24u, 4u}) {
+        g.color_from(8, 4);  // the texture's colour
+        for (unsigned i = 0; i < n; ++i) {
+            i8_texture(kAt + i * 32, uint8_t(n + 9 * i));
+            g.texture(kAt + i * 32, 8, 4, 1);
+            quad(g, float(i % 6) * 100, float(i / 6) * 110, float(i % 6) * 100 + 90, float(i / 6) * 110 + 100, -0.5f, 0, 0, 0, true);
+        }
+        g.no_texture(), g.color_from(10, 5);
+        const auto px = t.finish(g);
+        bool right = true;
+        for (unsigned i = 0; i < n; ++i) {
+            const uint8_t v = uint8_t(n + 9 * i);
+            right = right && near(at(px, int(i % 6) * 100 + 45, int(i / 6) * 110 + 50), v, v, v);
+        }
+        check(right && t.made_ahead == (n == 24), std::to_string(n) + " new textures in a frame, " + (n == 24 ? "made before it is handed over" : "left to the renderer"));
     }
 }
 
@@ -5318,7 +5344,11 @@ int gp_fifo() {
 
 // --no-threads-test: the renderer's own threads (the pipelines' compilers, their saver, the writer of a
 // frame's buffers) refused by the system: the same picture as with them. A frame large enough for the writer.
-int no_threads(host::Gpu& gpu) {
+// On a device without dynamic blend state: that has one thread more, and makes no pipelines before the
+// first frame (90 otherwise, for each of the two renderers: minutes under lavapipe with ASan).
+int no_threads(host::Gpu& device) {
+    host::Gpu gpu = device;
+    gpu.dynamic_blend = false;
     const auto picture = [&](int refused) {
         rt::g_refuse_threads = refused;
         Target t(gpu);
@@ -5334,30 +5364,33 @@ int no_threads(host::Gpu& gpu) {
     const std::vector<uint8_t> without = picture(1000);
     const int asked = 1000 - rt::g_refuse_threads.load();
     const std::vector<uint8_t> with = picture(0);
-    check(asked == (gpu.dynamic_blend ? 3 : 4), "no threads: the compilers', the saver's and the writer's (and the new blend states') were asked for and refused (" + std::to_string(asked) + ")");
+    check(asked == 4, "no threads: the compilers', the saver's, the new blend states' and the writer's were asked for and refused (" + std::to_string(asked) + ")");
     check(near(at(without, 84, 54), 154, 25, 96) && without == with, "no threads: the frame is drawn all the same");
     return g_failures ? 1 : 0;
 }
 
-// Blend states new to the run (in none of the seeds) on a device without dynamic blend state:
-// the same picture as with the pipelines made in the drawing thread's own order, and none of them
-// made there. Then a lost device: thrown to the caller, the renderer destroyed, and a new one
-// drawing the same.
+// Blend states new to the run (in none of the seeds) on a device without dynamic blend state: the first
+// frame held back until its pipelines are there, the next one's draws waiting for theirs, none of them
+// made in the drawing thread's own order. Then a lost device: thrown to the caller, the renderer
+// destroyed, and a new one drawing the same, with the device's own way of setting the blending. (Two
+// renderers for all of it: under lavapipe with ASan each one's pipelines take a minute or more.)
 int blend_states(host::Gpu& gpu) {
     // (Nothing remembered from a run before: a folder of its own, empty.)
     const std::filesystem::path folder = std::filesystem::temp_directory_path() / ("qilin-blend-states-" + std::to_string(gx::now_ns()));
+    const auto set = [](const char* name, const std::string& value) {
 #if defined(_WIN32)
-    _putenv_s("AVF_SAVE_DIR", folder.string().c_str());
+        _putenv_s(name, value.c_str());
 #else
-    setenv("AVF_SAVE_DIR", folder.string().c_str(), 1);
+        setenv(name, value.c_str(), 1);
 #endif
+    };
+    set("AVF_SAVE_DIR", folder.string());
     host::Gpu plain = gpu;
     plain.dynamic_blend = false;
-    avf::Renderer::BlendStates counts{};
-    const auto scene = [](Gx& g) {
+    const auto scene = [](Gx& g, unsigned blended) {
         g.setup();
         quad(g, 0, 0, 640, 480, -0.5f, 40, 90, 160);
-        for (unsigned i = 0; i < 24; ++i) {
+        for (unsigned i = 0; i < blended; ++i) {
             // BP 0x41: blending, both writes, a pair of factors, and subtraction for the last.
             const uint32_t src = i % 8, dst = (i * 5 + 3) % 8, sub = i >= 20 ? 1u << 11 : 0u;
             g.BP(0x41, 1u | 3u << 3 | dst << 5 | src << 8 | sub);
@@ -5365,48 +5398,50 @@ int blend_states(host::Gpu& gpu) {
             quad(g, x, y, x + 90, y + 100, -0.4f, uint8_t(200 - i * 5), uint8_t(60 + i * 7), uint8_t(i * 10));
         }
     };
-    // The renderer gone, its textures are too. As main.cpp: the frame being recorded then has the
-    // old ones and isn't drawn.
-    const auto renderer_gone = [](Gx& g) {
+    std::vector<uint8_t> beside;
+    {
+        Target t(plain);
+        Gx g;
+        scene(g, 2);
+        t.when_ready = true;
+        t.finish(g);
+        const auto first = t.renderer.blend_states();
+        check(t.times_held > 0 && first.asked >= 2 && first.waited == 0, "the first frame is held back until its pipelines are built, and then waits for none");
+        scene(g, 24);
+        beside = t.finish(g);
+        const auto counts = t.renderer.blend_states();
+        std::printf("blend states: %llu asked for, %llu draws waited, %llu foretold, %llu built by the drawing thread\n",
+                    static_cast<unsigned long long>(counts.asked), static_cast<unsigned long long>(counts.waited),
+                    static_cast<unsigned long long>(counts.foretold), static_cast<unsigned long long>(counts.built_here));
+        check(counts.asked >= 8 && counts.built_here == 0, "new blend states' pipelines are built beside the drawing, none by its thread");
+        scene(g, 24);
+        t.renderer.lose_device();
+        const bool before = host::throw_lost(true);
+        bool thrown = false;
+        try {
+            t.finish(g, false);
+        } catch (const host::DeviceLost&) {
+            thrown = true;
+        }
+        host::throw_lost(before);
+        check(thrown, "a lost device is thrown to a caller that asked for it");
+        // The renderer gone, its textures are too. As main.cpp: the frame being recorded then has the
+        // old ones and isn't drawn.
         gx::textures_lost();
         gx::record_copy(g.regs(), 1u << 14);
         while (auto f = gx::next_frame(0)) {
             check(f->textures_age != gx::textures_age(), "a frame with the textures of the renderer before says so");
             gx::recycle_frame(std::move(f));
         }
-    };
-    const auto picture = [&](host::Gpu& on, bool lose) {
-        Target t(on);
+    }
+    {
+        set("AVF_UBERSHADER", "1");  // (only the pipelines the frame needs: the general ones, which draw a new shape's first frames)
+        Target t(gpu);
+        set("AVF_UBERSHADER", "0");
         Gx g;
-        scene(g);
-        if (lose) {
-            t.renderer.lose_device();
-            const bool before = host::throw_lost(true);
-            bool thrown = false;
-            try {
-                t.finish(g, false);
-            } catch (const host::DeviceLost&) {
-                thrown = true;
-            }
-            host::throw_lost(before);
-            check(thrown, "a lost device is thrown to a caller that asked for it");
-            renderer_gone(g);
-            return std::vector<uint8_t>{};
-        }
-        auto px = t.finish(g, false);
-        counts = t.renderer.blend_states();
-        renderer_gone(g);
-        return px;
-    };
-    const std::vector<uint8_t> beside = picture(plain, false);
-    std::printf("blend states: %llu asked for, %llu draws waited, %llu foretold, %llu built by the drawing thread\n",
-                static_cast<unsigned long long>(counts.asked), static_cast<unsigned long long>(counts.waited),
-                static_cast<unsigned long long>(counts.foretold), static_cast<unsigned long long>(counts.built_here));
-    check(counts.asked >= 8 && counts.built_here == 0, "new blend states' pipelines are built beside the drawing, none by its thread");
-    const std::vector<uint8_t> dynamic = picture(gpu, false);
-    check(beside == dynamic, "... and the picture is the device's own way's");
-    picture(gpu, true);
-    check(picture(gpu, false) == dynamic, "a renderer made after a lost device draws the same");
+        scene(g, 24);
+        check(t.finish(g, false) == beside, "a renderer made after a lost device draws the same, the blending set the device's own way");
+    }
     // States known before (games/blend_states.hpp): built from the start, without a draw's asking. Each of
     // the lists' rows is a state Vulkan has.
     for (const char* exe : {"supermonkeyball", "supermonkeyball2", "fzerogx", "fzeroax"}) {
@@ -5559,6 +5594,7 @@ int main(int argc, char** argv) {
         clear_after_lines(t, g);
         strips_and_lists(t, g);
         z_textures(t, g);
+        scene_textures(t, g);
         depth_copy(t, g);
         copy_memory_rewritten(t, g);
         rg8_gb8(t, g);

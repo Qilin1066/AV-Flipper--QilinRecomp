@@ -5,6 +5,7 @@
 #include <iterator>
 #include <cstdio>
 #include <random>
+#include <string>
 
 namespace fs = std::filesystem;
 int main() {
@@ -239,6 +240,28 @@ int main() {
               "beside the new name's own, neither written over");
         check(avf::move_save_history(root, from, to, error), "a save without a history has none to move");
         check(!avf::move_save_history(root, root / "elsewhere" / "x.gci", to, error), "and only a card's files have one");
+    }
+    {
+        // F-Zero AX's licence cards lie in the user folder itself.
+        const fs::path root = folder / "arcade", card = root / "licence-card.bin", aside = root / "licence-card-1.bin";
+        fs::create_directories(root);
+        std::ofstream(card, std::ios::binary) << "forty plays";
+        check(avf::backup_save(root, card, error), "a licence card has a history");
+        std::ofstream(card, std::ios::binary) << "thirty-nine";
+        auto kept = avf::save_backups(root);
+        check(kept.size() == 1 && kept[0].label.starts_with("Arcade: licence-card / "), "which says that it is one");
+        check(!kept.empty() && avf::request_save_restore(root, kept[0].file, error) && avf::apply_save_restore(root, error) && read(card) == "forty plays",
+              "and can be put back");
+        fs::rename(card, aside);
+        check(avf::move_save_history(root, card, aside, error), "one moved aside takes it along");
+        kept = avf::save_backups(root);
+        check(kept.size() == 2 && kept[0].label.starts_with("Arcade: licence-card-1 / ") && !kept[0].label.contains("no longer"), "under its new name");
+        bool refused = true;
+        for (const char* other : {"licence-card-.bin", "licence-card-x.bin", "licence-cards.bin", "arcade-rankings.bin", "settings.ini"}) {
+            std::ofstream(root / other, std::ios::binary) << "x";
+            refused = refused && !avf::backup_save(root, root / other, error);
+        }
+        check(refused, "no other file of the folder has");
     }
     {
         // A restore chosen, then a save made before the restart (the reset lets a write finish): the
