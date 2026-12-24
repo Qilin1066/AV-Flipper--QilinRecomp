@@ -128,7 +128,12 @@ Back + Start together, or F1 or Esc: the settings menu (the game pauses):
 controls for each player (set by pressing them), the picture (size, render
 resolution, SMAA, FSR 1, a CRT look), full screen, sound.
 F3: frame times. F9: capture frames for a bug report. Option+Return or F11:
-full screen.
+full screen. F12: a picture of the game (screenshots, beside its saves).
+The menu's Game page lists the saves on both memory cards and exports,
+imports or deletes them.
+If a game says the disc can't be read, this in Terminal says whether the
+image is damaged:
+"/Applications/@TITLE@.app/Contents/Resources/kit/qilin-disc" verify "<your disc>"
 
 On a Mac keyboard the F keys may need the fn key.
 

@@ -46,6 +46,8 @@ All four games run and play with the new runtime on Windows, in scripted runs wi
 | F-Zero AX's arcade hardware | written from reading the game's code; the game runs on it; linked cabinets aren't there |
 | Downloads for Windows, Linux, macOS, iPad and Android | the Windows, Linux and Android ones build on GitHub. Windows: Super Monkey Ball and F-Zero GX were built from their discs with the download and run, without a window. Android: Super Monkey Ball builds for a phone with the app's own steps, run on a PC, and the app passes its self-test in an emulator; no game has been started on Android. Linux: no game has been built from the download. The macOS and iPad one has not been built yet |
 
+While a game runs, its settings menu lists the saves on both memory cards and exports or imports them, and F12 saves a picture (there is no such button on a phone). If the graphics driver stops, the game starts drawing again and goes on: tried with a simulated loss on Windows, never with a real one. If a game says the disc can't be read, `qilin-disc verify` tells whether your image is damaged.
+
 An earlier prototype ran each game's start-up code and stopped long before a title screen ([docs/probe.md](docs/probe.md)).
 
 There are no releases. The packaging for every system is in `tools/player-kit/`, and its workflows only run by hand and publish nothing.

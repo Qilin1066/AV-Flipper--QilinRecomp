@@ -344,8 +344,10 @@ void fail_drive(Cpu& c, uint32_t length, uint32_t offset, const std::string& why
     const auto name = game_disc().path().filename().u8string();
     const std::string image(name.begin(), name.end());
     std::string problem = "The disc image " + image + " can't be read.\nIt is damaged, or was removed, or the drive it is on stopped answering.\n";  // (short lines: the menu doesn't wrap them)
-#if defined(QILIN_IOS) || defined(QILIN_ANDROID)
-    problem += "Copy the image to this device again.";  // (no command line here)
+#if defined(QILIN_ANDROID)  // (no command line here, and the image is the app's own copy: LauncherActivity's button)
+    problem += "Close the game and choose your disc image again.";
+#elif defined(QILIN_IOS)
+    problem += "Copy the image to this device again.";
 #else
     problem += "To check it: qilin-disc verify \"" + image + "\"";
 #endif

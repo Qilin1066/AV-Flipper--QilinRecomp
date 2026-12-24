@@ -120,7 +120,9 @@ and what worked or failed. Test launching, how far the game gets,
 sound, the touch stick, C-stick drags, several fingers at once, controller input, touching the
 settings menu, background/resume, saving, and reopening the app.
 Disc imports are in the app's external files folder; saves, settings and
-logs are private app files. Uninstalling clears them. Back them up first.
+logs are private app files. Uninstalling clears them. Back them up first:
+Settings in the game, the Game page, Memory cards. Export there asks where
+to put a save, and Import brings one back.
 
 Source: https://github.com/Qilin1066/AV-Flipper--QilinRecomp
 The release's matching source archive/tag includes the runtime and build

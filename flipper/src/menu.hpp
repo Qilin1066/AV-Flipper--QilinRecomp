@@ -114,6 +114,7 @@ private:
     void game_page();
     void cards_section();
     void cards_section_defaults();  // the cards' saves read again, the export folder's default
+    void take_picked_file();        // Android: what the file picker gave an export or an import (menu.cpp's Picker)
     // The game started again (the settings saved, a card change under way made first): a restore, an import.
     void restart_game();
     void draw_hint();

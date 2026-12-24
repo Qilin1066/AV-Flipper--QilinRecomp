@@ -22,6 +22,8 @@ Nothing has been released. All four games run and play in scripted tests on Wind
 - F12 saves a picture of the game (`screenshots`), and the window comes back at the size it was left.
 - Controllers: back paddles, Share and the touchpad can be assigned; quick taps between two reads count; two controllers of one kind are told apart.
 - The sound follows a change of the Windows volume or of the device's rate, and fades instead of clicking when it is interrupted.
+- On Android, the settings menu exports a save to a place you choose and imports one the same way, and names no keys a phone doesn't have.
+- The Android app makes its picture's surface again when it comes back from the background, instead of relying on the driver to report the old one lost. Not yet tried on a device.
 - The Android app can stop the copy of a disc image, and says what to do when the phone is full or the file can't be read.
 - A report of a crash names the game's own address it happened at.
 - Sound at the console's true rates (48042.7 and 32028.5 Hz).

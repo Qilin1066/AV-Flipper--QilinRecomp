@@ -12,12 +12,14 @@
 #include <algorithm>
 #include <array>
 #include <iterator>
+#include <mutex>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <new>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "card.hpp"
@@ -46,7 +48,25 @@ constexpr uint64_t kHintMs = 10000;    // how long the hint shows at the start
 constexpr uint64_t kBannerMs = 6000;   // and a capture's file name
 constexpr uint64_t kCaptureMs = 6000;  // how long a control waits to be pressed
 constexpr unsigned kCaptureFrames = 4; // F9: this many pictures in a row
+#if defined(QILIN_ANDROID)
+constexpr const char* kHint = "The Settings button or Back (controller: Back + Start): settings";  // (GameActivity.java's)
+#elif defined(QILIN_IOS)
+constexpr const char* kHint = "Controller: Back + Start (keyboard: F1 or Esc): settings";
+#else
 constexpr const char* kHint = "F1 or Esc (controller: Back + Start): settings";
+#endif
+// A phone or a tablet has no keyboard to count on: no key is named beside a button there.
+#if defined(QILIN_IOS) || defined(QILIN_ANDROID)
+constexpr const char* kClose = "Close";
+constexpr const char* kFrameTimes = "Frame times";
+constexpr const char* kPress = "Press a pad's button, stick or trigger, or a key... (%u s)";
+constexpr const char* kPressReset = "Press any pad's button, or a key... (%u s)";
+#else
+constexpr const char* kClose = "Close (Esc)";
+constexpr const char* kFrameTimes = "Frame times (F3)";
+constexpr const char* kPress = "Press a key, a pad's button, stick or trigger, or click... (Esc: cancel, %u s)";
+constexpr const char* kPressReset = "Press a key, any pad's button, or click... (Esc: cancel, %u s)";
+#endif
 // What an option that needs the game patched says beside it (enhance.hpp).
 constexpr const char* kNeedsAspect = "(not in this game yet: its cameras haven't been found; the picture is 4:3)";
 constexpr const char* kNeedsFrameRate = "(not in this game yet: its camera hasn't been found, so no pictures can be drawn between its frames)";
@@ -506,6 +526,9 @@ void Menu::tick() {
     }
     run_script();
     say_screenshot();
+#if defined(QILIN_ANDROID)
+    take_picked_file();
+#endif
     ImGuiIO& io = ImGui::GetIO();
     if (open_ && capture_ >= 0) {
         // A pad's button, stick or trigger, or a click, pressed since it began sets the control.
@@ -754,7 +777,11 @@ void Menu::draw_starting() {
                      ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings);
     const unsigned seconds = static_cast<unsigned>((SDL_GetTicks() - starting_since_) / 1000);
     ImGui::Text("Starting %s... %u s", game().title, seconds);
+#if defined(QILIN_IOS) || defined(QILIN_ANDROID)
+    if (seconds >= 10) ImGui::TextUnformatted("This takes longer while the device is busy with other work.");
+#else
     if (seconds >= 10) ImGui::TextUnformatted("This takes longer while the PC is busy with other work.");
+#endif
     ImGui::End();
 }
 
@@ -771,12 +798,12 @@ void Menu::draw_menu() {
     ImGui::Text("%s - settings (the game is paused)", game().title);
     // Close and Quit, top right on every page, as in the other recomps.
     const ImGuiStyle& st = ImGui::GetStyle();
-    const float buttons = ImGui::CalcTextSize("Close (Esc)").x + ImGui::CalcTextSize("Quit the game").x + 4 * st.FramePadding.x + st.ItemSpacing.x;
+    const float buttons = ImGui::CalcTextSize(kClose).x + ImGui::CalcTextSize("Quit the game").x + 4 * st.FramePadding.x + st.ItemSpacing.x;
     // (Where the title leaves no room for them, on a line of their own: in a narrow window they were
     // drawn over the title, and in a very narrow one off the window's left edge, out of reach.)
     const float right = ImGui::GetContentRegionAvail().x - buttons + ImGui::GetCursorPosX();
     if (right >= ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + st.ItemSpacing.x) ImGui::SameLine(right);
-    if (button("Close (Esc)")) close_asked_ = true;  // tick() closes it, once the frame is built
+    if (button(kClose)) close_asked_ = true;  // tick() closes it, once the frame is built
     ImGui::SameLine();
     // Asked first: the button sits beside Close, where a controller's press or a slip of the mouse lands, and
     // quitting loses what the game hasn't saved (as Captain Toad's).
@@ -930,8 +957,7 @@ void Menu::controls_page() {
             ImGui::TableNextColumn();
             if (capture_ == int(c)) {
                 const uint64_t left = capture_until_ > SDL_GetTicks() ? (capture_until_ - SDL_GetTicks() + 999) / 1000 : 0;
-                ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "Press a key, a pad's button, stick or trigger, or click... (Esc: cancel, %u s)",
-                                   unsigned(left));
+                ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), kPress, unsigned(left));
             } else {
                 auto& list = controls[c];
                 if (list.empty()) ImGui::TextDisabled("unused");
@@ -975,7 +1001,7 @@ void Menu::controls_page() {
         ImGui::TableNextColumn();
         if (capture_ == kCaptureReset) {
             const uint64_t left = capture_until_ > SDL_GetTicks() ? (capture_until_ - SDL_GetTicks() + 999) / 1000 : 0;
-            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "Press a key, any pad's button, or click... (Esc: cancel, %u s)", unsigned(left));
+            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), kPressReset, unsigned(left));
         } else {
             if (s_.reset.empty()) ImGui::TextDisabled("unused");
             for (size_t i = 0; i < s_.reset.size(); ++i) {
@@ -1030,7 +1056,13 @@ void Menu::controls_page() {
                        "sticks, L or R is analogue; a key or button there presses all the way. A key presses one control.");
     ImGui::TextWrapped("Reset is the console's button: held while pressed, and the game's own reset follows (back to its start; anything "
                        "not yet saved is lost). Unused by default for that reason.");
+#if defined(QILIN_ANDROID)
+    ImGui::TextDisabled("The Settings button or Back (controller: Back + Start): this menu.");
+#elif defined(QILIN_IOS)
+    ImGui::TextDisabled("Controller: Back + Start (keyboard: F1 or Esc): this menu. On a keyboard, F12: a screenshot.");
+#else
     ImGui::TextDisabled("F1 or Esc (controller: Back + Start): this menu. F3: frame times. F9: capture frames for a report. F11 or Alt+Enter: full screen. F12: a screenshot.");
+#endif
 }
 
 void Menu::display_page() {
@@ -1212,7 +1244,7 @@ void Menu::display_page() {
         ImGui::SameLine();
         ImGui::TextDisabled("(this graphics device can't wait for a frame to reach the screen)");
     }
-    ImGui::Checkbox("Frame times (F3)", &s_.performance_overlay);
+    ImGui::Checkbox(kFrameTimes, &s_.performance_overlay);
 #if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)  // iPadOS and Android: the display's own refresh, no modes to choose
     ImGui::SeparatorText("Refresh rate");
     const bool was_match = s_.match_refresh, was_vrr = s_.variable_refresh;
@@ -1355,6 +1387,7 @@ std::string card_time_text(uint32_t seconds) {
     std::snprintf(text, sizeof text, "%04lld-%02u-%02u %02u:%02u", static_cast<long long>(y), m, d, unsigned(in_day / 3600), unsigned(in_day / 60 % 60));
     return text;
 }
+#if !defined(QILIN_ANDROID)
 // A path typed or pasted in: without the quotes a file manager's "copy as path" puts round it.
 std::filesystem::path typed_path(const char* text) {
     std::string t = text;
@@ -1363,7 +1396,123 @@ std::filesystem::path typed_path(const char* text) {
     if (t.size() >= 2 && t.front() == '"' && t.back() == '"') t = t.substr(1, t.size() - 2);
     return qilin::native_path(t);
 }
+#else
+// Android has no folder both the app and the player can name: a save goes out to, and comes in from,
+// the place chosen in the system's file picker (SDL's dialogs; GameActivity.java gives the new file its
+// name). The picker covers the game, so its answer comes later, on the app's own thread and perhaps to
+// another Menu (one made again after a lost device): it is kept here for whichever ticks next.
+struct Picker {
+    std::mutex lock;
+    enum class Asked { nothing, export_to, import_from } asked = Asked::nothing;
+    bool answered = false;
+    std::string uri, error;      // (neither: the picker was closed)
+    std::filesystem::path file;  // the copy to go out
+    uint32_t slot = 0;           // the card it is for
+    bool replace = false;
+};
+Picker g_picker;
+std::filesystem::path sharing_folder(const std::filesystem::path& folder) { return folder / "sharing"; }
+void SDLCALL picker_answered(void*, const char* const* files, int) {
+    const std::lock_guard lock(g_picker.lock);
+    if (!files) g_picker.error = SDL_GetError();
+    else if (files[0]) g_picker.uri = files[0];
+    g_picker.answered = true;
+}
+// Asks for a place, unless one is being chosen already.
+bool ask_picker(Picker::Asked what, SDL_Window* window, uint32_t slot, bool replace, const std::filesystem::path& file) {
+    {
+        const std::lock_guard lock(g_picker.lock);
+        if (g_picker.asked != Picker::Asked::nothing) return false;
+        g_picker.asked = what, g_picker.answered = false;
+        g_picker.uri.clear(), g_picker.error.clear();
+        g_picker.file = file, g_picker.slot = slot, g_picker.replace = replace;
+    }
+    if (what == Picker::Asked::export_to) {
+        SDL_SetHint("QILIN_EXPORT_NAME", qilin::utf8_path(file.filename()).c_str());
+        SDL_ShowSaveFileDialog(picker_answered, nullptr, window, nullptr, 0, nullptr);
+    } else {
+        SDL_ShowOpenFileDialog(picker_answered, nullptr, window, nullptr, 0, nullptr, false);
+    }
+    return true;
+}
+// One file's bytes to another, either a path or what the picker gave; no more than `most`.
+bool copy_file(const std::string& from, const std::string& to, size_t most, std::string& error) {
+    size_t size = 0;
+    SDL_IOStream* in = SDL_IOFromFile(from.c_str(), "rb");
+    std::vector<uint8_t> bytes;
+    bool ok = in != nullptr;
+    while (ok) {
+        bytes.resize(size + (size_t{64} << 10));
+        const size_t got = SDL_ReadIO(in, bytes.data() + size, size_t{64} << 10);
+        size += got;
+        if (size > most) {
+            error = "it is larger than a whole card";
+            SDL_CloseIO(in);
+            return false;
+        }
+        if (got == 0) {
+            ok = SDL_GetIOStatus(in) == SDL_IO_STATUS_EOF;
+            break;
+        }
+    }
+    if (!ok) error = std::string("it can't be read: ") + SDL_GetError();
+    if (in) SDL_CloseIO(in);
+    if (!ok) return false;
+    SDL_IOStream* out = SDL_IOFromFile(to.c_str(), "wb");
+    ok = out && SDL_WriteIO(out, bytes.data(), size) == size;
+    if (!ok) error = std::string("it can't be written there: ") + SDL_GetError();
+    // (Closed whatever happened; a full disk or a lost connection may only show there.)
+    if (out && !SDL_CloseIO(out) && ok) error = std::string("it can't be written there: ") + SDL_GetError(), ok = false;
+    return ok;
+}
+#endif
 }  // namespace
+
+#if defined(QILIN_ANDROID)
+void Menu::take_picked_file() {
+    Picker::Asked asked;
+    std::string uri, error;
+    std::filesystem::path file;
+    uint32_t slot;
+    bool replace;
+    {
+        const std::lock_guard lock(g_picker.lock);
+        if (!g_picker.answered) return;
+        asked = std::exchange(g_picker.asked, Picker::Asked::nothing);
+        g_picker.answered = false;
+        uri = g_picker.uri, error = g_picker.error, file = g_picker.file, slot = g_picker.slot, replace = g_picker.replace;
+    }
+    constexpr size_t kMost = size_t{20} << 20;  // (a card's 16 MB and a card manager's header over it)
+    const bool out = asked == Picker::Asked::export_to;
+    const std::string name = qilin::utf8_path(file.filename());
+    if (!uri.empty() && out) {
+        if (copy_file(qilin::utf8_path(file), uri, kMost, error)) card_note_ = "Exported " + name + " to the place you chose.";
+    } else if (!uri.empty()) {
+        // (The card's reader goes by the name's ending, which the picker doesn't tell: by what each kind starts with.)
+        std::error_code ec;
+        std::filesystem::create_directories(file.parent_path(), ec);
+        if (copy_file(uri, qilin::utf8_path(file), kMost, error)) {
+            char start[13] = {};
+            if (SDL_IOStream* in = SDL_IOFromFile(qilin::utf8_path(file).c_str(), "rb")) {
+                SDL_ReadIO(in, start, 12);
+                SDL_CloseIO(in);
+            }
+            const std::string_view head(start);
+            const std::filesystem::path named =
+                std::filesystem::path(file).replace_extension(head.starts_with("GCSAVE") ? ".gcs" : head.starts_with("DATELGC_SAVE") ? ".sav" : ".gci");
+            std::string said;
+            std::filesystem::rename(file, named, ec);
+            if (ec) error = "its copy can't be named (" + ec.message() + ")";
+            else if (card_import(slot, named, replace, said, error)) card_note_ = said, card_restart_offered_ = true, error.clear();
+        }
+        cards_loaded_ = false, history_loaded_ = false;
+    }
+    if (!error.empty()) card_note_ = (out ? "Not exported: " : "Not imported: ") + error;
+    if (!error.empty() || !uri.empty()) qilin::rt::log("saves: %s", card_note_.c_str());
+    std::error_code ec;
+    std::filesystem::remove_all(sharing_folder(folder_), ec);  // (the copies on the way)
+}
+#endif
 
 // The memory cards (card.hpp's manager: the game is parked while the menu is open): each slot's
 // saves with their size, time and game; a save exported as a .gci, imported (a .gci, .gcs or .sav),
@@ -1373,7 +1522,9 @@ void Menu::cards_section_defaults() {
         card_problems_[slot].clear();
         card_saves_[slot] = card_saves(slot, &card_problems_[slot]);
     }
+#if !defined(QILIN_ANDROID)
     if (!export_folder_[0]) std::snprintf(export_folder_, sizeof export_folder_, "%s", qilin::utf8_path(card_export_folder()).c_str());
+#endif
     cards_loaded_ = true;
 }
 
@@ -1449,8 +1600,16 @@ void Menu::cards_section() {
                     if (button("Export", true)) {
                         std::filesystem::path written;
                         std::string error;
+#if defined(QILIN_ANDROID)
+                        // (A copy first: the game may write the save while its place is chosen.)
+                        std::error_code ec;
+                        if (!card_export(entry.file, sharing_folder(folder_), written, error)) card_note_ = "Not exported: " + error;
+                        else if (ask_picker(Picker::Asked::export_to, static_cast<SDL_Window*>(display_.sdl_window()), slot, false, written)) card_note_.clear();
+                        else std::filesystem::remove(written, ec);  // (a place is being chosen already)
+#else
                         card_note_ = card_export(entry.file, typed_path(export_folder_), written, error) ? "Exported to " + qilin::utf8_path(written) + "."
                                                                                                          : "Not exported: " + error;
+#endif
                     }
                     ImGui::SameLine();
                     if (button("Delete", true)) ImGui::OpenPopup("Delete this save?");
@@ -1489,14 +1648,23 @@ void Menu::cards_section() {
         }
         ImGui::PopID();
     }
+#if defined(QILIN_ANDROID)
+    ImGui::TextDisabled("Export and Import ask where: any folder, or an app that offers its files. A .gci, .gcs or .sav save can be imported.");
+#else
     ImGui::InputText("Export to (a folder)", export_folder_, sizeof export_folder_);
     ImGui::InputText("Import from (a .gci, .gcs or .sav file)", import_path_, sizeof import_path_);
+#endif
     ImGui::Checkbox("Replace this game's save of the same name (kept in the previous saves first)", &import_replace_);
     for (uint32_t slot = 0; slot < 2; ++slot) {
         if (!card_present(slot)) continue;
         if (slot) ImGui::SameLine();
         char label[32];
         std::snprintf(label, sizeof label, "Import onto card %c", char('A' + slot));
+#if defined(QILIN_ANDROID)
+        if (button(label) && ask_picker(Picker::Asked::import_from, static_cast<SDL_Window*>(display_.sdl_window()), slot, import_replace_,
+                                        sharing_folder(folder_) / "chosen-save"))
+            card_note_.clear();
+#else
         ImGui::BeginDisabled(!import_path_[0]);
         if (button(label)) {
             std::string said, error;
@@ -1509,6 +1677,7 @@ void Menu::cards_section() {
             changed();
         }
         ImGui::EndDisabled();
+#endif
     }
     ImGui::EndDisabled();
     if (!card_note_.empty()) ImGui::TextWrapped("%s", card_note_.c_str());
@@ -1520,8 +1689,10 @@ void Menu::cards_section() {
             if (save()) restart_game();
         }
     }
+#if !defined(QILIN_ANDROID)  // (the app's own folder, which no other app shows)
     ImGui::TextDisabled("Each save is a .gci file in its card's folder, as emulators and card managers keep them. A .gcs or .sav "
                         "put in the folder is made a .gci the next time the game looks at the card (the original kept).");
+#endif
 }
 
 void Menu::game_page() {

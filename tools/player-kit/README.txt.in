@@ -105,7 +105,11 @@ Back + Start together, or F1 or Esc: the settings menu (the game pauses):
 controls for each player (set by pressing them), the picture (size, render
 resolution, SMAA, FSR 1, a CRT look), full screen, sound.
 F3: frame times. F9: capture frames for a bug report. Alt+Enter or F11:
-full screen.
+full screen. F12: a picture of the game (screenshots, beside its saves).
+The menu's Game page lists the saves on both memory cards and exports,
+imports or deletes them.
+If a game says the disc can't be read, kit\qilin-disc.exe verify
+"<your disc>" in a terminal opened here says whether the image is damaged.
 
 Each game's settings, saves and log (<game>.ini, <game>.log) are kept in
 %LOCALAPPDATA%\qilin\<game>, with the disc you chose for it and its build's

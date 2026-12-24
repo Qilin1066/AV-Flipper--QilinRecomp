@@ -94,7 +94,7 @@ void check(VkResult r, const char* what) {
                              "safe. Start the game again; if it "
                              "happens again, update the graphics driver"
                        : r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY
-                           ? ": out of memory (a lower render resolution in the settings, F1, needs less)"
+                           ? ": out of memory (a lower render resolution in the settings menu needs less)"
                            : "";
     die("Vulkan: %s failed with %s (%d)%s", what, result_name(r), static_cast<int>(r), hint);
 }

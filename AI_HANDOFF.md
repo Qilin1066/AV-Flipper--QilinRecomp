@@ -29,6 +29,14 @@ F-Zero GX's runs log reads of the command processor's counters (CC000040 to CC00
 
 The Windows download was tried on 23 December 2026 as a player gets it (the launcher and the compiler it holds, nothing fetched): Super Monkey Ball and F-Zero GX build from their discs in 4 to 6 minutes with two compilers, and run off-screen. For Android, `DeviceBuild.java` run on a desktop JVM with the APK's compiler kit makes Super Monkey Ball's ARM64 library; it has not been loaded on a device.
 
+Since then (e5c1eeb, 4e73a9f, and the Android work after them):
+
+- **A lost device** (`draw_again` in `main.cpp`): the window, the device and the renderer are made again and the game goes on. `AVF_TEST_DEVICE_LOST=<seconds of game time>` takes a frame's answer for a lost device. Only that has been tried, on Windows; no driver has really stopped.
+- **Memory cards in the menu** (`cards_section` in `menu.cpp`, the card's side in `card.cpp`): tested on Windows. On Android, Export and Import go through the system's file picker (`Picker` in `menu.cpp`, `GameActivity.startActivityForResult`): it compiles; nobody has run it.
+- **Android's surface** (`recreate_surface` in `host/src/display.cpp`) is made again each time the app comes to the front, and waited for while the system has it. Written from SDL's code; untested on a device.
+- **Effects built ahead** for GPUs without dynamic blend state (`flipper/games/blend_states.hpp`, made by `tools/blend_states.py` from the `pipelines.keys` files of runs), and background threads kept off a phone's fastest cores (`flipper/src/priority.cpp`): not measured on such a GPU or a phone.
+- **A damaged disc image** ends as the console's drive error with a message on screen (`fail_drive` in `dvd.cpp`); `qilin-disc verify` checks an image.
+
 Not done: play by hand in any game, listening, a game started on Android, the other downloads, any system but Windows. `flipper_render_test` and `qilin_launcher_build_test` each failed once in a full CTest run on 22 December and passed when run again. Nobody has found out why.
 
 ## Rules

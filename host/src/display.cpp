@@ -53,8 +53,24 @@ bool accepts_event(const SDL_Event& event, SDL_WindowID window) {
 constexpr VkFormat kFrameFormat = VK_FORMAT_R8G8B8A8_UNORM;
 
 #if !defined(QILIN_IOS)
+#if defined(QILIN_ANDROID)
+// Android takes the window's native surface away while the app isn't in front, and gives another
+// when it is again (SDL keeps this property on its UI thread): without one there is nothing to make
+// a Vulkan surface for yet, which is no failure.
+bool native_surface(void* window) {
+    return SDL_GetPointerProperty(SDL_GetWindowProperties(static_cast<SDL_Window*>(window)), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
+}
+#endif
 VkSurfaceKHR make_sdl_surface(VkInstance instance, void* window) {
     VkSurfaceKHR s = VK_NULL_HANDLE;
+#if defined(QILIN_ANDROID)
+    // The app sent to the background as it starts (or as it starts drawing again): made once it is
+    // in front, ten seconds of tries with a native surface there.
+    for (int tries = 0; tries < 200; tries += native_surface(window)) {
+        if (native_surface(window) && SDL_Vulkan_CreateSurface(static_cast<SDL_Window*>(window), instance, nullptr, &s)) return s;
+        SDL_Delay(50);
+    }
+#endif
     if (!SDL_Vulkan_CreateSurface(static_cast<SDL_Window*>(window), instance, nullptr, &s))
         die("cannot create a Vulkan surface for the window: %s", SDL_GetError());
     return s;
@@ -237,6 +253,14 @@ struct Display::Impl {
     // otherwise cost a rebuild, with a wait for the GPU, every frame).
     unsigned suboptimal_rebuilds = 0;
     unsigned surfaces_lost = 0;  // in a row, without a present between
+#if defined(QILIN_ANDROID)
+    static constexpr unsigned kSurfacesLost = 120;  // (two seconds of tries: the native surface goes and comes on another thread)
+    // The app was in the background: its surface is the native one's the system has taken away since, which
+    // not every driver answers with VK_ERROR_SURFACE_LOST_KHR. Made again before the next picture.
+    bool surface_stale = false;
+#else
+    static constexpr unsigned kSurfacesLost = 5;
+#endif
     std::chrono::steady_clock::time_point hidden_next{};  // minimised: the next present's time
     bool acquire_stuck = false;  // the last acquire got no image in time (show)
     // With vsync and VK_KHR_present_wait: each present has an id, and the next
@@ -502,9 +526,6 @@ struct Display::Impl {
         swap_views.clear();
     }
 
-    // The window's surface is gone (the display driver restarted, the window
-    // moved to a display another adapter drives): a new one, and a swapchain
-    // on it at the next present.
     // Waits for `fences` (some of `presented`) to be signalled: false, and the fences no longer used,
     // if they aren't within a second (a driver that never signals them).
     bool wait_presented(const VkFence* fences, uint32_t n) {
@@ -528,15 +549,43 @@ struct Display::Impl {
         while (presented.size() < n) check(vkCreateFence(gpu.device, &fi, nullptr, &presented.emplace_back()), "vkCreateFence");
     }
 
+    // Whether an answer means that the window's surface is gone. A swapchain that can't be made for an
+    // Android native surface that is going away is refused with either of two others.
+    static bool surface_gone(VkResult r) {
+#if defined(QILIN_ANDROID)
+        if (r == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR || r == VK_ERROR_INITIALIZATION_FAILED) return true;
+#endif
+        return r == VK_ERROR_SURFACE_LOST_KHR;
+    }
+
+    // The window's surface is gone (the display driver restarted, the window
+    // moved to a display another adapter drives, an Android app back from the
+    // background): a new one, and a swapchain on it at the next present. On
+    // Android there may be none to be had yet: `surface` is null until there is
+    // (build_swapchain asks again at each picture).
     void recreate_surface() {
-        if (++surfaces_lost > 5) die("the window's Vulkan surface is lost again and again: the display driver may have stopped");
+        if (++surfaces_lost > kSurfacesLost) die("the window's Vulkan surface is lost again and again: the display driver may have stopped");
         vkDeviceWaitIdle(gpu.device);
         wait_all_presented();
         destroy_views();
         if (swapchain) vkDestroySwapchainKHR(gpu.device, swapchain, nullptr);
         swapchain = VK_NULL_HANDLE;
-        vkDestroySurfaceKHR(gpu.instance, surface, nullptr);
-#if defined(QILIN_IOS)
+        if (surface) vkDestroySurfaceKHR(gpu.instance, surface, nullptr);
+        surface = VK_NULL_HANDLE;
+        need_rebuild = true;
+        waitable_id = 0;
+#if defined(QILIN_ANDROID)
+        if (!native_surface(window)) {
+            surfaces_lost = 0;
+            return;
+        }
+        if (!SDL_Vulkan_CreateSurface(window, gpu.instance, nullptr, &surface)) {
+            surface = VK_NULL_HANDLE;
+            if (surfaces_lost == 1) say("the window's surface can't be made yet: %s", SDL_GetError());
+            return;
+        }
+        surface_stale = false;
+#elif defined(QILIN_IOS)
         surface = make_metal_surface(gpu.instance, window);
 #else
         surface = make_sdl_surface(gpu.instance, window);
@@ -544,8 +593,6 @@ struct Display::Impl {
         VkBool32 can = VK_FALSE;
         vkGetPhysicalDeviceSurfaceSupportKHR(gpu.physical, gpu.family, surface, &can);
         if (!can) die("%s can't show the window any more (it is on a display another graphics adapter drives?)", gpu.name.c_str());
-        need_rebuild = true;
-        waitable_id = 0;
         std::fprintf(stderr, "avf: the window's surface was lost: made again\n");
     }
 
@@ -563,12 +610,18 @@ struct Display::Impl {
     }
 
     void build_swapchain() {
+#if defined(QILIN_ANDROID)
+        if (!surface || surface_stale) {
+            recreate_surface();
+            if (!surface) return;
+        }
+#endif
         vkDeviceWaitIdle(gpu.device);
         VkSurfaceCapabilitiesKHR caps;
         // A surface lost here (the window moved to a display another adapter drives, which asks for
         // this rebuild) is made again, as one lost at a present is; the swapchain follows next time.
         const VkResult asked = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu.physical, surface, &caps);
-        if (asked == VK_ERROR_SURFACE_LOST_KHR) return recreate_surface();
+        if (surface_gone(asked)) return recreate_surface();
         check(asked, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
         if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) die("the window's surface can't be drawn into");
         // The surface's formats (and below, its present modes): lost meanwhile, it is made again as
@@ -579,7 +632,7 @@ struct Display::Impl {
         const VkResult listed = detail::enumerate(formats, [&](uint32_t* count, VkSurfaceFormatKHR* out) {
             return vkGetPhysicalDeviceSurfaceFormatsKHR(gpu.physical, surface, count, out);
         });
-        if (listed == VK_ERROR_SURFACE_LOST_KHR) return recreate_surface();
+        if (surface_gone(listed)) return recreate_surface();
         check(listed, "vkGetPhysicalDeviceSurfaceFormatsKHR");
         const VkSurfaceFormatKHR chosen = choose_surface_format(formats);
         // (None at all was said as "the GPU can't use format 0", which named nothing a player could act on.)
@@ -601,7 +654,7 @@ struct Display::Impl {
         const VkResult moded = detail::enumerate(modes, [&](uint32_t* count, VkPresentModeKHR* out) {
             return vkGetPhysicalDeviceSurfacePresentModesKHR(gpu.physical, surface, count, out);
         });
-        if (moded == VK_ERROR_SURFACE_LOST_KHR) return recreate_surface();
+        if (surface_gone(moded)) return recreate_surface();
         check(moded, "vkGetPhysicalDeviceSurfacePresentModesKHR");
         const VkPresentModeKHR mode = present_mode(modes, picture.vsync, picture.variable_refresh);
         vsync_built = picture.vsync, vrr_built = picture.variable_refresh;
@@ -652,7 +705,7 @@ struct Display::Impl {
         sci.oldSwapchain = swapchain;
         VkSwapchainKHR next;
         const VkResult made = vkCreateSwapchainKHR(gpu.device, &sci, nullptr, &next);
-        if (made == VK_ERROR_SURFACE_LOST_KHR) return recreate_surface();  // (the old swapchain is retired: it goes there)
+        if (surface_gone(made)) return recreate_surface();  // (the old swapchain is retired: it goes there)
         check(made, "vkCreateSwapchainKHR");
         wait_all_presented();  // (the old swapchain's presents, and the semaphores they wait on)
         destroy_views();
@@ -873,6 +926,11 @@ Display::Display(const Options& options) : impl_(std::make_unique<Impl>()) {
         SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN, options.fullscreen);
 #endif
         d.window = SDL_CreateWindowWithProperties(props);
+#if defined(QILIN_ANDROID)
+        // (SDL waits for the app to be in front, but its native surface can go between that and the
+        // window: a few more tries, each waiting so again.)
+        for (int tries = 0; !d.window && tries < 100; ++tries) SDL_Delay(50), d.window = SDL_CreateWindowWithProperties(props);
+#endif
         SDL_DestroyProperties(props);
         if (!d.window) die("can't open a window: %s", SDL_GetError());
 #if defined(QILIN_IOS)
@@ -999,6 +1057,9 @@ bool Display::poll() {
         } else if (e.type == SDL_EVENT_DID_ENTER_FOREGROUND && d.background) {
             d.background = false;
             d.need_rebuild = true, d.suboptimal_rebuilds = 0;
+#if defined(QILIN_ANDROID)
+            d.surface_stale = true, d.surfaces_lost = 0;
+#endif
             say("the app is in front again: the game goes on");
         }
 #endif
@@ -1267,7 +1328,7 @@ bool Display::Impl::show(VkImage src, VkImageView view, uint32_t sw, uint32_t sh
                 d.need_rebuild = true;
                 return false;
             }
-            if (w == VK_ERROR_SURFACE_LOST_KHR) return d.recreate_surface(), false;
+            if (surface_gone(w)) return d.recreate_surface(), false;
             if (w != VK_TIMEOUT && w != VK_SUBOPTIMAL_KHR) check(w, "vkWaitForPresentKHR");
         }
         // Bounded too: a compositor that stops releasing images (a covered window on some
@@ -1282,7 +1343,7 @@ bool Display::Impl::show(VkImage src, VkImageView view, uint32_t sw, uint32_t sh
             d.need_rebuild = true;
             return false;
         }
-        if (r == VK_ERROR_SURFACE_LOST_KHR) return d.recreate_surface(), false;
+        if (surface_gone(r)) return d.recreate_surface(), false;
         if (d.acquire_stuck) {  // (the semaphore wasn't signalled: nothing to undo)
             if (was_stuck) d.wait_hidden();
             return false;
@@ -1353,7 +1414,7 @@ bool Display::Impl::show(VkImage src, VkImageView view, uint32_t sw, uint32_t sh
         const VkResult r = vkQueuePresentKHR(d.gpu.queue, &pi);
         if (r == VK_ERROR_OUT_OF_DATE_KHR) d.need_rebuild = true;
         else if (r == VK_SUBOPTIMAL_KHR) d.need_rebuild = d.suboptimal_rebuilds++ < 3;  // (see suboptimal_rebuilds)
-        else if (r == VK_ERROR_SURFACE_LOST_KHR) d.recreate_surface();
+        else if (surface_gone(r)) d.recreate_surface();
         else check(r, "vkQueuePresentKHR");
         if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) return false;
         d.waitable_id = id, d.surfaces_lost = 0;
