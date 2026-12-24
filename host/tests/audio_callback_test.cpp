@@ -231,15 +231,20 @@ int main() {
         std::atomic<bool> stop{false};
         std::thread producer([&] { play(out, stop); });
         SDL_Delay(300);
+        // (The target, and what the queue holds beyond it where a device that keeps no time has run it dry: AudioCushion.)
+        const auto aims = [&out](double period) {
+            const double more = out.target_ms() - qilin::host::audio_limits(double(AudioOut::kLeastLatencyMs), period).target_ms;
+            return more > -0.01 && more < qilin::host::AudioCushion::kMostMs + 0.01;
+        };
         const double own = out.device_period_ms(), own_target = out.target_ms();
         out.set_device_period_for_test(21.3);
-        const bool followed = out.device_period_ms() == 21.3 && out.target_ms() == qilin::host::audio_limits(10, 21.3).target_ms;
+        const bool followed = out.device_period_ms() == 21.3 && aims(21.3);
         std::string note;
         for (int i = 0; i < 120 && note.empty(); ++i) note = out.keep_playing(), SDL_Delay(10);
         stop.store(true);
         producer.join();
         if (own <= 0 || own > 10 || !followed || note.find("period is now") == std::string::npos || out.device_period_ms() != own ||
-            out.target_ms() != own_target) {
+            !aims(own)) {
             std::printf("FAIL the device's period isn't followed: %.1f ms (target %.1f), then %s, %.1f ms (target %.1f)\n", own, own_target,
                         followed ? "followed" : "not followed", out.device_period_ms(), out.target_ms());
             return 1;
@@ -288,11 +293,12 @@ int main() {
             return 1;
         }
     }
-    // The game stalls for 100 ms: the device runs dry, and that is counted (the log's 5-second report says it).
+    // The game stalls for 200 ms (more than the queue ever holds here, and no reason to hold more: AudioCushion):
+    // the device runs dry, and that is counted (the log's 5-second report says it).
     {
         AudioOut out;
         std::atomic<bool> stop{false};
-        std::thread producer([&] { play(out, stop, 200, 100); });
+        std::thread producer([&] { play(out, stop, 200, 200); });
         SDL_Delay(500);
         out.take_stats();
         SDL_Delay(1000);
@@ -300,10 +306,10 @@ int main() {
         stop.store(true);
         producer.join();
         if (s.empty == 0) {
-            std::printf("FAIL a 100 ms stall ran the queue dry without its being counted\n");
+            std::printf("FAIL a 200 ms stall ran the queue dry without its being counted\n");
             return 1;
         }
-        std::printf("a 100 ms stall: ran dry %u times, counted\n", s.empty);
+        std::printf("a 200 ms stall: ran dry %u times, counted\n", s.empty);
     }
     return 0;
 }

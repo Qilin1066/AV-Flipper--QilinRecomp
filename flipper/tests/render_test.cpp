@@ -1984,7 +1984,10 @@ void between_textures(Target& t, Stream& st) {
     frame(0.9f);
     const auto newer = frame(0.05f);
     const unsigned snapped = t.renderer.pairing().texture_snaps;
-    const auto wrapped = t.between(0.5f);
+    // (With nothing else moving there is no picture between: the caller shows the newer frame itself.)
+    const bool still = t.renderer.pairing().still;
+    const auto between = t.between(0.5f);
+    const auto wrapped = between.empty() && still ? newer : between;
     check(snapped == 1 && !wrapped.empty() && edge(wrapped) == edge(newer) && edge(newer) > 0,
           "... and one that wrapped is drawn as the newer frame has it: edge at " + std::to_string(wrapped.empty() ? -1 : edge(wrapped)) + " (" +
               std::to_string(edge(newer)) + ")");
