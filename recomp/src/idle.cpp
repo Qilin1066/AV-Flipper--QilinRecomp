@@ -12,6 +12,8 @@ namespace {
 uint64_t bit(unsigned r) { return uint64_t{1} << r; }
 
 bool decrements_ctr(const Insn& in) { return !(in.rd() & 4); }  // BO bit 2 clear: CTR is decremented
+// The CR field a conditional branch tests (none where BO says branch whatever CR holds).
+uint64_t tested_field(const Insn& in) { return (in.rd() & 0x10) ? 0 : RegEffects::cr(in.ra() >> 2); }
 }  // namespace
 
 bool simple_effects(const Insn& in, RegEffects& e) {
@@ -26,6 +28,9 @@ bool simple_effects(const Insn& in, RegEffects& e) {
             return false;
         default: break;
     }
+    // The overflow-enable forms set XER's sticky SO, which every later record form and compare
+    // copies: a value carried between passes like the carry.
+    if ((s.flags & ppc::kOe) && in.oe()) return false;
     if (n.starts_with("adde") || n.starts_with("addze") || n.starts_with("addme") || n.starts_with("subfe") ||
         n.starts_with("subfze") || n.starts_with("subfme"))
         e.reads |= RegEffects::kCarry, e.writes |= RegEffects::kCarry;
@@ -57,6 +62,24 @@ bool simple_effects(const Insn& in, RegEffects& e) {
         }
         first = false;
     }
+    // The CR fields: compares and record forms write one; the CR logical instructions merge a bit
+    // into one (reading it too); mcrf copies one; mfcr reads them all.
+    switch (in.op) {
+        case Op::cmp: case Op::cmpi: case Op::cmpl: case Op::cmpli: e.writes |= RegEffects::cr(in.crfd()); break;
+        case Op::mcrf:
+            e.reads |= RegEffects::cr(in.crfs());
+            e.writes |= RegEffects::cr(in.crfd());
+            break;
+        case Op::mfcr: e.reads |= RegEffects::kCrAll; break;
+        case Op::crand: case Op::crandc: case Op::creqv: case Op::crnand:
+        case Op::crnor: case Op::cror: case Op::crorc: case Op::crxor:
+            e.reads |= RegEffects::cr(in.rd() >> 2) | RegEffects::cr(in.ra() >> 2) | RegEffects::cr(in.rb() >> 2);
+            e.writes |= RegEffects::cr(in.rd() >> 2);
+            break;
+        default:
+            if (((s.flags & ppc::kRc) && in.rc()) || n.ends_with(".")) e.writes |= RegEffects::cr(0);
+    }
+    if (in.op == Op::rlwimi) e.reads |= bit(in.ra());  // (merges into rA)
     if ((s.flags & ppc::kLoad) && (n.ends_with("u") || n.ends_with("ux"))) {  // update forms write the base
         e.reads |= bit(in.ra());
         e.writes |= bit(in.ra());
@@ -70,29 +93,41 @@ bool pure_function(uint32_t start, const FunctionInsns& insns, RegEffects& e, in
     if (code.empty()) return false;
     std::set<uint32_t> own;  // (a set: blocks shared with other functions lie anywhere)
     for (const auto& [a, in] : code) own.insert(a);
+    // What is written on every path so far, whose later reads are the function's own: only up to its first
+    // branch within itself (past it a write may be skipped: bc over; li r3,0; over: use r3 reads the
+    // caller's r3), and only where its first instruction is its lowest.
     uint64_t written = 0;
+    bool branched = code.front().first != start;
     for (const auto& [a, in] : code) {
         RegEffects x;
         switch (in.op) {
             case Op::bclr:
                 if (in.lk()) return false;
-                continue;
+                e.reads |= tested_field(in) & ~written;
+                continue;  // (what follows runs only where it wasn't taken, after the same writes)
             case Op::b: case Op::bc: {
                 if (in.lk() || (in.op == Op::bc && decrements_ctr(in))) return false;
+                if (in.op == Op::bc) e.reads |= tested_field(in) & ~written;
                 const uint32_t t = in.branch_target(a);
-                if (own.contains(t)) continue;
+                if (own.contains(t)) {
+                    branched = true;
+                    continue;
+                }
                 if (in.op == Op::bc) return false;
                 if (!pure_function(t, insns, x, depth + 1)) return false;  // a tail call
                 break;
             }
             default:
                 if (!simple_effects(in, x)) return false;
+                // (Without a frame of its own, which simple_effects doesn't allow, a function's r1 slots
+                // are its caller's: a load there may read what the caller's last pass left.)
+                if (x.stack_load != RegEffects::kNone || x.stack_store != RegEffects::kNone) return false;
         }
         e.reads |= x.reads & ~written;
-        written |= x.writes;
+        e.writes |= x.writes;
+        if (!branched) written |= x.writes;
         e.clock |= x.clock;
     }
-    e.writes |= written;
     return true;
 }
 
@@ -147,9 +182,11 @@ bool poll_loop(std::span<const std::pair<uint32_t, Insn>> insns, uint32_t target
         switch (in.op) {
             case Op::bclr:
                 if (in.lk()) return false;
+                x.reads = tested_field(in);
                 break;  // a return: leaves the loop
             case Op::b: case Op::bc: {
                 if (in.op == Op::bc && decrements_ctr(in)) return false;
+                if (in.op == Op::bc) x.reads = tested_field(in);
                 if (in.lk()) {
                     if (!pure_call(in.branch_target(a), x)) return false;
                     reads_memory = true;
@@ -205,6 +242,11 @@ bool poll_loop(std::span<const std::pair<uint32_t, Insn>> insns, uint32_t target
         if (st.fx.reads & all_writes & ~d.regs) return false;
         if (st.fx.stack_load != RegEffects::kNone && slots_stored.contains(st.fx.stack_load) && !d.slots.contains(st.fx.stack_load))
             return false;
+        // A load overlapping a slot stored at another displacement (a halfword of a stored word): the
+        // slots are known by displacement alone, so any such overlap is taken as carried.
+        if (st.fx.stack_load != RegEffects::kNone)
+            for (const int32_t stored : slots_stored)
+                if (stored != st.fx.stack_load && st.fx.stack_load > stored - 4 && st.fx.stack_load < stored + 4) return false;
         d.regs |= st.fx.writes;
         if (st.fx.stack_store != RegEffects::kNone) d.slots.insert(st.fx.stack_store);
         const Insn& in = *st.in;

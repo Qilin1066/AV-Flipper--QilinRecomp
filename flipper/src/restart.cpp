@@ -24,6 +24,7 @@
 
 #include "os.hpp"
 #include "qilin/path.hpp"
+#include "qilin/rt/report.hpp"
 #include "qilin/rt/system.hpp"
 #if defined(QILIN_IOS)
 #include "qilin/host/ios.hpp"
@@ -126,6 +127,7 @@ void restart_program() {
         }
     }
     qilin::rt::log("reset: closing the game's Android process; the launcher opens it again");
+    qilin::rt::flush_log();
     std::fflush(nullptr);
     std::_Exit(0);  // guest threads are parked on host threads: no static destructors
 #elif defined(QILIN_IOS)
@@ -133,6 +135,7 @@ void restart_program() {
     // restore asked for from the menu is written already, and done then).
     qilin::rt::log("reset: an iPad app can't start itself again: closing, to be opened again");
     qilin::host::ios::tell("AV-Flipper", "The game is starting again: it closes now. Open it again from the Home Screen.");
+    qilin::rt::flush_log();
     std::fflush(nullptr);
     std::_Exit(0);  // guest threads are parked on host threads: no static destructors
 #elif defined(_WIN32)
@@ -150,12 +153,14 @@ void restart_program() {
                          GetLastError());
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+    qilin::rt::flush_log();
     std::_Exit(0);
 #else
     if (g_args.empty()) qilin::rt::fatal(nullptr, "reset: the command line wasn't recorded");
     std::vector<char*> argv;
     for (std::string& a : g_args) argv.push_back(a.data());
     argv.push_back(nullptr);
+    qilin::rt::flush_log();  // (its thread ends with this program image)
     execvp(argv[0], argv.data());  // returns only on failure
     // Why, for the player: a program moved or deleted while it ran (ENOENT), one no longer
     // executable (EACCES), a name not on PATH any more.

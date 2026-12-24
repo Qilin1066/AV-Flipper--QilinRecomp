@@ -42,6 +42,7 @@
 #include "qilin/disc/disc.hpp"
 #include "qilin/rt/options.hpp"
 #include "qilin/rt/report.hpp"
+#include "qilin/rt/thread.hpp"
 #include "dvd_retry.hpp"
 #include "later.hpp"
 #include "load_trace.hpp"
@@ -140,7 +141,7 @@ struct Reader {
 Reader& reader() {
     static Reader& r = [] () -> Reader& {
         Reader& made = *new Reader;
-        std::thread([&made] {
+        rt::needed_thread("reading the disc", [&made] {
             // Ahead of background work: on a loaded machine (shader compiles on every core) a
             // fetch behind them would make complete() wait, and the game's thread with it.
             set_this_thread_priority(Priority::high);

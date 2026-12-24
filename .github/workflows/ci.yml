@@ -75,9 +75,22 @@ jobs:
             libxtst-dev libxfixes-dev libxkbcommon-dev libwayland-dev libdecor-0-dev libegl-dev libdrm-dev libgbm-dev \
             libasound2-dev libpulse-dev libudev-dev libdbus-1-dev
           # A software Vulkan device (lavapipe) and a virtual display for the tests that draw.
-          sudo apt-get install -y -qq xvfb xauth libvulkan1 mesa-vulkan-drivers
+          sudo apt-get install -y -qq xvfb xauth libvulkan1 mesa-vulkan-drivers ccache
           sudo apt-get install -y -qq locales
           sudo locale-gen de_DE.UTF-8
+      # Compiled files kept between runs: a push compiles only what it changed.
+      - name: Cache compiled files
+        if: runner.os == 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ matrix.name }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.name }}-
+      - name: Use the cache
+        if: runner.os == 'Linux'
+        run: |
+          { echo "CMAKE_C_COMPILER_LAUNCHER=ccache"; echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+            echo "CCACHE_DIR=$HOME/.cache/ccache"; echo "CCACHE_MAXSIZE=600M"; } >> "$GITHUB_ENV"
       - name: Configure
         shell: bash
         run: |
@@ -93,9 +106,20 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             # The render test must find lavapipe here rather than skip.
-            xvfb-run -a env QILIN_REQUIRE_GRAPHICS=1 ctest --test-dir build -C Release --output-on-failure
+            xvfb-run -a env QILIN_REQUIRE_GRAPHICS=1 ctest --test-dir build -C Release --output-on-failure --timeout 600
           else
-            ctest --test-dir build -C Release --output-on-failure
+            ctest --test-dir build -C Release --output-on-failure --timeout 600
+          fi
+      - name: What failed
+        if: failure()
+        shell: bash
+        run: |
+          failed=build/Testing/Temporary/LastTestsFailed.log
+          if [ -s "$failed" ]; then
+            { echo "### Tests that failed: ${{ matrix.name }}"; echo '```'
+              cut -d: -f2- "$failed"
+              grep -hE '^ *FAIL|FAILED|^Error|Exception' build/Testing/Temporary/LastTest.log | head -n 40 || true
+              echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
       # The decoder against GNU objdump over a sweep of the encoding space (no game files needed).
       - name: Decoder sweep
@@ -319,7 +343,7 @@ jobs:
       - name: Build
         run: cmake --build build --parallel 4
       - name: Test
-        run: ctest --test-dir build --output-on-failure -E qilin_padtest
+        run: ctest --test-dir build --output-on-failure --timeout 600 -E qilin_padtest
       # The Windows download has this compiler make a player's game with -march=native, so with AVX2 on
       # nearly every PC: an earlier runtime's lifted code lost stores that way (build-avf.ps1).
       - name: Lifted code with AVX2, as the download compiles it
@@ -336,6 +360,46 @@ jobs:
           cmake --build build-avx2 --parallel 4 --target qilin_seqtest qilin_difftest qilin_tests
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ctest --test-dir build-avx2 --output-on-failure --no-tests=error -R '^qilin_(seqtest|difftest|tests)$'
+  # The runtime and the recompiler for Android (ARM64) with its NDK, on every push: the app itself is
+  # built for a release or by hand only, too late to learn that it doesn't compile or link.
+  android-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NDK_VERSION: 29.0.14206865   # android-apk.yml's
+    steps:
+      - uses: actions/checkout@v5
+      - name: Annotate compiler messages
+        run: echo "::add-matcher::.github/matchers/compilers.json"
+      - name: The NDK, ninja and ccache
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build ccache
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > /dev/null
+      - name: Cache compiled files
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-android-arm64-${{ github.sha }}
+          restore-keys: ccache-android-arm64-
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/$NDK_VERSION/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-33 -DANDROID_STL=c++_static \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON
+      - name: Build
+        env:
+          CCACHE_DIR: /home/runner/.cache/ccache
+          CCACHE_MAXSIZE: 300M
+        run: |
+          . tools/player-kit/games.sh
+          set -- qilin
+          for game in $GAMES; do set -- "$@" "${game}_android_link_check"; done
+          cmake --build build --target "$@" --parallel "$(nproc)"
+      - name: Check the libraries (16 KB pages, what they need)
+        run: |
+          python3 tools/player-kit/check-android-libs.py --ndk "$ANDROID_HOME/ndk/$NDK_VERSION" build/lib*_android_link_check.so
   # The hardware probe (docs/probe.md): the earlier register models and their tests, a side tool.
   probe:
     strategy:

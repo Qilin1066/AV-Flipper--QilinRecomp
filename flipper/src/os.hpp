@@ -122,6 +122,8 @@ void request_pause(bool on);
 // The same for the app in the background (iPadOS: main.cpp), a reason of its
 // own: the game stays parked until neither asks.
 void request_background_pause(bool on);
+// And for another window having the focus (Settings::pause_unfocused).
+void request_focus_pause(bool on);
 bool game_parked();
 // The guest's clock stands still from hold_clock (true) to release_clock, both on the guest's
 // thread, while it waits for our own side to catch up. False: already standing still, or a pause

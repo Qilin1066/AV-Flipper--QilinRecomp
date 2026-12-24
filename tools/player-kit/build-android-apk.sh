@@ -48,6 +48,19 @@ esac
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 
+# Gradle, once more (twice at most, a minute apart) where a server refused or didn't answer it: Maven
+# Central's 429 ended a release's APK. Any other failure is the build's own, and ends it at once.
+run_gradle() {
+    local try log=$stage/gradle-output.txt
+    for try in 1 2 3; do
+        if ./gradlew "$@" 2>&1 | tee "$log"; then return 0; fi
+        [ "$try" -lt 3 ] || return 1
+        grep -Eiq 'status code (429|5[0-9][0-9])|Too Many Requests|timed out|Connection (reset|refused)|Could not (GET|HEAD)|HTTP response code: 5' "$log" || return 1
+        echo "A download failed: trying Gradle again in 60 s" >&2
+        sleep 60
+    done
+}
+
 # The Android project for one ABI, built with gradle's tasks: build_apk <abi> <zig> <tasks...>
 build_apk() {
     abi=$1; zig=$2; shift 2
@@ -58,6 +71,9 @@ build_apk() {
         -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON
     # shellcheck disable=SC2086
     cmake --build "$build" --target $kit_targets --parallel "$(nproc)"
+    checked=()
+    for g in $GAMES; do checked+=("$build/lib${g}_android_link_check.so"); done
+    python3 "$here/check-android-libs.py" --ndk "$ANDROID_NDK" --abi "$abi" "${checked[@]}"
     rm -rf "$stage/licences-$abi"
     sh "$here/licences.sh" "$root" "$build" "$stage/licences-$abi"
     rm -rf "$stage/games-$abi"
@@ -73,7 +89,7 @@ build_apk() {
             "$here/android/selftest-trace.c" -o "$project/device-builder/jniLibs/x86_64/libqilin_trace.so"
     fi
     chmod +x "$project/gradlew"
-    (cd "$project" && ./gradlew --no-daemon --max-workers 2 -PqilinDeviceBuilder=device-builder "-PqilinTitle=$DISPLAY_TITLE" \
+    (cd "$project" && run_gradle --no-daemon --max-workers 2 -PqilinDeviceBuilder=device-builder "-PqilinTitle=$DISPLAY_TITLE" \
         -PqilinVersion="$version" -PqilinVersionCode="$code" -PqilinNdk="$ANDROID_NDK" -PqilinAbi="$abi" "$@")
     apks=$project/app/build/outputs/apk
 }
@@ -86,7 +102,8 @@ if [ -n "${DEVICE_ZIG_X86_64:-}" ]; then
 fi
 # (As merged: a library's own manifest can bring permissions along.)
 asked=$("$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions "$out/$PACKAGE-$version-android.apk" | tr -d '\r' | sed '/^package: /d')
-[ "$asked" = "uses-permission: name='android.permission.VIBRATE'" ] || { echo "the APK asks for other permissions than VIBRATE: $asked" >&2; exit 1; }
+asked=$(printf '%s\n' "$asked" | sed "s/^uses-permission: name='android\.permission\.\(.*\)'\$/\1/" | LC_ALL=C sort | tr '\n' ' ')
+[ "$asked" = "FOREGROUND_SERVICE FOREGROUND_SERVICE_DATA_SYNC POST_NOTIFICATIONS VIBRATE WAKE_LOCK " ] || { echo "the APK asks for other permissions than its manifest's: $asked" >&2; exit 1; }
 "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$out/$PACKAGE-$version-android.apk"
 java -jar "$ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" verify --print-certs "$out/$PACKAGE-$version-android.apk"
 ls -l "$out"

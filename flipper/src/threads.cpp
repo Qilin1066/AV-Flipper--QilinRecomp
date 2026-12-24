@@ -281,8 +281,10 @@ void wake_waiters(uint32_t queue) {
     if (it == g_waiters.end()) return;
     std::deque<Thread*> woken = std::move(it->second);
     g_waiters.erase(it);
+    // (Only those still asleep on this queue: one woken another way that sleeps on another queue
+    // by now was readied from there, and listed there still.)
     for (Thread* t : woken)
-        if (t->state == kWaiting) make_ready(t);
+        if (t->state == kWaiting && t->waiting_on == queue) make_ready(t);
     if (g_owned.contains(queue)) recompute_priorities();
 }
 
@@ -562,6 +564,9 @@ void OSInitThreadQueue(Cpu& c) {
     const uint32_t queue = cached_object_address(c.r[3], kThreadQueueSize);
     rt::poke32(queue, 0);
     rt::poke32(queue + 4, 0);
+    // A queue made again where an old one was (a stack object): its sleepers aren't this one's,
+    // as OSInitMutex and OSInitMessageQueue already forget theirs.
+    g_waiters.erase(queue);
 }
 
 // ---- mutexes: queue (+0), owner (+8), count (+0xC).
@@ -679,13 +684,16 @@ void OSInitMessageQueue(Cpu& c) {  // (mq, msgArray, msgCount)
 }
 void OSSendMessage(Cpu& c) {  // (mq, msg, flags) -> BOOL; flags & 1: block
     const uint32_t mq = cached_object_address(c.r[3], kMessageQueueSize), msg = c.r[4], flags = c.r[5];
-    const uint32_t count = rt::peek32(mq + 0x14);
-    while (rt::peek32(mq + 0x1C) >= count) {
+    // (The queue's size read again after each sleep: one made again meanwhile, with another size,
+    // was written through the old one, past its array, or divided by a size of 0.)
+    uint32_t count = rt::peek32(mq + 0x14);
+    while (count == 0 || rt::peek32(mq + 0x1C) >= count) {
         if (!(flags & 1)) {
             c.r[3] = 0;
             return;
         }
         sleep_on(c, mq);
+        count = rt::peek32(mq + 0x14);
     }
     const uint32_t used = rt::peek32(mq + 0x1C);
     rt::write32(c, rt::peek32(mq + 0x10) + 4 * ((rt::peek32(mq + 0x18) + used) % count), msg);
@@ -695,13 +703,16 @@ void OSSendMessage(Cpu& c) {  // (mq, msg, flags) -> BOOL; flags & 1: block
 }
 void OSJamMessage(Cpu& c) {  // (mq, msg, flags): to the front
     const uint32_t mq = cached_object_address(c.r[3], kMessageQueueSize), msg = c.r[4], flags = c.r[5];
-    const uint32_t count = rt::peek32(mq + 0x14);
-    while (rt::peek32(mq + 0x1C) >= count) {
+    // (The queue's size read again after each sleep: one made again meanwhile, with another size,
+    // was written through the old one, past its array, or divided by a size of 0.)
+    uint32_t count = rt::peek32(mq + 0x14);
+    while (count == 0 || rt::peek32(mq + 0x1C) >= count) {
         if (!(flags & 1)) {
             c.r[3] = 0;
             return;
         }
         sleep_on(c, mq);
+        count = rt::peek32(mq + 0x14);
     }
     const uint32_t first = (rt::peek32(mq + 0x18) + count - 1) % count;
     rt::poke32(mq + 0x18, first);
@@ -736,6 +747,7 @@ void OSInitSemaphore(Cpu& c) {  // (sem, count)
     rt::poke32(sem, c.r[4]);
     rt::poke32(sem + 4, 0);
     rt::poke32(sem + 8, 0);
+    g_waiters.erase(sem + 4);  // (as OSInitThreadQueue)
 }
 void OSWaitSemaphore(Cpu& c) {
     const uint32_t sem = cached_object_address(c.r[3], kSemaphoreSize);
@@ -910,14 +922,17 @@ void run_on_host_thread(void (*fn)(void*), void* arg) {
     };
     auto* s = new Start{fn, arg};
 #if defined(_WIN32)
-    HANDLE h = CreateThread(nullptr, kHostStack, [](LPVOID p) -> DWORD {
+    const auto start = [](LPVOID p) -> DWORD {
         std::unique_ptr<Start> st(static_cast<Start*>(p));
         set_this_thread_priority(Priority::high);  // the game's threads pace its frames
         rt::prepare_crash_stack();                 // lifted calls nest deep: an overflow is reported too
         st->fn(st->arg);
         return 0;
-    }, s, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
-    if (!h) rt::fatal(nullptr, "cannot start a host thread");
+    };
+    // (Refused, asked for again for five seconds: a PC short of memory often has some a moment later.)
+    HANDLE h = nullptr;
+    for (int tries = 0; tries < 100 && !(h = CreateThread(nullptr, kHostStack, start, s, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr)); ++tries) Sleep(50);
+    if (!h) rt::fatal(nullptr, "the system can't start a thread for the game (error %lu), usually for want of memory: close other programs, then start the game again", GetLastError());
     CloseHandle(h);
 #else
     pthread_attr_t a;
@@ -925,14 +940,18 @@ void run_on_host_thread(void (*fn)(void*), void* arg) {
     pthread_attr_setstacksize(&a, kHostStack);
     pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
     pthread_t id;
-    if (pthread_create(&id, &a, [](void* p) -> void* {
-            std::unique_ptr<Start> st(static_cast<Start*>(p));
-            set_this_thread_priority(Priority::high);  // the game's threads pace its frames
-            rt::prepare_crash_stack();                 // lifted calls nest deep: an overflow is reported too
-            st->fn(st->arg);
-            return nullptr;
-        }, s) != 0)
-        rt::fatal(nullptr, "cannot start a host thread");
+    const auto start = [](void* p) -> void* {
+        std::unique_ptr<Start> st(static_cast<Start*>(p));
+        set_this_thread_priority(Priority::high);  // the game's threads pace its frames
+        rt::prepare_crash_stack();                 // lifted calls nest deep: an overflow is reported too
+        st->fn(st->arg);
+        return nullptr;
+    };
+    int error = 0;
+    for (int tries = 0; tries < 100 && (error = pthread_create(&id, &a, start, s)) != 0; ++tries)  // (as above)
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    if (error)
+        rt::fatal(nullptr, "the system can't start a thread for the game (error %d), usually for want of memory: close other programs, then start the game again", error);
     pthread_attr_destroy(&a);
 #endif
 }

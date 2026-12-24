@@ -31,6 +31,7 @@
 #include "os.hpp"
 #include "threads.hpp"
 #include "builds.hpp"
+#include "qilin/rt/report.hpp"
 
 namespace rt = qilin::rt;
 using rt::Cpu;
@@ -221,7 +222,8 @@ constexpr uint32_t kFnHigh = 0x80004000u, kFnLowWaker = 0x80004010u, kFnCounter 
                    kFnRaiser = 0x80004150u, kFnRescheduler = 0x80004160u, kFnWhichAlarm = 0x80004170u,
                    kFnLowSender = 0x80004180u, kFnMutexTaker = 0x80004190u, kFnHolder = 0x800041A0u, kFnWanter = 0x800041B0u,
                    kFnMiddle = 0x800041C0u, kFnChain = 0x800041D0u, kFnChainWaiter = 0x800041E0u, kFnOwner = 0x800041F0u,
-                   kFnPeriodic = 0x80004200u, kFnSemaphoreWaiter = 0x80004210u;
+                   kFnPeriodic = 0x80004200u, kFnSemaphoreWaiter = 0x80004210u, kFnSleeper = 0x80004220u,
+                   kFnFullSender = 0x80004230u;
 
 // A lifted loop as qilin lift emits it: each time round its back edge tests
 // the poll flag and, when it's set, calls the poll hook (a safe point).
@@ -371,6 +373,16 @@ void fn_semaphore_waiter(Cpu& c) {
     note("waits");
     note("had " + std::to_string(os(c, kWaitSemaphore, kSemaphore)));
 }
+void fn_sleeper(Cpu& c) {  // sleeps on the sleep queue
+    note("sleeps");
+    os(c, kSleepThread, kSleepQueue);
+    note("awake");
+}
+void fn_full_sender(Cpu& c) {  // sends to a queue that is full
+    note("sends");
+    os(c, kSendMessage, kQueue, 5, 1);
+    note("sent");
+}
 int g_dvd_inits = 0;
 void fn_dvd_init(Cpu&) { ++g_dvd_inits; }
 
@@ -415,6 +427,8 @@ const rt::FunctionEntry kFunctions[] = {  // sorted at start-up
     {kFnOwner, fn_owner},
     {kFnPeriodic, fn_periodic},
     {kFnSemaphoreWaiter, fn_semaphore_waiter},
+    {kFnSleeper, fn_sleeper},
+    {kFnFullSender, fn_full_sender},
     {kDVDInit, fn_dvd_init},  // OSInit calls these four: other libraries', or lifted
     {kInitAudioSystem, fn_nothing},
     {kEXIInit, fn_nothing},
@@ -829,6 +843,28 @@ void test_message_queue(Cpu& c) {
     expect("message queues keep order, refuse when full, jam to the front", {"1", "1", "0", "r1", "1", "r9", "r2", "0"});
 }
 
+// Queues made again, or changed, while a thread sleeps on them (a stack object's address used again).
+void test_queues_made_again(Cpu& c) {
+    os(c, kInitThreadQueue, kSleepQueue);
+    create(c, kThreadA, kFnSleeper, 0, kStackA, 8);
+    os(c, kResumeThread, kThreadA);
+    os(c, kInitThreadQueue, kSleepQueue);  // another queue now, with nobody on it
+    os(c, kWakeupThread, kSleepQueue);
+    note("main");
+    os(c, kCancelThread, kThreadA);
+    expect("a thread queue made again has none of the old one's sleepers", {"sleeps", "main"});
+
+    os(c, kInitMessageQueue, kQueue, kQueueArray, 1);
+    rt::poke32(kQueueArray, 0), rt::poke32(kQueueArray + 4, 0);
+    os(c, kSendMessage, kQueue, 1, 0);  // full
+    create(c, kThreadA, kFnFullSender, 0, kStackA, 8);
+    os(c, kResumeThread, kThreadA);
+    rt::poke32(kQueue + 0x14, 2);  // it has room for two now
+    os(c, kReceiveMessage, kQueue, kOut, 0);
+    note("[1] = " + std::to_string(rt::peek32(kQueueArray + 4)));
+    expect("a sender that slept goes by the queue's size as it is then", {"sends", "sent", "[1] = 5"});
+}
+
 void test_mutex(Cpu& c) {
     os(c, kInitMutex, kMutex);
     os(c, kLockMutex, kMutex);
@@ -1216,6 +1252,7 @@ int main(int argc, char** argv) {
     test_interrupts(c);
     test_safe_points(c);
     test_message_queue(c);
+    test_queues_made_again(c);
     test_mutex(c);
     test_lent_priority(c);
     test_semaphore(c);
@@ -1238,6 +1275,7 @@ int main(int argc, char** argv) {
         }
     }
     std::printf("%s\n", g_failures ? "FAILED" : "all passed");
+    rt::flush_log();
     std::fflush(nullptr);
     std::_Exit(g_failures ? 1 : 0);  // other guest threads are parked on host threads
 }

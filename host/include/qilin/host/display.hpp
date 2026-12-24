@@ -11,6 +11,7 @@
 #pragma once
 
 #include <array>
+#include <climits>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -35,6 +36,10 @@ public:
     struct Options {
         const char* title = "AV-Flipper";
         uint32_t width = 960, height = 720;  // the window's, or the headless target's, size
+        // Where the window was left (window_geometry); centred: in the middle of its display.
+        static constexpr int kCentered = INT_MIN;
+        int x = kCentered, y = kCentered;
+        bool maximized = false;
         bool headless = false;
         bool fullscreen = false;              // borderless, at the desktop's mode
         std::string monitor;                  // the display's name; empty or missing: the main one
@@ -163,6 +168,9 @@ public:
     void set_picture(const Picture& p);
     const Picture& picture() const;
     bool fullscreen() const;
+    // The window as it is now, for the next start: false (nothing set) without a window, in full
+    // screen or minimised (then its size isn't the one to keep).
+    bool window_geometry(int& x, int& y, uint32_t& width, uint32_t& height, bool& maximized) const;
     void set_fullscreen(bool on);
     // The window went into or out of full screen since the last call (F11, Alt+Enter, the menu,
     // the window manager), so the setting can follow it.
@@ -181,6 +189,13 @@ public:
     // Called with every SDL event (an SDL_Event*) before the display's own
     // handling; true: taken, the display ignores it.
     void set_event_hook(std::function<bool(const void* sdl_event)> hook);
+    // What the game sees of a controller's buttons (its Controller::id and the PadButton bits held), at
+    // each poll: the settings menu keeps its shortcut's from it. (buttons and buttons_for_menu have them all.)
+    void set_pad_filter(std::function<uint32_t(uint32_t id, uint32_t buttons)> filter);
+    // Called while the window is being moved or resized where the system holds the message pump
+    // meanwhile (Windows: poll doesn't return until the mouse is let go), about every 10 ms, to
+    // keep drawing and presenting then. Never re-entered.
+    void set_live_resize(std::function<void()> step);
     // Called inside each present's drawing (dynamic rendering into the window
     // image, after the picture), to draw over it.
     void set_overlay(std::function<void(VkCommandBuffer)> overlay);

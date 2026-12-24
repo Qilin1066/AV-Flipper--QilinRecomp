@@ -143,6 +143,18 @@
           "GFZJ8P"
         ]
       }
+    },
+    {
+      "id": "files",
+      "label": "Folder for the big files (optional)",
+      "help": "Where the compiled files go (up to 2 GB for each game), for example on another drive. Left empty, they stay where they are. What is there already is moved; saves and settings are not.",
+      "role": "other",
+      "optional": true,
+      "formats": [
+        {
+          "type": "folder"
+        }
+      ]
     }
   ],
   "start": {
@@ -168,7 +180,8 @@
       "--disc=supermonkeyball:{input:supermonkeyball}",
       "--disc=supermonkeyball2:{input:supermonkeyball2}",
       "--disc=fzerogx:{input:fzerogx}",
-      "--disc=fzeroax:{input:fzeroax}"
+      "--disc=fzeroax:{input:fzeroax}",
+      "--files-folder={input:files}"
     ],
     "label": "Build the recomp from your game files"
   },

@@ -261,6 +261,24 @@ int main() {
         d.refused(403 * s);
         check(!d.go_back(430 * s, true) && d.go_back(433 * s, true), "one that won't open, 30 s later");
     }
+    // More held while the queue keeps running dry (audio_cushion.hpp).
+    {
+        using qilin::host::AudioCushion;
+        AudioCushion c;
+        check(c.ms(0) == 0 && !c.dry(1'000, 60) && !c.dry(5'000, 60) && c.ms(5'000) == 0, "two dry moments add nothing");
+        check(c.dry(9'000, 60) && c.ms(9'000) == 10, "a third within ten seconds adds 10 ms");
+        check(!c.dry(9'100, 60) && !c.dry(9'200, 60) && c.dry(9'300, 60), "counted afresh after each");
+        for (int i = 0; i < 20; ++i) c.dry(9'400 + unsigned(i), 60);
+        check(c.ms(9'500) == AudioCushion::kMostMs, "40 ms at most");
+        check(c.ms(69'000) == 40 && c.ms(69'500) == 30 && c.ms(100'000) == 30, "a minute with none takes 10 ms back");
+        c.dry(100'000, 60), c.dry(100'100, 60);
+        check(c.dry(100'200, 60) && c.ms(100'200) == 40 && c.ms(161'000) == 40 && c.ms(220'200) == 30, "too soon: the next wait is longer");
+        AudioCushion apart;
+        bool grew = false;
+        for (uint64_t t = 0; t < 100'000; t += 6'000) grew |= apart.dry(t, 60);
+        for (uint64_t t = 200'000; t < 201'000; t += 100) grew |= apart.dry(t, 400);
+        check(!grew && apart.ms(201'000) == 0, "far apart, or stalls no queue covers: nothing is added");
+    }
     std::printf("audio_transition_test: %d failures\n", failures);
     return failures ? 1 : 0;
 }

@@ -119,6 +119,9 @@ enum class Hud : uint8_t { edges, middle, stretched };
 enum class HudPlacement : uint8_t { original, custom };
 inline constexpr unsigned kHudInsetMost = 25;  // percent of the picture's width or height
 
+// Settings::window_x and window_y for a window in the middle of its display.
+inline constexpr int kWindowCentered = -32768;
+
 struct Settings {
     // [display]
     std::shared_ptr<const Settings> enhanced_display;  // set only during Original comparison
@@ -126,6 +129,10 @@ struct Settings {
     std::string monitor;              // the display's name (empty: the main one)
     // The window's size as last left, in the system's units (not full screen); 0, 0: the default.
     unsigned window_w = 0, window_h = 0;
+    // Where it was left (kWindowCentered: the middle of its display), and whether maximised.
+    int window_x = kWindowCentered, window_y = kWindowCentered;
+    bool window_maximized = false;
+    bool pause_unfocused = false;     // the game stands still while another window has the focus
     // The picture's shape, width:height: 4:3 the original, wider ones show more
     // at the sides (up to 4:1); 0:0 is "auto", the screen's own shape. Frames
     // without a 3D scene stay 4:3 (enhance.hpp).
@@ -179,6 +186,7 @@ struct Settings {
     unsigned stick_threshold = 50;    // a stick's direction bound to a button presses it past this, 5-95
     unsigned trigger_threshold = 50;  // L and R click (their digital press) past this much of a trigger's travel, 5-95
     unsigned rumble_strength = 100;   // 0-100
+    bool pause_on_disconnect = false; // the settings menu opens (pausing) when a controller that was playing goes away
     // The console's reset button, held while one of these is (a pad's input on any controller).
     // None by default: a stray press throws away anything not yet saved.
     std::vector<Binding> reset;
@@ -195,6 +203,8 @@ struct Settings {
     unsigned language = 0;            // OS_LANG_*: 0 English to 5 Dutch (kGameLanguages); a disc without it reads its own
     unsigned sound = 1;               // OSGetSoundMode: 0 mono, 1 stereo
     bool eu_rgb60 = false;            // OSGetEuRgb60Mode ("pal60"): a PAL disc's 60 Hz; NTSC discs ignore it
+    bool pause_asleep = false;        // [display]: the settings menu opens (pausing) once the computer has slept
+    bool first_start = false;         // not in the file: this start wrote it (load_settings), so the menu's hint is shown
 };
 
 Settings default_settings();
@@ -247,8 +257,13 @@ Settings load_settings(const std::filesystem::path& folder, std::vector<std::str
 // editor's) or CR LF made LF. Others as they are.
 std::string settings_text_from_file(const std::string& bytes);
 // Write it back (through a temporary file, so a failure leaves the old one);
-// false if it can't be written.
+// false if it can't be written. A file that says the same already isn't written; one that somebody
+// else changed since this program last read or wrote it is kept beside it as <exe>.ini.edited.
 bool save_settings(const std::filesystem::path& folder, const Settings& s);
+// What differs from the defaults, "section.key = value, ..." ("none"), for the log and a report. Devices'
+// and displays' names, which can hold a person's, are only said to be set.
+std::string changed_settings(const Settings& s);
+void log_settings(const Settings& s);  // that, in the log, unless it is as it was last logged
 // The file's name is the program's (game.hpp's exe): told once, before the settings are read.
 // Without it (the tests): avf.ini.
 void set_settings_name(const char* exe);

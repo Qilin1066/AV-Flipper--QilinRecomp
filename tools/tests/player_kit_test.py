@@ -125,7 +125,7 @@ class PlayerKit(unittest.TestCase):
     def test_recomplauncher(self):
         d = json.loads((ROOT / "recomplauncher.json").read_text(encoding="utf-8"))
         self.assertEqual([g["id"] for g in d["games"]], list(GAMES))
-        self.assertEqual({i["id"]: i["check"]["ids"] for i in d["inputs"]}, {g: [v[2]] for g, v in GAMES.items()})
+        self.assertEqual({i["id"]: i["check"]["ids"] for i in d["inputs"] if i["role"] == "disc"}, {g: [v[2]] for g, v in GAMES.items()})
         for g in d["games"]:
             self.assertEqual(g["name"], GAMES[g["id"]][0] + SHOWN[self.states[g["id"]]])
 

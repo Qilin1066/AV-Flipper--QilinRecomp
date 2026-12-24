@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <utility>
 #include <vector>
 
 #include "interp.hpp"
@@ -477,6 +478,94 @@ void spinning_wheel() {
     check(sized, "a spinning wheel keeps its size between frames");
     check(smallest < 0.5f, "blended entry by entry, the wheel would have shrunk to under half");
 }
+// A texture that turns about its middle (a rotor, 36 degrees a tick): the same
+// texture turned part of the way, not one shrunk towards the middle; a scroll and a wrap as before.
+void turning_texture() {
+    const auto turned = [](float degrees, float m[2][4]) {  // the game's: about (0.5, 0.5), the texture twice as wide
+        const float a = degrees * 3.14159265f / 180, c = std::cos(a), s = std::sin(a);
+        const float r[2][4] = {{2 * c, -s, 0, 0.5f - c + 0.5f * s}, {2 * s, c, 0, 0.5f - s - 0.5f * c}};
+        std::memcpy(m, r, sizeof r);
+    };
+    float a[2][4], b[2][4], out[2][4], want[2][4];
+    bool kept = true;
+    for (const float from : {0.0f, 72.0f, 216.0f, 324.0f})
+        for (const float step : {12.0f, 36.0f, -36.0f}) {
+            turned(from, a), turned(from + step, b);
+            interp::TextureTurn turn{};
+            if (!interp::texture_turn(a, b, turn)) {
+                kept = false;
+                continue;
+            }
+            for (const float t : {0.0f, 0.25f, 0.5f, 1.0f}) {
+                interp::texture_turned(a, turn, t, out), turned(from + step * t, want);
+                for (int i = 0; i < 8; ++i) kept &= std::fabs(out[i / 4][i % 4] - want[i / 4][i % 4]) < 1e-4f;
+            }
+        }
+    check(kept, "a turning texture between frames is the same texture, turned part of the way");
+    interp::TextureTurn turn{};
+    turned(0, a), turned(0, b), b[0][3] += 0.1f;
+    check(!interp::texture_turn(a, b, turn), "a scroll is no turn");
+    turned(20, b), b[0][0] *= 1.2f;
+    check(!interp::texture_turn(a, b, turn), "nor is a turn that stretches");
+    turned(90, b);
+    check(!interp::texture_turn(a, b, turn), "nor a quarter turn at once (a picture put for another)");
+    turned(10, b), b[0][3] += 3;
+    check(!interp::texture_turn(a, b, turn), "nor a turn about a point far off (a scroll wrapping under it)");
+    turned(20, b), b[0][2] = 0.3f;
+    check(!interp::texture_turn(a, b, turn), "nor a matrix that takes a normal");
+}
+
+// The same through the pairing: the state's texture matrix comes out turned, and as place() has it.
+void turning_material() {
+    const auto frame = [](float x, float degrees) {
+        gx::Frame f;
+        add_view(f), add_model(f, 0, x);
+        materials(f, 0.1f, 0.2f);
+        auto one = f.states[0], two = f.states[1];
+        const float a = degrees * 3.14159265f / 180, c = std::cos(a), s = std::sin(a);
+        const float r[2][4] = {{c, -s, 0, 0.5f - 0.5f * c + 0.5f * s}, {s, c, 0, 0.5f - 0.5f * s - 0.5f * c}};
+        std::memcpy(one.posmtx[30], r, sizeof r);
+        f.states.clear(), f.states.push(one), f.states.push(two);
+        return f;
+    };
+    const gx::Frame prev = frame(0, 0), cur = frame(0, 36), half = frame(0, 18);
+    interp::Blender b;
+    check(b.pair(prev, cur) && b.counts().textures == 1 && !b.counts().still, "a texture that turns is movement enough");
+    const auto out = blended(b, cur, 0.5f, "a turning texture");
+    const auto want = half.states[0];
+    bool close = true;
+    for (int r = 30; r < 32; ++r)
+        for (int k = 0; k < 4; ++k) close &= std::fabs(out[0].posmtx[r][k] - want.posmtx[r][k]) < 1e-5f;
+    check(close, "and is half way round at half a tick");
+}
+
+// Nothing moved since the frame before (a paused scene): no pictures between, the frame is shown
+// again; one thing moving, the camera, its field of view or a texture, and they are drawn.
+void still_frames() {
+    struct Scene {
+        float x = 1, eye = 0, zoom = 2, scroll = 0.1f;
+    };
+    const auto pair_of = [](const Scene& before, const Scene& after) {
+        gx::Frame f[2];
+        for (int i = 0; i < 2; ++i) {
+            const Scene& s = i ? after : before;
+            add_view(f[i]);
+            f[i].views[0].m[3] = -s.eye, f[i].views[0].projection[0] = s.zoom;
+            add_model(f[i], 0, s.x);
+            materials(f[i], s.scroll, 0.2f);
+        }
+        interp::Blender b;
+        const bool paired = b.pair(f[0], f[1]);
+        return std::pair<bool, bool>(paired, b.counts().still);
+    };
+    const std::pair<bool, bool> none{false, true}, some{true, false};
+    check(pair_of({}, {}) == none, "a frame where nothing moved has no pictures between");
+    check(pair_of({}, {.x = 1.2f}) == some, "one thing moving is blended");
+    check(pair_of({}, {.eye = 0.5f}) == some, "so is the camera");
+    check(pair_of({}, {.zoom = 2.1f}) == some, "and its field of view");
+    check(pair_of({}, {.scroll = 0.12f}) == some, "and a texture's scroll alone");
+}
+
 }  // namespace
 
 int main() {
@@ -491,6 +580,9 @@ int main() {
     sprites();
     four_views();
     spinning_wheel();
+    turning_texture();
+    turning_material();
+    still_frames();
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;
 }

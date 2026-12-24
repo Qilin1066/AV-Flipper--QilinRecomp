@@ -54,6 +54,8 @@ What was unpacked is kept in `%LOCALAPPDATA%\qilin\discs` on Windows, `~/.cache/
 | F11, Alt+Enter | full screen |
 | F12 | saves a picture of the game |
 
+The game can also pause by itself: while another window has the focus, once the computer has slept (both on the Display page), and when a controller that was playing is disconnected (Controls page). All three are off until you switch them on.
+
 ## Keys and controllers
 
 These are the defaults. The Controls page changes them: click Add beside a control and press what you want for it. "Back to the defaults" undoes it all for that player.
@@ -128,7 +130,7 @@ Everything of one game is in one folder, `<game>` being `supermonkeyball`, `supe
 | Linux | `~/.local/share/qilin/<game>` |
 | macOS | `~/Library/Application Support/qilin/<game>` |
 | iPad | the Files app: On My iPad, the game's name, qilin, `<game>` |
-| Android | inside the app. Uninstalling it deletes the saves: export them first |
+| Android | inside the app. Uninstalling it deletes the saves: Back up saves on its start screen writes them to a ZIP first, and Restore saves reads it back |
 
 To back up, close the game and copy the folder.
 
@@ -156,13 +158,14 @@ All on the Display page. Changes show at once, except where the menu says "from 
 | It says there is no Vulkan 1.3, or doesn't start | Update the graphics driver |
 | "The graphics driver stopped" | The game goes on by itself. If it keeps happening, update the driver or lower the render resolution |
 | It is slow, or the sound has gaps | Lower the render resolution, set Frame rate to 60, close other programs, raise "Sound latency" (Game page) |
+| A program's overlay (Steam's, OBS's) seems to keep the game from starting | After a start that didn't get as far as a picture, the next one leaves such overlays out and says so. `QILIN_VULKAN_LAYERS=on` in the environment keeps them, `off` always leaves them out |
 | No sound | Look at Volume and Sound device (Game page) |
 | A button does nothing, or a controller plays the wrong player | Controls page: see what is assigned and which controller has which port |
 | Lines of the settings file "didn't read" | Those settings are back at their defaults, the rest is kept. The old file is beside it, ending in `.bad` |
 | A save is gone or broken | Game page, "Previous saves" |
 | The settings are in a mess | Close the game, move `<game>.ini` out of the folder above and start again |
 
-**Reporting a problem:** press F9, or "Save a bug report" on the Game page, when you see it. The report has pictures, your settings and the log. If the game closed, send `<game>.log` from its folder (`<game>.old.log` is the run before). Say which game, what you were doing, your system and your graphics card. Never send the disc image or anything from it.
+**Reporting a problem:** press F9, or "Save a bug report" on the Game page, when you see it. "Copy details for a report" there copies your system and changed settings as text. The report has pictures, your settings and the log. If the game closed, send `<game>.log` from its folder (`<game>.old.log` is the run before). Say which game, what you were doing, your system and your graphics card. Never send the disc image or anything from it.
 
 ## What nobody has tried
 

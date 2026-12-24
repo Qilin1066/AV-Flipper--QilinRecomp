@@ -161,8 +161,22 @@ int main() {
             std::printf("FAIL a playing device was taken for lost: %s\n", note.c_str());
             return 1;
         }
+        // (A device that takes a while to open, as a headset waking up: nobody waits for it.)
+        qilin::host::g_slow_open_ms = 300;
+        uint64_t longest = 0;
         out.stop_device_for_test();
-        for (int i = 0; i < 400 && note.empty(); ++i) note = out.keep_playing(), SDL_Delay(10);
+        for (int i = 0; i < 400 && note.empty(); ++i) {
+            const uint64_t from = SDL_GetTicks();
+            note = out.keep_playing();
+            out.push(samples.data(), 160, 32000);
+            longest = std::max(longest, SDL_GetTicks() - from);
+            SDL_Delay(10);
+        }
+        qilin::host::g_slow_open_ms = 0;
+        if (longest > 200) {
+            std::printf("FAIL the device being opened held the game for %u ms\n", unsigned(longest));
+            return 1;
+        }
         if (note.find("now on") == std::string::npos) {
             std::printf("FAIL a silent device wasn't replaced (%s)\n", note.c_str());
             return 1;

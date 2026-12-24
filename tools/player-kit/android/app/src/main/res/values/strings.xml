@@ -7,13 +7,20 @@
     <string name="intro_builder">Choose your own disc image of any of these games. The app copies it and tells which game it is; then build that game on this device. A game in development may stop, show errors or not start.</string>
     <string name="intro_personal">Choose the same disc image you used on your PC. It is saved on this phone, so allow space for a full copy.</string>
     <string name="cancel_copy">Cancel copy</string>
+    <string name="stop_build">Stop build</string>
+    <string name="finished">Finished</string>
+    <string name="working">Copying and building</string>
     <string name="use_touch">Use touch controls</string>
     <string name="help">Controls &amp; setup help</string>
     <string name="help_title">Controls and setup</string>
-    <string name="help_builder">Disc images (ISO, GCM, CISO, GCZ, RVZ or WIA, also in a ZIP or 7z): Super Monkey Ball (USA, GMBE8P), Super Monkey Ball 2 (USA, GM2E8P), F-Zero GX (USA, GFZE01) and F-Zero AX (Japan, GFZJ8P). The app copies the image you choose, so it needs that much free space and about 1 GB more for the build, and keeps it for its game with that game\'s build, settings and saves. Then tap the game\'s Build button, and keep the app open during the build: the screen stays on meanwhile.\n\nThe games are in development: they play in tests on Windows, and no real phone has been tried yet.</string>
+    <string name="help_builder">Disc images (ISO, GCM, CISO, GCZ, RVZ or WIA, also in a ZIP or 7z): Super Monkey Ball (USA, GMBE8P), Super Monkey Ball 2 (USA, GM2E8P), F-Zero GX (USA, GFZE01) and F-Zero AX (Japan, GFZJ8P). The app copies the image you choose, so it needs that much free space and about 1 GB more for the build, and keeps it for its game with that game\'s build, settings and saves. Then tap the game\'s Build button. The build goes on while you use another app or the screen is off, and a notification says when it is done; stopped halfway, it goes on from there.\n\nThe games are in development: they play in tests on Windows, and no real phone has been tried yet.</string>
     <string name="help_personal">Game image: choose the disc image used to create this app (ISO, GCM, CISO, GCZ, RVZ or WIA, also in a ZIP or 7z).</string>
     <string name="help_controls">Touch controls: the stick is at the bottom left. A, B, X and Y sit as on a GameCube controller at the bottom right, with Z above them; L and R are at the sides and Start at the top. Drag anywhere else on the right half to move the C-stick. In F-Zero AX, Z puts in a coin, Start starts, R accelerates, L brakes, A boosts and Y puts the licence card in or takes it out.\n\nTap Settings in-game for the touch-operated settings menu.\n\nSwitch off touch controls to use a controller. Settings stays available either way.\n\nAndroid\'s Back opens and closes the settings menu (Quit the game is there). The game\'s reset and restoring a save close the game for a moment and open it again. Device testing is still needed.</string>
     <string name="save_log">Save troubleshooting log</string>
+    <string name="back_up_saves">Back up saves</string>
+    <string name="restore_saves">Restore saves</string>
+    <string name="restore_saves_text">The saves and settings in the file replace those on this phone; saves that aren\'t in the file stay. Back up first if you want to keep the ones here.</string>
+    <string name="choose_file">Choose the file</string>
     <string name="ok">OK</string>
     <string name="state_building">Building</string>
     <string name="state_ready">Ready</string>
@@ -26,7 +33,6 @@
     <string name="choose_disc">Choose a disc image</string>
     <string name="add_disc">Add or change a disc image</string>
     <string name="change_disc">Change the disc image</string>
-    <string name="needs_vulkan">This device needs a Vulkan 1.3 driver to play.</string>
     <string name="get_started">Choose a disc image to get started</string>
     <string name="your_games">Your games</string>
     <string name="settings">Settings</string>
@@ -36,6 +42,18 @@
     <string name="no_log_text">Build or start the game first.</string>
     <!-- Messages the code finishes in English (for the log too), found again when shown: Phrases.java. -->
     <string name="p_stopping">Stopping…</string>
+    <string name="p_no_picker">No file picker</string>
+    <string name="p_no_picker_text">This device has no app to choose files with. Install a file manager that can, then try again.</string>
+    <string name="p_vulkan">This device has %1$s. The games need Vulkan 1.3.</string>
+    <string name="p_no_vulkan">no Vulkan</string>
+    <string name="p_game_ready">Your game is ready to play.</string>
+    <string name="p_image_added">The game image is added.</string>
+    <string name="p_build_stopped">Build stopped</string>
+    <string name="p_build_stopped_text">What is already compiled is kept: tap Build to go on from there.</string>
+    <string name="p_game_stopped">The game stopped</string>
+    <string name="p_exit_hung">The game stopped answering, so it was closed. If it happens again, save the troubleshooting log and send it with your report.</string>
+    <string name="p_exit_memory">Android closed the game because this device ran short of memory. Close your other apps, or set a lower render resolution in the game\'s settings, then play again.</string>
+    <string name="p_exit_error">The game stopped because of an error. Save the troubleshooting log before you play again, and send it with your report.</string>
     <string name="p_self_test">Self-test…</string>
     <string name="p_starting_build">Starting the build…</string>
     <string name="p_could_not_build">Could not build the game</string>
@@ -52,6 +70,18 @@
     <string name="p_copy_stopped">Copy stopped</string>
     <string name="p_could_not_use">Could not use this game image</string>
     <string name="p_could_not_save_log">Could not save the log</string>
+    <string name="p_backing_up">Backing up the saves…</string>
+    <string name="p_restoring">Restoring the saves…</string>
+    <string name="p_cannot_write_saves">Cannot write the saves file.</string>
+    <string name="p_backed_up">Saves backed up</string>
+    <string name="p_backed_up_1">The saves and settings of all your games are in the file you chose.</string>
+    <string name="p_backed_up_2">Restore saves reads it, also on another phone.</string>
+    <string name="p_restored">Saves restored</string>
+    <string name="p_restored_text">The saves and settings in the file are back.</string>
+    <string name="p_could_not_back_up">Could not back up the saves</string>
+    <string name="p_could_not_restore">Could not restore the saves</string>
+    <string name="p_not_saves">This isn\'t a saves file of this app.</string>
+    <string name="p_no_saves">This saves file holds no saves.</string>
     <string name="p_copy_cancelled">The copy was stopped. Nothing was changed.</string>
     <string name="p_copy_short">The copy stopped after %1$s of %2$s MB. If the image is on a cloud drive, download it to the phone first, then choose it again.</string>
     <string name="p_copy_grew">The file grew while it was copied (%1$s MB, not the %2$s MB it was): if it is still being downloaded or written, wait until that has finished, then choose it again.</string>
@@ -170,6 +200,18 @@
     <string name="p_d_part">one part of an image in several, and %1$s isn\'t beside it: put all the parts in one folder</string>
     <string-array name="phrases">
         <item>@string/p_stopping</item>
+        <item>@string/p_no_picker</item>
+        <item>@string/p_no_picker_text</item>
+        <item>@string/p_vulkan</item>
+        <item>@string/p_no_vulkan</item>
+        <item>@string/p_game_ready</item>
+        <item>@string/p_image_added</item>
+        <item>@string/p_build_stopped</item>
+        <item>@string/p_build_stopped_text</item>
+        <item>@string/p_game_stopped</item>
+        <item>@string/p_exit_hung</item>
+        <item>@string/p_exit_memory</item>
+        <item>@string/p_exit_error</item>
         <item>@string/p_self_test</item>
         <item>@string/p_starting_build</item>
         <item>@string/p_could_not_build</item>
@@ -186,6 +228,18 @@
         <item>@string/p_copy_stopped</item>
         <item>@string/p_could_not_use</item>
         <item>@string/p_could_not_save_log</item>
+        <item>@string/p_backing_up</item>
+        <item>@string/p_restoring</item>
+        <item>@string/p_cannot_write_saves</item>
+        <item>@string/p_backed_up</item>
+        <item>@string/p_backed_up_1</item>
+        <item>@string/p_backed_up_2</item>
+        <item>@string/p_restored</item>
+        <item>@string/p_restored_text</item>
+        <item>@string/p_could_not_back_up</item>
+        <item>@string/p_could_not_restore</item>
+        <item>@string/p_not_saves</item>
+        <item>@string/p_no_saves</item>
         <item>@string/p_copy_cancelled</item>
         <item>@string/p_copy_short</item>
         <item>@string/p_copy_grew</item>

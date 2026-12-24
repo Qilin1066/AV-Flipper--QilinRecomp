@@ -53,14 +53,7 @@ if(NOT ANDROID)
 endif()
 # SMAA's tables and AMD FSR 1's constants (both MIT), pinned in host/shaders/post/third_party.txt.
 set(QILIN_POST_SOURCES ${CMAKE_BINARY_DIR}/_deps/qilin_post)
-file(STRINGS host/shaders/post/third_party.txt post_pins REGEX "^[0-9a-f]")
-foreach(pin IN LISTS post_pins)
-    separate_arguments(pin)
-    list(GET pin 0 pin_hash)
-    list(GET pin 1 pin_path)
-    list(GET pin 2 pin_url)
-    file(DOWNLOAD ${pin_url} ${QILIN_POST_SOURCES}/${pin_path} EXPECTED_HASH SHA256=${pin_hash} TLS_VERIFY ON)
-endforeach()
+qilin_fetch_pinned_sources(${CMAKE_CURRENT_SOURCE_DIR}/host/shaders/post/third_party.txt ${QILIN_POST_SOURCES})
 
 add_library(qilin_host STATIC host/src/vulkan.cpp host/src/display.cpp host/src/post.cpp host/src/fsr_constants.cpp
             host/src/capture.cpp host/src/audio.cpp host/src/wasapi.cpp host/src/paths.cpp host/src/image.cpp)
@@ -86,12 +79,12 @@ set(avf_src ${CMAKE_CURRENT_SOURCE_DIR}/flipper/src)
 # fetched pinned and built into the game as bytes (os.cpp's __OSReadROM serves them).
 set(ipl_font_commit 0f1ce0e1f42ae6f149405778457116abba87af72)
 set(ipl_font_dir ${CMAKE_BINARY_DIR}/_deps/ipl_font)
-file(DOWNLOAD https://raw.githubusercontent.com/dolphin-emu/dolphin/${ipl_font_commit}/Data/Sys/GC/font_western.bin
-     ${ipl_font_dir}/font_western.bin EXPECTED_HASH SHA256=4ad991be2b0aa305f09b90a79fc50f57833b30b008890b5ef1336cc3d9d0bae0 TLS_VERIFY ON)
-file(DOWNLOAD https://raw.githubusercontent.com/dolphin-emu/dolphin/${ipl_font_commit}/Data/Sys/GC/font-licenses.txt
-     ${ipl_font_dir}/font-licenses.txt EXPECTED_HASH SHA256=5cf813ce581cbd1e8dc7d024f7190754842900d66300488bca6f1531fc1be86e TLS_VERIFY ON)
-file(DOWNLOAD https://raw.githubusercontent.com/dolphin-emu/dolphin/${ipl_font_commit}/Data/Sys/GC/font_japanese.bin
-     ${ipl_font_dir}/font_japanese.bin EXPECTED_HASH SHA256=38f9f59d505bc4e2d86b0196706195f33ad72b7fe9d029cf263072cde19d044f TLS_VERIFY ON)
+qilin_download(https://raw.githubusercontent.com/dolphin-emu/dolphin/${ipl_font_commit}/Data/Sys/GC/font_western.bin
+               ${ipl_font_dir}/font_western.bin 4ad991be2b0aa305f09b90a79fc50f57833b30b008890b5ef1336cc3d9d0bae0)
+qilin_download(https://raw.githubusercontent.com/dolphin-emu/dolphin/${ipl_font_commit}/Data/Sys/GC/font-licenses.txt
+               ${ipl_font_dir}/font-licenses.txt 5cf813ce581cbd1e8dc7d024f7190754842900d66300488bca6f1531fc1be86e)
+qilin_download(https://raw.githubusercontent.com/dolphin-emu/dolphin/${ipl_font_commit}/Data/Sys/GC/font_japanese.bin
+               ${ipl_font_dir}/font_japanese.bin 38f9f59d505bc4e2d86b0196706195f33ad72b7fe9d029cf263072cde19d044f)
 file(READ ${ipl_font_dir}/font_japanese.bin ipl_japanese_hex HEX)
 string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1,\n" ipl_japanese_bytes "${ipl_japanese_hex}")
 file(READ ${ipl_font_dir}/font_western.bin ipl_font_hex HEX)
@@ -344,6 +337,10 @@ if(BUILD_TESTING)
     target_include_directories(qilin_frame_times_test PRIVATE host/include)
     target_link_libraries(qilin_frame_times_test PRIVATE qilin_warnings)
     add_test(NAME qilin_frame_times_test COMMAND qilin_frame_times_test)
+    add_executable(qilin_menu_shortcut_test host/tests/menu_shortcut_test.cpp)
+    target_include_directories(qilin_menu_shortcut_test PRIVATE host/include)
+    target_link_libraries(qilin_menu_shortcut_test PRIVATE qilin_warnings)
+    add_test(NAME qilin_menu_shortcut_test COMMAND qilin_menu_shortcut_test)
     add_executable(qilin_analog_test host/tests/analog_test.cpp)
     target_include_directories(qilin_analog_test PRIVATE host/include)
     target_link_libraries(qilin_analog_test PRIVATE qilin_warnings)

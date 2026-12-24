@@ -7,6 +7,7 @@
 // flight at a time (the fence is waited for before the next is recorded), so
 // the one descriptor set is rewritten for each.
 #include "qilin/host/display.hpp"
+#include "qilin/host/linux_pads.hpp"
 #include "qilin/host/analog.hpp"
 #include "qilin/host/rumble.hpp"
 #include <array>
@@ -115,15 +116,14 @@ VkShaderModule module(const Gpu& gpu, const uint32_t* words, size_t bytes) {
     return m;
 }
 
-// What the console says about controllers, so a player can see what SDL found.
+// What the log and the console say about controllers, so a player can see what SDL found.
 void say(const char* format, ...) {
+    char text[1024];
     va_list a;
     va_start(a, format);
-    std::fputs("avf: ", stderr);
-    std::vfprintf(stderr, format, a);
-    std::fputc('\n', stderr);
+    std::vsnprintf(text, sizeof text, format, a);
     va_end(a);
-    std::fflush(stderr);
+    note("%s", text);  // (the program's log; stderr alone before, so a log a player sent had none of it)
 }
 
 // Every joystick SDL sees, and whether it knows its layout (a gamepad).
@@ -265,6 +265,12 @@ struct Display::Impl {
     uint64_t waited_ns = 0;  // Display::waited_ns
     bool need_rebuild = false;
     bool fullscreen_changed = false;  // (take_fullscreen_changed)
+    std::function<uint32_t(uint32_t, uint32_t)> pad_filter;
+    // set_live_resize's step, and whether it is running (never re-entered: it presents, and a
+    // present may pump the window's messages).
+    std::function<void()> live_step;
+    bool in_live_step = false;
+    SDL_EventFilter live_watch = nullptr;  // set_live_resize's event watch, once added
     bool vsync_built = true;  // the present mode the swapchain has: vsync's (FIFO) or not
     bool vrr_built = false;   // ... and chosen for a variable-refresh display (present_mode)
     // iPadOS: the app isn't in front (in the background, or the system's view
@@ -275,13 +281,13 @@ struct Display::Impl {
     // otherwise cost a rebuild, with a wait for the GPU, every frame).
     unsigned suboptimal_rebuilds = 0;
     unsigned surfaces_lost = 0;  // in a row, without a present between
+    static constexpr unsigned kSurfacesLost = 5;  // past these, tried ten times a second for kSurfaceGoneFor
+    static constexpr auto kSurfaceGoneFor = std::chrono::seconds(30);
+    std::chrono::steady_clock::time_point surface_tried{}, losing_since{};
 #if defined(QILIN_ANDROID)
-    static constexpr unsigned kSurfacesLost = 120;  // (two seconds of tries: the native surface goes and comes on another thread)
     // The app was in the background: its surface is the native one's the system has taken away since, which
     // not every driver answers with VK_ERROR_SURFACE_LOST_KHR. Made again before the next picture.
     bool surface_stale = false;
-#else
-    static constexpr unsigned kSurfacesLost = 5;
 #endif
     std::chrono::steady_clock::time_point hidden_next{};  // minimised: the next present's time
     bool acquire_stuck = false;  // the last acquire got no image in time (show)
@@ -578,11 +584,23 @@ struct Display::Impl {
 
     // The window's surface is gone (the display driver restarted, the window
     // moved to a display another adapter drives, an Android app back from the
-    // background): a new one, and a swapchain on it at the next present. On
-    // Android there may be none to be had yet: `surface` is null until there is
-    // (build_swapchain asks again at each picture).
+    // background): a new one, and a swapchain on it at the next present. There
+    // may be none to be had yet (on Android; a driver still restarting): `surface`
+    // is null until there is (build_swapchain asks again at each picture). A
+    // display that goes and comes for a while (a driver update, a dock, a screen
+    // waking) has half a minute, counted while it is tried: five tries, over in
+    // a tenth of a second, ended the game.
     void recreate_surface() {
-        if (++surfaces_lost > kSurfacesLost) die("the window's Vulkan surface is lost again and again: the display driver may have stopped");
+        const auto now = std::chrono::steady_clock::now();
+        if (now - surface_tried > std::chrono::seconds(5)) surfaces_lost = 0;  // (minimised or asleep in between)
+        if (!surfaces_lost++) losing_since = now;
+        if (surfaces_lost > kSurfacesLost) {
+            if (now - losing_since > kSurfaceGoneFor)
+                die("the window's Vulkan surface is lost again and again, for half a minute: the display driver may have stopped");
+            if (surfaces_lost == kSurfacesLost + 1) say("the window's surface keeps being lost: trying for half a minute");
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        surface_tried = std::chrono::steady_clock::now();
         vkDeviceWaitIdle(gpu.device);
         wait_all_presented();
         destroy_views();
@@ -597,21 +615,24 @@ struct Display::Impl {
             surfaces_lost = 0;
             return;
         }
+        surface_stale = false;
+#endif
+#if defined(QILIN_IOS)
+        surface = make_metal_surface(gpu.instance, window);
+#else
         if (!SDL_Vulkan_CreateSurface(window, gpu.instance, nullptr, &surface)) {
             surface = VK_NULL_HANDLE;
             if (surfaces_lost == 1) say("the window's surface can't be made yet: %s", SDL_GetError());
+#if defined(QILIN_ANDROID)
+            surface_stale = true;
+#endif
             return;
         }
-        surface_stale = false;
-#elif defined(QILIN_IOS)
-        surface = make_metal_surface(gpu.instance, window);
-#else
-        surface = make_sdl_surface(gpu.instance, window);
 #endif
         VkBool32 can = VK_FALSE;
         vkGetPhysicalDeviceSurfaceSupportKHR(gpu.physical, gpu.family, surface, &can);
         if (!can) die("%s can't show the window any more (it is on a display another graphics adapter drives?)", gpu.name.c_str());
-        std::fprintf(stderr, "avf: the window's surface was lost: made again\n");
+        if (surfaces_lost <= kSurfacesLost) say("the window's surface was lost: made again");
     }
 
     // Minimised, nothing is shown and a present returns at once: wait as a
@@ -629,11 +650,12 @@ struct Display::Impl {
 
     void build_swapchain() {
 #if defined(QILIN_ANDROID)
-        if (!surface || surface_stale) {
-            recreate_surface();
-            if (!surface) return;
-        }
+        const bool stale = surface_stale;
+#else
+        constexpr bool stale = false;
 #endif
+        if (!surface || stale) recreate_surface();
+        if (!surface) return;
         vkDeviceWaitIdle(gpu.device);
         VkSurfaceCapabilitiesKHR caps;
         // A surface lost here (the window moved to a display another adapter drives, which asks for
@@ -921,6 +943,11 @@ Display::Display(const Options& options) : impl_(std::make_unique<Impl>()) {
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) die("SDL can't start: %s", SDL_GetError());
         d.log_input = std::getenv("AVF_INPUT_LOG") != nullptr;
         list_controllers();
+#if defined(__linux__) && !defined(__ANDROID__)
+        for (const std::string& name : refused_pads())
+            say("controllers: \"%s\" is connected, but this account may not read it, so it isn't used; the steam-devices package has the udev "
+                "rules that allow it", name.c_str());
+#endif
         d.sticks.open_all();
         d.open_all_pads();  // those already connected (not only the ones SDL announces later)
         const SDL_DisplayID on = display_named(options.monitor);
@@ -936,8 +963,17 @@ Display::Display(const Options& options) : impl_(std::make_unique<Impl>()) {
         }
         SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, width);
         SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, height);
-        SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(on));
-        SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(on));
+        // Where it was last left, if a display still shows that corner and the window's middle, and
+        // the monitor setting doesn't name another display; else centred on the display.
+        bool placed = false;
+        if (options.x != Options::kCentered && options.y != Options::kCentered) {
+            const SDL_Point corner{options.x, options.y};
+            const SDL_Point middle{options.x + int(width / 2), options.y + int(height / 2)};
+            const SDL_DisplayID at = SDL_GetDisplayForPoint(&corner);
+            placed = at != 0 && at == SDL_GetDisplayForPoint(&middle) && (options.monitor.empty() || at == on);
+        }
+        SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, placed ? options.x : int(SDL_WINDOWPOS_CENTERED_DISPLAY(on)));
+        SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, placed ? options.y : int(SDL_WINDOWPOS_CENTERED_DISPLAY(on)));
 #if defined(QILIN_IOS)
         // The whole screen, always (the status bar hidden with it), its
         // surface from a Metal layer (make_metal_surface).
@@ -949,6 +985,7 @@ Display::Display(const Options& options) : impl_(std::make_unique<Impl>()) {
         SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
         SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
         SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN, options.fullscreen);
+        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_MAXIMIZED_BOOLEAN, options.maximized && !options.fullscreen);
 #endif
         d.window = SDL_CreateWindowWithProperties(props);
 #if defined(QILIN_ANDROID)
@@ -1031,6 +1068,7 @@ Display::~Display() {
     d.sticks.close_all();
     d.phone.set(false);
     if (d.window) {
+        if (d.live_watch) SDL_RemoveEventWatch(d.live_watch, &d);
         d.show_idle_cursor(false);
         SDL_DestroyWindow(d.window);
         // Only what this display started: SDL_Quit would also end the sound
@@ -1124,7 +1162,7 @@ bool Display::poll() {
             d.consumed_keys[e.key.scancode] = false;
         // Full screen, whatever else is going on.
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
-            (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT)))) {
+            (e.key.key == SDLK_F11 || ((e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER) && (e.key.mod & SDL_KMOD_ALT)))) {
             if (local_key) d.consumed_keys[e.key.scancode] = true;
             set_fullscreen(!fullscreen());
             continue;
@@ -1235,7 +1273,7 @@ bool Display::poll() {
         held |= analog;
         const auto unit = [](int v) { return std::clamp(float(v) / 32767.0f, -1.0f, 1.0f); };
         pad.state.connected = true;
-        pad.state.buttons = held;
+        pad.state.buttons = d.pad_filter ? d.pad_filter(pad.id, held) : held;
         pad.state.lx = unit(lx), pad.state.ly = -unit(ly), pad.state.rx = unit(rx), pad.state.ry = -unit(ry);
         pad.state.lt = std::max(unit(left_trigger), 0.0f);
         pad.state.rt = std::max(unit(right_trigger), 0.0f);
@@ -1466,7 +1504,10 @@ bool Display::Impl::show(VkImage src, VkImageView view, uint32_t sw, uint32_t sh
     cbi.commandBuffer = d.cmd;
     VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}, signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
     wait.semaphore = d.acquired;
-    wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    // Waited where the window's image is first written (its layout change follows on from that stage,
+    // then the drawing into it): what goes before (uploads, FSR's passes) needn't wait for the
+    // presentation engine to give the image back.
+    wait.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
     VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
     si.commandBufferInfoCount = 1;
     si.pCommandBufferInfos = &cbi;
@@ -1512,7 +1553,7 @@ bool Display::Impl::show(VkImage src, VkImageView view, uint32_t sw, uint32_t sh
 bool Display::present(uint32_t width, uint32_t height, const uint8_t* rgba, float aspect, uint32_t lines) {
     Impl& d = *impl_;
     if (d.background) return false;  // iPadOS: no GPU work in the background (not even the upload)
-    check(vkWaitForFences(d.gpu.device, 1, &d.done, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+    wait_fences(d.gpu, 1, &d.done, "the window's last picture");
     const VkDeviceSize bytes = VkDeviceSize{width} * height * 4;
     if (d.staging.size < bytes) {
         d.staging.destroy(d.gpu);
@@ -1531,7 +1572,7 @@ bool Display::present(uint32_t width, uint32_t height, const uint8_t* rgba, floa
 bool Display::present_image(VkImage image, VkImageView view, uint32_t width, uint32_t height, float aspect, uint32_t lines) {
     Impl& d = *impl_;
     const auto t0 = std::chrono::steady_clock::now();
-    check(vkWaitForFences(d.gpu.device, 1, &d.done, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+    wait_fences(d.gpu, 1, &d.done, "the window's last picture");
     d.waited_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
     const bool shown = d.show(image, view, width, height, aspect, lines);
     d.counted(shown);
@@ -1550,7 +1591,7 @@ uint64_t Display::waited_ns() const { return impl_->waited_ns; }
 void Display::present_again() {
     Impl& d = *impl_;
     d.counting = false;  // the pause isn't a frame time
-    check(vkWaitForFences(d.gpu.device, 1, &d.done, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+    wait_fences(d.gpu, 1, &d.done, "the window's last picture");
     if (!d.shown_any) {  // nothing yet: black
         static const uint8_t black[4] = {0, 0, 0, 255};
         present(1, 1, black, 4.0f / 3.0f, 0);
@@ -1592,7 +1633,7 @@ static std::vector<uint8_t> read_image(const Gpu& gpu, VkCommandBuffer cmd, VkFe
     si.commandBufferInfoCount = 1;
     si.pCommandBufferInfos = &cbi;
     check(vkQueueSubmit2(gpu.queue, 1, &si, done), "vkQueueSubmit2");
-    check(vkWaitForFences(gpu.device, 1, &done, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+    wait_fences(gpu, 1, &done, "a picture to be read back");
     const auto* p = static_cast<const uint8_t*>(out.mapped);
     std::vector<uint8_t> pixels(p, p + out.size);
     out.destroy(gpu);
@@ -1602,7 +1643,7 @@ static std::vector<uint8_t> read_image(const Gpu& gpu, VkCommandBuffer cmd, VkFe
 std::vector<uint8_t> Display::read_back() {
     Impl& d = *impl_;
     if (d.window) die("read_back is for headless displays");
-    check(vkWaitForFences(d.gpu.device, 1, &d.done, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+    wait_fences(d.gpu, 1, &d.done, "the window's last picture");
     return read_image(d.gpu, d.cmd, d.done, d.target);
 }
 
@@ -1611,10 +1652,13 @@ std::vector<uint8_t> Display::capture(uint32_t& width, uint32_t& height) {
     const VkExtent2D size = d.window ? d.extent : VkExtent2D{d.target.width, d.target.height};
     width = size.width, height = size.height;
     if (!d.shown_any || size.width == 0 || size.height == 0) return {};
-    check(vkWaitForFences(d.gpu.device, 1, &d.done, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+    wait_fences(d.gpu, 1, &d.done, "the window's last picture");
     if (d.shot.width != size.width || d.shot.height != size.height) {
         d.shot.destroy(d.gpu);
-        d.shot = Image::create(d.gpu, size.width, size.height, kFrameFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+        if (!Image::try_create(d.shot, d.gpu, size.width, size.height, kFrameFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) {
+            say("display: no capture: not enough graphics memory");
+            return {};
+        }
     }
     if (!d.shot_pipelines[0]) d.build_pipelines(kFrameFormat, d.shot_pipelines);
     // The last picture again, as show() draws it, into the capture's own image.
@@ -1633,7 +1677,7 @@ std::vector<uint8_t> Display::capture(uint32_t& width, uint32_t& height) {
     si.commandBufferInfoCount = 1;
     si.pCommandBufferInfos = &cbi;
     check(vkQueueSubmit2(d.gpu.queue, 1, &si, d.done), "vkQueueSubmit2");
-    check(vkWaitForFences(d.gpu.device, 1, &d.done, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+    wait_fences(d.gpu, 1, &d.done, "the window's last picture");
     return read_image(d.gpu, d.cmd, d.done, d.shot);
 }
 
@@ -1743,6 +1787,41 @@ void Display::target_size(uint32_t& width, uint32_t& height) const {
     height = impl_->window ? impl_->extent.height : impl_->target.height;
 }
 void Display::set_event_hook(std::function<bool(const void*)> hook) { impl_->hook = std::move(hook); }
+void Display::set_pad_filter(std::function<uint32_t(uint32_t, uint32_t)> filter) { impl_->pad_filter = std::move(filter); }
+// Windows runs a window's move and resize in a loop of its own, inside the message pump: poll's
+// SDL_PollEvent didn't return until the mouse was let go, so nothing took the game's frames, and
+// the game, its picture and its sound stood still for as long as the window was held. SDL ticks that
+// loop (every 10 ms or so) with an expose event marked as a live resize, which an event watch sees as
+// it is sent: set_live_resize's step runs then.
+void Display::set_live_resize(std::function<void()> step) {
+    Impl& d = *impl_;
+    d.live_step = std::move(step);
+    if (d.live_watch || !d.window) return;
+    const SDL_EventFilter watch = [](void* user, SDL_Event* e) -> bool {
+        Impl& w = *static_cast<Impl*>(user);
+        if (e->type != SDL_EVENT_WINDOW_EXPOSED || e->window.data1 != 1 || !w.window || e->window.windowID != SDL_GetWindowID(w.window))
+            return true;
+        if (!w.live_step || w.in_live_step) return true;
+        w.in_live_step = true;
+        w.live_step();
+        w.in_live_step = false;
+        return true;
+    };
+    if (SDL_AddEventWatch(watch, &d)) d.live_watch = watch;
+}
+bool Display::window_geometry(int& x, int& y, uint32_t& width, uint32_t& height, bool& maximized) const {
+    SDL_Window* w = impl_->window;
+    if (!w) return false;
+    const SDL_WindowFlags flags = SDL_GetWindowFlags(w);
+    if (flags & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MINIMIZED)) return false;
+    maximized = (flags & SDL_WINDOW_MAXIMIZED) != 0;
+    int px = 0, py = 0, pw = 0, ph = 0;
+    if (!SDL_GetWindowPosition(w, &px, &py) || !SDL_GetWindowSize(w, &pw, &ph) || pw <= 0 || ph <= 0) return false;
+    // Maximised: its place and size aren't the ones to come back to when it's restored, so only
+    // the flag changes (what is kept is the restored window's, from before).
+    if (!maximized) x = px, y = py, width = uint32_t(pw), height = uint32_t(ph);
+    return true;
+}
 void Display::set_overlay(std::function<void(VkCommandBuffer)> overlay) { impl_->overlay = std::move(overlay); }
 
 }  // namespace qilin::host

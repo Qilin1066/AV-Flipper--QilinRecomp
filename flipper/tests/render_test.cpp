@@ -47,12 +47,14 @@
 #include "../games/blend_states.hpp"
 #include "texture.hpp"
 #include "video.hpp"
+#include "fsr3/compute_limits.hpp"
 #include "fsr3/fsr3_inputs.hpp"
 #include "shaders.inc"
 #include "qilin/host/display.hpp"
 #include "qilin/host/image.hpp"
 #include "qilin/host/vulkan.hpp"
 #include "qilin/rt/options.hpp"
+#include "qilin/rt/report.hpp"
 #include "qilin/rt/system.hpp"
 #include "qilin/rt/thread.hpp"
 #include "builds.hpp"
@@ -514,6 +516,26 @@ void presented_phases() {
     check(!interp::between_frames() && !interp::unlimited(), "60: none either");
 }
 
+// What a device lacks for an FSR 3 pass (fsr3/compute_limits.hpp), on what Vulkan promises at the least
+// and on more; the passes made up (a capability, a workgroup's size). No GPU.
+void compute_limits() {
+    const auto pass = [](uint32_t x, uint32_t y, uint32_t z, uint32_t capability) {
+        return std::vector<uint32_t>{0x07230203, 0x10300, 0, 9, 0, 2u << 16 | 17, 1, 2u << 16 | 17, capability, 6u << 16 | 16, 1, 17, x, y, z};
+    };
+    const auto fits = [](const std::vector<uint32_t>& code, uint32_t images, const VkPhysicalDeviceLimits& l, VkSubgroupFeatureFlags f) {
+        return qilin::gfx::compute_lacks(code, images, l, f).empty();
+    };
+    VkPhysicalDeviceLimits least{};
+    least.maxPerStageDescriptorStorageImages = 4, least.maxComputeWorkGroupInvocations = 128;
+    least.maxComputeWorkGroupSize[0] = least.maxComputeWorkGroupSize[1] = 128, least.maxComputeWorkGroupSize[2] = 64;
+    check(fits(pass(8, 8, 1, 1), 4, least, 0) && !fits(pass(8, 8, 1, 1), 5, least, 0), "a pass's storage images against the device's");
+    check(!fits(pass(256, 1, 1, 1), 1, least, 0) && !fits(pass(16, 16, 1, 1), 1, least, 0), "its workgroup, each way and in all");
+    check(!fits(pass(8, 8, 1, 63), 1, least, VK_SUBGROUP_FEATURE_BASIC_BIT) && fits(pass(8, 8, 1, 63), 1, least, VK_SUBGROUP_FEATURE_ARITHMETIC_BIT),
+          "and subgroup arithmetic, where it asks for it");
+    least.maxPerStageDescriptorStorageImages = 12, least.maxComputeWorkGroupInvocations = least.maxComputeWorkGroupSize[0] = 256;
+    check(fits(pass(256, 1, 1, 1), 12, least, 0), "a device with room for it all");
+}
+
 void scale_change(Target& t, Gx& g) {
     quad(g, 0, 0, 640, 528, -0.5f, 200, 40, 90);
     const auto one = t.finish(g, false);  // (not cleared: the next frame draws over it)
@@ -530,6 +552,15 @@ void scale_change(Target& t, Gx& g) {
     quad(g, 0, 0, 640, 528, -0.5f, 30, 30, 200);
     const auto back = t.finish(g);
     check(back.size() == one.size() && near(at(back, 320, 264), 30, 30, 200), "and back again");
+    // A scale there isn't the memory for: the game goes on at the one it had, and the player is told once.
+    host::g_refuse_from = 1280u * 1056u, host::g_refuse_images = 1;
+    t.renderer.request_scale(2);
+    quad(g, 0, 0, 640, 528, -0.5f, 30, 200, 30);
+    const auto kept = t.finish(g);
+    host::g_refuse_images = 0, host::g_refuse_from = 0;
+    check(kept.size() == one.size() && t.renderer.scale() == 1 && near(at(kept, 320, 264), 30, 200, 30), "a scale refused for memory: the picture goes on at the one before");
+    check(t.renderer.take_short() == 2 && t.renderer.take_short() == 0, "and which it was is told once");
+    t.renderer.request_scale(1);
 }
 
 // The copy filter: deflicker weights 16/32/16 (above, the line, below)
@@ -5131,6 +5162,7 @@ int render_dff(const char* path, const char* out, unsigned loops) {
     for (uint32_t y = 0; y < shown_h; ++y)
         for (uint32_t x = 0; x < shown_w; ++x) std::fwrite(&px[(size_t(y0 + y) * kReadW + x0 + x) * 4], 1, 3, fp);
     std::fclose(fp);
+    rt::flush_log();
     std::fflush(nullptr);
     std::_Exit(0);  // (as main.cpp: the renderer's threads aren't waited for)
 }
@@ -5317,6 +5349,7 @@ int between_picture_dff(const char* path, const char* out, float phase, unsigned
     std::fprintf(fp, "P6\n%u %u\n255\n", x->width, x->height);
     for (size_t k = 0; k + 3 < px.size(); k += 4) std::fwrite(&px[k], 1, 3, fp);
     std::fclose(fp);
+    rt::flush_log();
     std::fflush(nullptr);
     std::_Exit(0);  // (as render_dff)
 }
@@ -5559,6 +5592,7 @@ int gp_fifo() {
           std::string("fifo: a list made again right after its call was sent: the call has the old one, the next call the new") + (late ? "" : " (at once here)"));
     check(written_after, std::string("fifo: memory a frame reads can be written over once the GPU has read what it was given") + (behind ? "" : " (at once here)"));
     std::puts(g_failures ? "FAILED" : "all passed");
+    rt::flush_log();
     std::fflush(nullptr);
     std::_Exit(g_failures ? 1 : 0);  // (the GPU thread is detached and waiting)
 }
@@ -5620,6 +5654,13 @@ int blend_states(host::Gpu& gpu) {
         }
     };
     std::vector<uint8_t> beside;
+    // What the pipelines met so far are remembered by, on the disk now.
+    const auto keys_kept = [&] {
+        std::error_code none;
+        const auto size = std::filesystem::file_size(folder / "pipelines.keys", none);
+        return none ? uintmax_t{0} : size;
+    };
+    uintmax_t kept = 0;
     {
         Target t(plain);
         Gx g;
@@ -5635,6 +5676,8 @@ int blend_states(host::Gpu& gpu) {
                     static_cast<unsigned long long>(counts.asked), static_cast<unsigned long long>(counts.waited),
                     static_cast<unsigned long long>(counts.foretold), static_cast<unsigned long long>(counts.built_here));
         check(counts.asked >= 8 && counts.built_here == 0, "new blend states' pipelines are built beside the drawing, none by its thread");
+        t.renderer.save_now();  // (as the program does when it ends, whatever the saver has been handed)
+        kept = keys_kept();
         scene(g, 24);
         t.renderer.lose_device();
         const bool before = host::throw_lost(true);
@@ -5655,6 +5698,7 @@ int blend_states(host::Gpu& gpu) {
             gx::recycle_frame(std::move(f));
         }
     }
+    check(kept > 16 && keys_kept() == kept, "pipelines met since the last save are kept as the program ends: " + std::to_string(kept) + " bytes, then " + std::to_string(keys_kept()));
     {
         set("AVF_UBERSHADER", "1");  // (only the pipelines the frame needs: the general ones, which draw a new shape's first frames)
         Target t(gpu);
@@ -5775,6 +5819,7 @@ int main(int argc, char** argv) {
         const unsigned times = count_argument(argc, argv, 3, 200);  // (before the GPU thread starts)
         avf::init_gpu();
         const int code = avf::bench_handover(argv[2], times);
+        rt::flush_log();
         std::fflush(nullptr);
         std::_Exit(code);  // (the GPU thread is detached and waiting)
     }
@@ -5844,6 +5889,7 @@ int main(int argc, char** argv) {
         Gx g;
         g.setup();
         sanity(t, g);
+        compute_limits();
         scale_change(t, g);
         multisampling(t, g);
         presented_phases();

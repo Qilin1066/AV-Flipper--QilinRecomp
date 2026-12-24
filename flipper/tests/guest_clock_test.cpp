@@ -1,6 +1,7 @@
 // The guest's clock (guest_clock.hpp): pauses and host stops are left out, and
 // it never runs backwards, from one thread or several.
 #include "guest_clock.hpp"
+#include "sleep_watch.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -170,6 +171,19 @@ int main() {
         reader.join();
         check(paused && result.get() == 10 * ms && c.read_at(20 * ms) == 10 * ms,
               "a submillisecond read during freeze publication observes the same paused time");
+    }
+    {
+        // A computer that slept (sleep_watch.hpp): Windows' steady clock went on meanwhile, the others'
+        // stood still while the calendar's moved on. A slow pass, or the calendar set back, is none.
+        using std::chrono::seconds;
+        avf::SleepWatch w;
+        const std::chrono::steady_clock::time_point t{seconds(1000)};
+        const std::chrono::system_clock::time_point day{seconds(1'000'000)};
+        check(!w.look(t, day), "the first look tells nothing");
+        check(!w.look(t + seconds(5), day + seconds(5)), "a pass of five seconds is no sleep");
+        check(w.look(t + seconds(65), day + seconds(65)), "a minute missing from both clocks is one");
+        check(w.look(t + seconds(66), day + seconds(3666)), "so is an hour only the calendar has");
+        check(!w.look(t + seconds(67), day + seconds(67)), "the calendar set back isn't");
     }
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;

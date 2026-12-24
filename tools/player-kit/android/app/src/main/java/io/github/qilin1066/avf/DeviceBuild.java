@@ -184,9 +184,10 @@ final class DeviceBuild {
     // another version count: they go before the new ones come.
     private static void checkRoom(Context context, String game) throws IOException {
         Path root = root(context);
-        String refusal = BuildRoom.refusal(root.toFile().getUsableSpace(), size(root.resolve("kit")) + size(root.resolve("job")),
-                                           size(work(context, game).resolve("objects")));
+        long kit = size(root.resolve("kit")) + size(root.resolve("job")), objects = size(work(context, game).resolve("objects"));
+        String refusal = BuildRoom.refusal(LauncherActivity.freeSpace(context, root.toFile()), kit, objects);
         if (refusal != null) throw new IOException(refusal);
+        LauncherActivity.makeRoom(context, root.toFile(), BuildRoom.needed(DeviceRecipe.buildSpaceMb(context), kit, objects));
     }
 
     // What to say before a build that may just fit, or null (also where it is refused: build says so). After an
@@ -194,7 +195,7 @@ final class DeviceBuild {
     static String roomWarning(Context context, String game) throws IOException {
         Path root = root(context), marker = root.resolve("kit/apk-version");
         boolean current = Files.isRegularFile(marker) && readText(marker).equals(kitId(context));
-        long free = root.toFile().getUsableSpace(), kit = size(root.resolve("kit")) + size(root.resolve("job"));
+        long free = LauncherActivity.freeSpace(context, root.toFile()), kit = size(root.resolve("kit")) + size(root.resolve("job"));
         long objects = size(work(context, game).resolve("objects"));
         if (BuildRoom.refusal(free, kit, objects) != null) return null;
         return BuildRoom.warning(free, DeviceRecipe.buildSpaceMb(context), kit, current ? objects : 0);

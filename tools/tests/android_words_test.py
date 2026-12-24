@@ -56,8 +56,8 @@ def covered(text):
 used = set()
 SHOWN = re.compile(r'\b(?:progress|progress\.accept|start|finished|message|IOException|setText|setContentDescription|toolFailed)\s*\(|\breturn (?=[^;]*")')
 LITERAL = r'"((?:[^"\\]|\\.)*)"'
-# The self-test's lines, a stage's name in the log, and what buildProblem says in other words.
-LOG_ONLY = ('SELFTEST', 'elf-test', 'Disc check: ', 'No space left')
+# The self-test's lines, a stage's name in the log, what buildProblem says in other words, and a version (the same everywhere).
+LOG_ONLY = ('SELFTEST', 'elf-test', 'Disc check: ', 'No space left', 'Vulkan 7.7')
 shown = 0
 
 

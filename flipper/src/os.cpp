@@ -36,6 +36,7 @@
 #include "held.hpp"
 #include "priority.hpp"
 #include "qilin/rt/report.hpp"
+#include "qilin/rt/thread.hpp"
 #include "texture.hpp"
 
 namespace avf {
@@ -326,6 +327,7 @@ void PPCSync(Cpu&) {}
 void PPCHalt(Cpu&) {  // where exit() ends
     rt::log("the game exited");
     before_exit();
+    qilin::rt::flush_log();
     std::fflush(nullptr);
     std::_Exit(0);  // other guest threads are parked on host threads: no static destructors
 }
@@ -518,6 +520,7 @@ bool call_reset_functions(Cpu& c, bool final) {
 [[noreturn]] void leave(const char* why) {
     rt::log("the game chose %s: closing", why);
     before_exit();
+    qilin::rt::flush_log();
     std::fflush(nullptr);
     std::_Exit(0);  // guest threads are parked on host threads: no static destructors
 }
@@ -562,6 +565,7 @@ void OSResetSystem(Cpu& c) {  // (reset: 0 restart, 1 hot reset, 2 shutdown; res
         h.region.assign(rt::guest_ptr(g_keep_start), rt::guest_ptr(g_keep_start) + size);
     }
     hand_over_reset(h);
+    qilin::rt::flush_log();
     std::fflush(nullptr);
     restart_program();
 }
@@ -886,8 +890,8 @@ int64_t host_ns() noexcept {
 }
 // A wait of `ns` of the guest's time, in the host's.
 uint64_t host_wait(uint64_t ns) { return g_speed == 1.0 ? ns : uint64_t(double(ns) / g_speed); }
-std::atomic<bool> g_pause_asked{false};  // for either reason below
-bool g_menu_pause = false, g_background_pause = false;  // under g_pause_lock
+std::atomic<bool> g_pause_asked{false};  // for any reason below
+bool g_menu_pause = false, g_background_pause = false, g_focus_pause = false;  // under g_pause_lock
 // Never destroyed: a guest thread parked on them at exit (the window closed
 // from the menu) would block glibc's pthread_cond_destroy (see gpu.cpp).
 std::mutex& g_pause_lock = *new std::mutex;
@@ -920,7 +924,7 @@ void ask_pause(bool& reason, bool on) {
     {
         std::lock_guard l(g_pause_lock);
         reason = on;
-        g_pause_asked.store(g_menu_pause || g_background_pause, std::memory_order_relaxed);
+        g_pause_asked.store(g_menu_pause || g_background_pause || g_focus_pause, std::memory_order_relaxed);
     }
     g_pause_cv.notify_all();
 }
@@ -928,6 +932,7 @@ void ask_pause(bool& reason, bool on) {
 
 void request_pause(bool on) { ask_pause(g_menu_pause, on); }
 void request_background_pause(bool on) { ask_pause(g_background_pause, on); }
+void request_focus_pause(bool on) { ask_pause(g_focus_pause, on); }
 
 bool game_parked() {
     std::lock_guard l(g_pause_lock);
@@ -1361,7 +1366,7 @@ void start_poll_clock() {
         return;
     }
     g_clock_running.store(true, std::memory_order_relaxed);
-    std::thread(clock_main).detach();
+    rt::needed_thread("the game's clock", clock_main).detach();
 }
 
 bool deliver_interrupts_idle(Cpu& c) {

@@ -33,6 +33,7 @@
 #include "qilin/host/display.hpp"
 #include "qilin/host/joystick.hpp"
 #include "qilin/host/later.hpp"
+#include "qilin/host/menu_shortcut.hpp"
 #include "card.hpp"
 #include "settings.hpp"
 #include "save_history.hpp"
@@ -42,6 +43,10 @@ namespace avf {
 // The language of the menu, its notices and the message boxes (menu_text.hpp), from
 // Settings::menu_language: 0 the system's, else the one chosen.
 void choose_menu_language(unsigned setting);
+
+// The window's size, place and whether it is maximised into the settings, for the next start: true if
+// they changed. (Not in full screen or minimised, nor where the game always has the whole screen.)
+bool remember_window(const qilin::host::Display& display, Settings& settings);
 
 class Menu {
 public:
@@ -93,7 +98,7 @@ public:
     // Until the game's first picture: "Starting..." in the middle of the black window, with the
     // seconds so far (the main loop presents it a few times a second). The first start can take
     // a minute or more on a busy PC, and a window with nothing in it looked like a hang. The
-    // settings hint's seconds count from the first picture.
+    // settings hint's seconds count from the first picture (the hint: at the first start alone).
     void set_starting(bool starting);
     // Scripted menus (tests: AVF_MENU, with --offscreen, where the menu has no window and is drawn
     // into the offscreen picture): steps separated by ';', each run once the one before has shown
@@ -117,6 +122,8 @@ public:
 
 private:
     bool handle(const void* sdl_event);
+    uint32_t game_pad_buttons(uint32_t controller, uint32_t buttons);  // Display::set_pad_filter: without the shortcut's
+    void copy_details();
     void toggle();
     void close();
     bool save();  // false (and said) if the settings file couldn't be written
@@ -162,6 +169,10 @@ private:
     bool ok_ = false, opening_ = false, open_ = false, quit_ = false, close_asked_ = false;
     bool sdl_backend_ = false, vulkan_backend_ = false;
     float dpi_ = 1.0f;  // the display's scale the menu is drawn at
+    bool first_start_ = false;  // the program's first: the hint is shown
+    bool focus_next_ = false;   // opened: the settings take ImGui's focus, for a controller or the keyboard
+    qilin::MenuShortcut menu_shortcut_;  // Back + Start
+    std::string about_note_;
     bool drawn_ = false, peek_ = false, controls_changed_ = false, reload_textures_ = false;
     std::vector<std::string> frame_details_;
     uint64_t hint_until_ = 0;    // SDL ticks (ms)

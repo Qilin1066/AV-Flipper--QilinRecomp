@@ -1159,6 +1159,43 @@ void test_lift() {
                   {0x80003008, ppc::decode(0x4E800020u)}};  // blr
     const Lifted sl = lift(self);
     CHECK(sl.ok && sl.code.contains("fp::add_s(f2, f3)") && !sl.code.contains("c.ps0[5]"));
+
+    // A program where nothing sets XER[SO] or XER[OV] (LiftInput::xer_sticky_zero): compares and
+    // record forms take a constant 0 for SO, and mcrxr moves only CA. cmpwi r3,0; andi. r4,r3,1;
+    // mcrxr cr2; blr. Without the flag the same code keeps SO and OV.
+    auto words = [](std::initializer_list<uint32_t> ws) {
+        LiftInput in;
+        in.start = 0x80003000;
+        uint32_t a = in.start;
+        for (uint32_t w : ws) in.insns.emplace_back(a, ppc::decode(w)), a += 4;
+        in.is_function = [](uint32_t) { return true; };
+        return in;
+    };
+    LiftInput xer = words({0x2C030000u, 0x70640001u, 0x7D000400u, 0x4E800020u});
+    CHECK(lift(xer).code.contains("compare_signed(static_cast<int32_t>(r3), 0, so);") && lift(xer).code.contains("c.xer_so = so;"));
+    xer.xer_sticky_zero = true;
+    const Lifted zero = lift(xer);
+    CHECK(zero.ok && zero.code.contains("cr0 = compare_signed(static_cast<int32_t>(r3), 0, 0u);"));
+    CHECK(zero.code.contains("r4 = r3 & 1u; cr0 = record(r4, 0u);") && zero.code.contains("cr2 = ca << 1; ca = 0u;"));
+    CHECK(!zero.code.contains("so") && !zero.code.contains("xer_ov"));
+    // mtxer under the flag is the program-wide scan's mistake: refused, not lifted wrong.
+    LiftInput mtxer = words({0x7C6103A6u, 0x4E800020u});
+    mtxer.xer_sticky_zero = true;
+    CHECK(!lift(mtxer).ok);
+
+    // A program that never writes r2 or r13 (LiftInput::small_data_fixed): accesses off them are
+    // to known addresses, and neither register is read from the Cpu or written back.
+    // lwz r3,-6800(r2); stw r3,8(r13); addi r3,r2,16; blr.
+    LiftInput sda = words({0x8062E570u, 0x906D0008u, 0x38620010u, 0x4E800020u});
+    CHECK(lift(sda).code.contains("c.r[2]"));
+    sda.small_data_fixed = true;
+    sda.r2_value = 0x802CE2E0u, sda.r13_value = 0x802CB900u;
+    const Lifted fixed = lift(sda);
+    CHECK(fixed.ok && fixed.code.contains("r3 = read32(m, 0x802CE2E0u - 6800u);") && fixed.code.contains("write32(m, 0x802CB900u + 8u, r3);"));
+    CHECK(fixed.code.contains("r3 = 0x802CE2E0u + 16u;") && !fixed.code.contains("c.r[2]") && !fixed.code.contains("c.r[13]"));
+    // What tells the lifter it may: each function's summary has the registers it writes.
+    CHECK(summarize(sda).assigned == 1u << 3);
+    CHECK(summarize(words({0x3862FFF0u, 0x39A00000u, 0x4E800020u})).assigned == (1u << 3 | 1u << 13));  // addi r3,r2,-16; li r13,0
 }
 
 // The floating-point primitives lifted code and the differential test's
@@ -1790,6 +1827,54 @@ void test_cfg_loop_callback() {
     CHECK(callback != functions.end() && callback->second.origin == Origin::ImmPtr);
 }
 
+// The bound check's proof (cfg.cpp, resolve_table): the exit must leave the straight line, and
+// the CR field it tests must still hold the bound's compare.
+void test_cfg_switch_bounds() {
+    using P = Program;
+    const uint32_t blr = 0x4E800020, mtctr_r0 = 0x7C0903A6, bctr = 0x4E800420;
+    auto switch_with = [&](uint32_t between, uint32_t exit_to) {
+        return SwitchCase{{{0x80003260, 0x28030001},                           // cmplwi r3,1
+                           {0x80003264, between},
+                           {0x80003268, P::bc(0x80003268, 12, 1, exit_to)},   // bgt
+                           {0x8000326C, 0x3C808000},                           // lis r4,0x8000
+                           {0x80003270, 0x5460103A},                           // slwi r0,r3,2
+                           {0x80003274, 0x38845040},                           // addi r4,r4,0x5040
+                           {0x80003278, 0x7C04002E},                           // lwzx r0,r4,r0
+                           {0x8000327C, mtctr_r0},
+                           {0x80003280, bctr},
+                           {0x80003284, P::li(3, 0)},
+                           {0x80003288, blr},
+                           {0x8000328C, P::li(3, 1)},
+                           {0x80003290, blr}},
+                          {0x80003284, 0x8000328C}};
+    };
+    const auto unproven = [](const std::optional<Function>& f) { return f && (f->jtabs.empty() || !f->jtabs[0].proven); };
+    CHECK(proven_two(run_switch(switch_with(0x60000000, 0x80003288)), 0x80003284, 0x8000328C));  // nop between: proven
+    CHECK(unproven(run_switch(switch_with(0x2C050000, 0x80003288))));  // cmpwi r5,0 rewrites cr0 between the check and the bgt
+    CHECK(unproven(run_switch(switch_with(0x7CA50379, 0x80003288))));  // or. r5,r5,r0 likewise (a record form)
+    CHECK(proven_two(run_switch(switch_with(0x2C850000, 0x80003288)), 0x80003284, 0x8000328C));  // cmpwi cr1,r5,0: another field
+    // cmplwi r3,1; lis r4,0x8000; bgt over the li r5,0 below it; ...: an index past the bound
+    // reaches the bctr all the same.
+    auto skip_to = [&](uint32_t exit_to) {
+        return SwitchCase{{{0x80003260, 0x28030001},
+                           {0x80003264, 0x3C808000},
+                           {0x80003268, P::bc(0x80003268, 12, 1, exit_to)},
+                           {0x8000326C, P::li(5, 0)},
+                           {0x80003270, 0x5460103A},
+                           {0x80003274, 0x38845040},
+                           {0x80003278, 0x7C04002E},
+                           {0x8000327C, mtctr_r0},
+                           {0x80003280, bctr},
+                           {0x80003284, P::li(3, 0)},
+                           {0x80003288, blr},
+                           {0x8000328C, P::li(3, 1)},
+                           {0x80003290, blr}},
+                          {0x80003284, 0x8000328C}};
+    };
+    CHECK(proven_two(run_switch(skip_to(0x80003288)), 0x80003284, 0x8000328C));
+    CHECK(unproven(run_switch(skip_to(0x80003270))));
+}
+
 void test_cfg_switches() {
     using P = Program;
     const uint32_t blr = 0x4E800020, mtctr_r0 = 0x7C0903A6, bctr = 0x4E800420;
@@ -1815,6 +1900,40 @@ void test_cfg_switches() {
         const auto f = run_switch(c, &starts);
         CHECK(proven_two(f, 0x80003280, 0x80003288));
         CHECK(std::ranges::find(starts, 0x80003288u) == starts.end());
+    }
+    // The table base in rB and the scaled index in rA (lwzx adds the two).
+    {
+        const SwitchCase c{{{0x80003260, 0x28030001},                            // cmplwi r3,1
+                            {0x80003264, P::bc(0x80003264, 12, 1, 0x80003284)},  // bgt default
+                            {0x80003268, 0x3C808000},                            // lis r4,0x8000
+                            {0x8000326C, 0x5465103A},                            // slwi r5,r3,2
+                            {0x80003270, 0x38845040},                            // addi r4,r4,0x5040
+                            {0x80003274, 0x7C05202E},                            // lwzx r0,r5,r4
+                            {0x80003278, mtctr_r0},
+                            {0x8000327C, bctr},
+                            {0x80003280, P::li(3, 0)},
+                            {0x80003284, blr},
+                            {0x80003288, P::li(3, 1)},
+                            {0x8000328C, P::b(0x8000328C, 0x80003284)}},
+                           {0x80003280, 0x80003288}};
+        CHECK(proven_two(run_switch(c), 0x80003280, 0x80003288));
+    }
+    // A nibble's switch with no compare (clrlslwi r0,r3,28,2: rlwinm r0,r3,2,26,29): 16 entries.
+    {
+        SwitchCase c{{{0x80003260, 0x3C808000},  // lis r4,0x8000
+                      {0x80003264, 0x546016BA},  // rlwinm r0,r3,2,26,29
+                      {0x80003268, 0x38845040},  // addi r4,r4,0x5040
+                      {0x8000326C, 0x7C04002E},  // lwzx r0,r4,r0
+                      {0x80003270, mtctr_r0},
+                      {0x80003274, bctr},
+                      {0x80003278, P::li(3, 0)},
+                      {0x8000327C, blr},
+                      {0x80003280, P::li(3, 1)},
+                      {0x80003284, blr}},
+                     {}};
+        for (uint32_t k = 0; k < 17; ++k) c.table.push_back(k % 2 ? 0x80003280 : 0x80003278);
+        const auto f = run_switch(c);
+        CHECK(f && f->jtabs.size() == 1 && f->jtabs[0].proven && f->jtabs[0].entries.size() == 16);
     }
     // The bound check after the shift, and the index register reused for the
     // table's address after the check.
@@ -2122,6 +2241,46 @@ void test_poll_loops() {
     CHECK(!loop({0x800D0000, 0x7C852910, 0x2C000000, 0x4182FFF4}));
     // bdnz counts down CTR: a delay loop, not a poll.
     CHECK(!loop({0x800DC7B8, 0x4200FFF8}));
+    // A CR field carried between passes: lwz r0,-14408(r13); beq cr1,+8; cmpwi cr1,r0,0; cmpwi r0,0;
+    // beq back. The first beq tests what the last pass's compare left in cr1.
+    CHECK(!loop({0x800DC7B8, 0x41860008, 0x2C800000, 0x2C000000, 0x4182FFF0}));
+    // ... where a compare into cr1 in the same pass, before its test, is a poll as before.
+    CHECK(loop({0x800DC7B8, 0x2C800000, 0x4186FFF8}));
+    // addo. carries XER's sticky SO into the record form's CR0: lwz; addo. r3,r0,r0; beq back.
+    CHECK(!loop({0x800DC7B8, 0x7C600615, 0x4182FFF8}));
+
+    // A call in a poll loop is to a pure function, which may not touch its caller's frame: with no
+    // frame of its own (simple_effects refuses stwu), r1 is the caller's.
+    const auto program = [](uint32_t start) {
+        std::vector<std::pair<uint32_t, ppc::Insn>> v;
+        const auto put = [&](std::initializer_list<uint32_t> words) {
+            uint32_t a = start;
+            for (uint32_t w : words) v.emplace_back(a, ppc::decode(w)), a += 4;
+        };
+        if (start == 0x80002000) put({0x80630000, 0x4E800020});  // lwz r3,0(r3); blr
+        if (start == 0x80002100) put({0x90610008, 0x4E800020});  // stw r3,8(r1); blr
+        if (start == 0x80002200) put({0x80610008, 0x4E800020});  // lwz r3,8(r1); blr
+        if (start == 0x80002300) put({0x2C030000, 0x4D820020, 0x38600001, 0x4E800020});  // cmpwi r3,0; beqlr; li r3,1; blr
+        if (start == 0x80002400) put({0x4D820020, 0x38600001, 0x4E800020});  // beqlr; li r3,1; blr: tests its caller's cr0
+        if (start == 0x80002500) put({0x2C030000, 0x41820008, 0x38C00001, 0x7CC33378, 0x4E800020});
+        return v;
+    };
+    RegEffects e;
+    CHECK(pure_function(0x80002000, program, e) && e.reads == 8u && e.writes == 8u);
+    RegEffects store, load;
+    CHECK(!pure_function(0x80002100, program, store) && !pure_function(0x80002200, program, load));
+    RegEffects own, callers;
+    CHECK(pure_function(0x80002300, program, own) && own.reads == 8u && own.writes == (8u | RegEffects::cr(0)));
+    CHECK(pure_function(0x80002400, program, callers) && callers.reads == RegEffects::cr(0));
+    // stw r3,8(r1) at the foot, lhz r4,10(r1) at the head: the halfword is the stored word's.
+    CHECK(!loop({0xA081000A, 0x800DC7B8, 0x7C030378, 0x90610008, 0x2C000000, 0x4082FFEC}));
+    // A callee that sets r6 on one side of a branch only reads its caller's r6 on the other:
+    // cmpwi r3,0; beq +8; li r6,1; mr r3,r6; blr.
+    RegEffects maybe;
+    CHECK(pure_function(0x80002500, program, maybe) && (maybe.reads & (1u << 6)) && (maybe.writes & (1u << 6)));
+    // lbz r4,0(r5); rlwimi r3,r4,8,16,23; cmplwi r3,0x1234; bne back: r3 carries its other bits from
+    // the pass before (rlwimi reads rA).
+    CHECK(!loop({0x88850000, 0x5083442E, 0x28031234, 0x4082FFF4}));
 }
 
 // Single mode's psq_l and psq_st (rt::psq_load_s, psq_store_s) at a GQR other than GQR0, inline
@@ -2257,6 +2416,7 @@ int main() {
     test_result_class();
     test_cfg_loop_callback();
     test_cfg_switches();
+    test_cfg_switch_bounds();
     test_cfg_data();
     test_lift();
     test_lift_system_state();

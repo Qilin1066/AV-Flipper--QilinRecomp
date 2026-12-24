@@ -28,9 +28,11 @@
 
 namespace qilin {
 
-// GPRs as bit masks (bit n: rn), and XER's carry (kCarry).
+// GPRs as bit masks (bit n: rn), XER's carry (kCarry) and the CR fields (cr).
 struct RegEffects {
     static constexpr uint64_t kCarry = uint64_t{1} << 32;
+    static constexpr uint64_t cr(unsigned field) { return uint64_t{1} << (40 + field); }
+    static constexpr uint64_t kCrAll = uint64_t{0xFF} << 40;
     uint64_t reads = 0, writes = 0;
     bool clock = false;  // reads the time base
     // A stack slot (offset from r1) read or written: locals kept in memory
@@ -39,14 +41,14 @@ struct RegEffects {
     int32_t stack_load = kNone, stack_store = kNone;
 };
 
-// The GPR effects of a non-branch instruction, or false if it can do more
+// The effects on registers of a non-branch instruction, or false if it can do more
 // than read memory or the time base and compute into GPRs, CR and the carry: a
 // store off the stack, anything with other SPRs, FP, cache, sync or traps.
 bool simple_effects(const ppc::Insn& in, RegEffects& e);
 
-// A function's effects when called, if it's pure: only simple
+// A function's effects when called (`reads`: what it may read of the caller's), if it's pure: only simple
 // instructions, branches inside it, returns, and tail calls to pure
-// functions. `insns(start)` gives a function's instructions (empty if none).
+// functions, and nothing on the stack (without a frame of its own that is the caller's). `insns(start)` gives a function's instructions (empty if none).
 using FunctionInsns = std::function<std::vector<std::pair<uint32_t, ppc::Insn>>(uint32_t)>;
 bool pure_function(uint32_t start, const FunctionInsns& insns, RegEffects& e, int depth = 0);
 

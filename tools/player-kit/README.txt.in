@@ -61,6 +61,13 @@ If Windows says "Windows protected your PC": More info, then Run anyway.
 (The download isn't signed.) Or before unpacking, right-click the zip,
 Properties, tick Unblock, OK.
 
+If Windows 11's Smart App Control blocks the launcher or a game: it refuses
+programs nobody has signed, this download and the games it builds among
+them, and has no exception for a single one. It can only be turned off as a
+whole (Windows Security, App & browser control). It protects the whole
+computer, and some versions of Windows can't turn it on again without being
+reset: that is for you to decide.
+
 Needs: Windows 10 or 11, 64-bit, and a graphics driver with Vulkan 1.3
 (any recent NVIDIA, AMD or Intel driver).
 
@@ -119,6 +126,13 @@ If a game says the disc can't be read, kit\qilin-disc.exe verify
 Each game's settings, saves and log (<game>.ini, <game>.log) are kept in
 %LOCALAPPDATA%\qilin\<game>, with the disc you chose for it and its build's
 cache of compiled files (build-cache). No game shares them with another.
+
+The big files can go to another folder or drive: More, Room on the disk,
+"Keep them in another folder..." (D:\Games, say).
+That moves build-cache, now and from then on, into a
+"QilinRecomp files" folder there, copied and checked before the old ones go.
+Your saves and settings stay where they are. The games themselves are built in
+this folder (work), so unpack the download on the drive you want them on.
 
 
 What's in here

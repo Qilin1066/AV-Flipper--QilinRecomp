@@ -734,6 +734,31 @@ int cmd_lift(const Args& a) {
             if (other != start && (g.tails.contains(start) || g.falls_into == start))
                 throw Failure{std::format("can't wrap {:08X}: {:08X} {} it, so it isn't only called", start, other, g.falls_into == start ? "falls into" : "branches to")};
     }
+    // XER[SO] and XER[OV] are set only by the overflow-enable forms and mtxer (LiftInput::xer_sticky_zero);
+    // replaced and dropped code never runs as guest code. (--full-sync: everything as it was, to measure against.)
+    bool xer_sticky_zero = !a.full_sync;
+    // The small data bases (LiftInput::small_data_fixed): __init_registers' values, which the
+    // runtime sets before any lifted code runs and gives every new thread, where no lifted
+    // function, a module's either, writes r2 or r13. The lifted main checks them once, as it starts.
+    const uint32_t r2_value = build ? build->address("_SDA2_BASE_") : 0, r13_value = build ? build->address("_SDA_BASE_") : 0;
+    const uint32_t main_at = build ? build->address("main") : 0;
+    bool small_data_fixed = !a.full_sync && r2_value && r13_value && main_at;
+    for (const auto& [start, f] : cfg.functions()) {
+        if (const PlanRange* r = plan_of(start); r && r->plan != "lift" && r->plan != "wrap") continue;
+        for (const uint32_t at : f.insns) {
+            const ppc::Insn in = cfg.insn(at);
+            if (!xer_sticky_zero || !(((ppc::spec(in.op).flags & ppc::kOe) && in.oe()) || (in.op == ppc::Op::mtspr && in.spr() == 1))) continue;
+            std::println(stderr, "qilin: {:08X} may set XER[SO]: compares read it", at);
+            xer_sticky_zero = false;
+        }
+        if (!small_data_fixed) continue;
+        const auto it = summaries.find(start);
+        const uint32_t writes = it != summaries.end() ? it->second.assigned : summarize(lift_input(cfg, f)).assigned;
+        if (writes & (1u << 2 | 1u << 13)) {
+            std::println(stderr, "qilin: {:08X} writes r2 or r13: the small data bases stay registers", start);
+            small_data_fixed = false;
+        }
+    }
     auto flush = [&] {
         if (chunk.empty() && !a.files) return;
         write(std::format("lifted_{:03}.cpp", files++),
@@ -780,6 +805,8 @@ int cmd_lift(const Args& a) {
             LiftInput input = lift_input(cfg, f);
             input.callee_regs = callee_regs;
             input.name = fn_name(start) + "_wrapped";
+            input.xer_sticky_zero = xer_sticky_zero;
+            input.small_data_fixed = small_data_fixed, input.r2_value = r2_value, input.r13_value = r13_value;
             place_input(input, module);
             const Lifted l = lift(input);
             if (!l.ok) throw Failure{std::format("can't wrap {:08X}: {} at {:08X}", start, l.why, l.why_at)};
@@ -806,12 +833,17 @@ int cmd_lift(const Args& a) {
         input.single_leaf_only = a.leaf_single;  // (single mode as it was, to measure against)
         input.paired_vectors = !a.no_ps_vectors;  // (paired singles as two floats each, to measure against)
         input.callee_regs = callee_regs;         // (--full-sync: nothing known, everything goes back and forth)
+        input.xer_sticky_zero = xer_sticky_zero;
+        input.small_data_fixed = small_data_fixed, input.r2_value = r2_value, input.r13_value = r13_value;
         place_input(input, module);
         // A function's code is all in one place: a block shared with another module would carry
         // this one's distances.
         const bool strays = !modules.empty() && std::ranges::any_of(f.insns, [&](uint32_t pc) { return modules.at(pc) != module; });
         const char* native = a.full_sync || input.relocatable ? nullptr : native_memory_helper(dol, build, f);
         if (native) input.native_entry = std::format("    if ({}(c)) return;\n", native);
+        if (small_data_fixed && start == main_at)  // (the lift's small data bases: the runtime's, once, as the game starts)
+            input.native_entry += std::format("    if (c.r[2] != 0x{:08X}u || c.r[13] != 0x{:08X}u) [[unlikely]] c.hooks->trap(c, 0x{:08X}u, \"r2 or r13 isn't the small data base the program was lifted with\");\n",
+                                              r2_value, r13_value, start);
         const Lifted l = strays ? Lifted{false, {}, "code of another module", start} : lift(input);
         if (l.ok) {
             chunk += l.code + "\n";

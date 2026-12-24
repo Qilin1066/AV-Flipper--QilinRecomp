@@ -23,12 +23,16 @@ with tempfile.TemporaryDirectory() as tmp:
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/BuildRoom.java'),
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/ObjectCache.java'),
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/Phrases.java'),
+                    str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/SaveArchive.java'),
+                    str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/VulkanSupport.java'),
                     str(root/'tools/tests/android/TouchLayoutTest.java'),
                     str(root/'tools/tests/android/GameListTest.java'),
                     str(root/'tools/tests/android/ImportCopyTest.java'),
                     str(root/'tools/tests/android/BuildRoomTest.java'),
                     str(root/'tools/tests/android/ObjectCacheTest.java'),
                     str(root/'tools/tests/android/PhrasesTest.java'),
+                    str(root/'tools/tests/android/SaveArchiveTest.java'),
+                    str(root/'tools/tests/android/VulkanSupportTest.java'),
                     str(root/'tools/tests/android/DiscCheckTest.java')],check=True)
     subprocess.run([a.java,'-cp',tmp,'io.github.qilin1066.avf.TouchLayoutTest'],check=True)
     # (And the other launcher logic with no Android classes: the games' descriptions, the disc check's message.)
@@ -38,5 +42,7 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run([a.java,'-cp',tmp,'io.github.qilin1066.avf.BuildRoomTest'],check=True)
     subprocess.run([a.java,'-cp',tmp,'io.github.qilin1066.avf.ObjectCacheTest'],check=True)
     subprocess.run([a.java,'-cp',tmp,'io.github.qilin1066.avf.PhrasesTest'],check=True)
+    subprocess.run([a.java,'-cp',tmp,'io.github.qilin1066.avf.SaveArchiveTest'],check=True)
+    subprocess.run([a.java,'-cp',tmp,'io.github.qilin1066.avf.VulkanSupportTest'],check=True)
     # The app's words in five languages: each there, its places the same.
     subprocess.run([sys.executable,str(root/'tools/tests/android_words_test.py')],check=True)

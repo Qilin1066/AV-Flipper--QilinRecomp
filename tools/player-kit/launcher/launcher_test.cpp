@@ -3,6 +3,7 @@
 // Apple's tools (ios_text.hpp). No network, no game data.
 //
 //   qilin_launcher_test json | version | kit | ios | words
+//   qilin_launcher_test sheet <disc_sheet_vectors.txt>   the shared track sheet cases
 #include <cmath>
 #include <clocale>
 #include <cstdio>
@@ -15,8 +16,11 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "desktop_text.hpp"
+#include "download_tries.hpp"
+#include "disc_sheet.hpp"
 #include "hash.hpp"
 #include "ios_text.hpp"
 #include "json.hpp"
@@ -37,6 +41,11 @@ void check(bool ok, const char* what, int line) {
     ++failures;
 }
 #define CHECK(x) check((x), #x, __LINE__)
+
+// A .cue's FILE line made a whole sheet: one data track in that file.
+std::string one_track(std::string_view file_line) {
+    return std::string(file_line) + "  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n";
+}
 
 #include "cross_repo_regressions.inc"
 
@@ -218,12 +227,25 @@ void test_kit() {
     CHECK(path_from_text("  \"C:\\Games\\a b.iso\"\r\n") == "C:\\Games\\a b.iso");
     CHECK(path_from_text("file:///home/x/My%20Disc.iso\nfile:///home/x/other") == "/home/x/My Disc.iso");
     CHECK(path_from_text("file:///C:/Games/50%25.iso") == "C:/Games/50%.iso" && path_from_text("file://localhost/a") == "/a");
+    CHECK(path_from_text("file://nas/My%20Games/a.iso") == "//nas/My Games/a.iso" && path_from_text("file://C:/a.iso") == "C:/a.iso");
     CHECK(path_from_text("~/disc", "/home/x") == "/home/x/disc" && path_from_text("~/disc") == "~/disc" && path_from_text("a%20b") == "a%20b");
     CHECK(path_from_text("file:///a%00b").empty() && path_from_text("\"").size() == 1 && path_from_text(" ").empty());
     CHECK(time_left_text(20) == "less than a minute left" && time_left_text(61) == "about 1 minute left" && time_left_text(3600) == "about 1 hour left");
     CHECK(time_left_text(5400) == "about 1 hour 30 minutes left" && time_left_text(-1).empty());
     // Half of the source in 100 compiler seconds on 4 cores after 30 s: 50 s in all.
     CHECK(compile_time_left(50, 100, 100, 4, 30) == 20.0 && compile_time_left(50, 100, 100, 4, 80) == 0.0 && !compile_time_left(0, 100, 0, 4, 9));
+    // A download whose connection breaks: on while more arrives, five minutes without any, two tries for one that never began.
+    {
+        constexpr std::int64_t kLong = DownloadTries::kPatience;
+        DownloadTries offline;
+        CHECK(offline.again(0, 0) && offline.again(0, 100) && !offline.again(0, 200));
+        DownloadTries broken;
+        CHECK(broken.again(500, 1000) == 2000 && broken.again(500, 3000) == 4000 && broken.again(500, 60'000) == 8000);
+        CHECK(broken.again(500, 90'000) == 15000 && broken.again(500, 999 + kLong) == 15000);
+        CHECK(broken.again(501, 1000 + kLong) == 2000);               // one more byte: five minutes anew
+        CHECK(broken.again(100, 2000 + kLong) == 4000);               // begun again from the start: not more than ever
+        CHECK(!broken.again(400, 1000 + 2 * kLong));
+    }
     CHECK(duration_text(0) == "1 second" && duration_text(89) == "89 seconds" && duration_text(372) == "6 minutes" && duration_text(3900) == "1 hour 5 minutes");
     // The game's options as switches, and the line they make.
     {
@@ -248,6 +270,10 @@ void test_kit() {
         CHECK(backups.size() == 2 && backups[0].number == 1 && backups[0].when == "2026-12-22 14:25" && backups[1].number == 3);
     }
     CHECK(exit_advice(1).empty() && exit_advice(0xC000001Dul).find("from scratch") != std::string::npos && exit_advice(128 + 4) == exit_advice(0xC000001Dul));
+    // What Windows refuses to start: its own message is kept for the rest, and only these two get advice.
+    CHECK(start_refusal(2).empty() && start_refusal(5).empty() && start_refusal(4551) == kRefusedByPolicy && start_refusal(225) == kRefusedByAntivirus);
+    CHECK(start_advice("can't start a.exe: " + std::string(start_refusal(4551))).find("Windows Security") != std::string::npos);
+    CHECK(start_advice("can't start a.exe: Access is denied").empty());
     CHECK(!split_command(std::string("tool\0argument", 13)));
     CHECK(split_command("tool\r\nargument\nnext").value_or(std::vector<std::string>{}) == std::vector<std::string>({"tool", "argument", "next"}));
     CHECK(!expand_placeholders("{value}", [](std::string_view) { return std::optional<std::string>(std::string("x\0y", 3)); }));
@@ -376,6 +402,10 @@ void test_kit() {
     CHECK(translocated_app("/private/var/folders/x/T/AppTranslocation/1-2/d/Toy.app") && !translocated_app("/Applications/Toy.app"));
     CHECK(app_on_disk_image("/Volumes/Toy/Toy.app") && !app_on_disk_image("/Applications/Toy.app"));
     CHECK(steam_libraries("/home/p/.local/share/Steam/ubuntu12_32/steam-runtime/lib:/usr/lib") && !steam_libraries("/nix/store/x/lib") && !steam_libraries(""));
+    CHECK(loader_variable("LD_LIBRARY_PATH=/app/lib") && loader_variable("LD_PRELOAD=") && !loader_variable("LD_LIBRARY_PATHS=x") &&
+          !loader_variable("SYSTEM_LD_LIBRARY_PATH=/x") && !loader_variable("PATH=/usr/bin:LD_PRELOAD=x"));
+    CHECK(zig_cache_folder("/told", "/xdg", "/home/p") == "/told" && zig_cache_folder("", "/xdg", "/home/p") == "/xdg/zig" &&
+          zig_cache_folder("", "", "/home/p") == "/home/p/.cache/zig" && zig_cache_folder("", "", "").empty());
     // game.txt's repo (update.cpp): owner/name only, nothing that changes the address.
     CHECK(github_repo("Qilin1066/ToyCommander--QilinRecomp"));
     CHECK(github_repo("a/b.c_d-e"));
@@ -461,6 +491,51 @@ void test_ios() {
         const Device& away = (*list)[3];
         CHECK(away.name == "Away iPad" && !away.reachable() && !away.ready());
     }
+    // The choice: what is wanted, in that order, if it's listed; else the first device, or the only team.
+    if (list) {
+        const std::string phone = (*list)[2].identifier, first = (*list)[0].identifier;
+        CHECK(choose_device(*list, {"", phone, first}) == phone && choose_device(*list, {"gone", ""}) == first && choose_device({}, {phone}).empty());
+        Team one, two;
+        one.id = "ONE1234567", two.id = "TWO1234567";
+        CHECK(choose_team({one, two}, {"", "TWO1234567"}) == "TWO1234567" && choose_team({one, two}, {"", "gone"}).empty());
+        CHECK(choose_team({one}, {"gone"}) == "ONE1234567" && choose_team({}, {"ONE1234567"}).empty());
+    }
+    // A path among a tool's warnings.
+    CHECK(printed_path("/Applications/Xcode.app/SDKs/iPhoneOS.sdk\n") == "/Applications/Xcode.app/SDKs/iPhoneOS.sdk");
+    CHECK(printed_path("objc[71]: Class A is implemented in both /usr/lib/a and /usr/lib/b.\n/Applications/My Xcode.app/iPhoneOS.sdk\r\n\n") ==
+          "/Applications/My Xcode.app/iPhoneOS.sdk");
+    CHECK(printed_path("xcrun: error: SDK \"iphoneos\" cannot be located\n").empty() && printed_path("").empty());
+    // What a failure says (assumed messages, as xcodebuild and devicectl are known to print them).
+    {
+        const auto built = [](std::string_view text) { return build_failure(text, "TEAM123456", "Player's iPad"); };
+        CHECK(built("xcodebuild: error: Unable to find a destination matching the provided destination specifier:\n\t{ id:0000 }").starts_with("Xcode can't reach Player's iPad"));
+        CHECK(built("error: Timed out waiting for all destinations matching the provided destination specifier").starts_with("Xcode can't reach"));
+        CHECK(built("Unable to find a destination\n{ name:Any iOS Device, error:iOS 18.2 is not installed. To use with Xcode").find("Components") != std::string::npos);
+        CHECK(built("error: PLA Update available: agree to the latest Program License Agreement").find("developer.apple.com") != std::string::npos);
+        CHECK(built("You have not agreed to the Xcode license agreements.").starts_with("Xcode's licence"));
+        CHECK(built("cp LICENSE.txt\nld: symbol not found") .starts_with("Building the iPad app failed. Try again"));
+        CHECK(built("Warning: unable to build chain to self-signed root\nQilinGame.app: errSecInternalComponent").find("Always Allow") != std::string::npos);
+        CHECK(built("ld: write() failed, No space left on device").starts_with("This Mac's disk is full"));
+        CHECK(install_failure("NSPOSIXErrorDomain error 28 - No space left on device", "iPad").starts_with("iPad hasn't enough free space"));
+        CHECK(install_failure("something else", "iPad").starts_with("Installing on iPad failed. Unplug it"));
+        // Apple's words for it on its forums (threads 652164, 133408), said when the app is installed.
+        CHECK(install_failure("The maximum number of apps for free development profiles has been reached.", "iPad").starts_with("Apple's limit for free Apple IDs"));
+        CHECK(identifier_taken("error: Failed Registering Bundle Identifier: The app identifier \"io.github.x\" cannot be registered to your development team "
+                               "because it is not available. Change your bundle identifier to a unique string to try again."));
+        CHECK(!identifier_taken("error: Failed Registering Bundle Identifier: Access forbidden"));
+    }
+    // The oldest iOS the kit is built for (docs/platforms.md's flags), and a device older than that.
+    {
+        CHECK(oldest_ios("-target arm64-apple-ios16.0 -O2") == 16 && oldest_ios("-target arm64-apple-ios17") == 17 && oldest_ios("-O2 -arch arm64") == 0);
+        Device old;
+        old.os_version = "15.8.3";
+        CHECK(old.too_old(16) && !old.too_old(15) && !old.too_old(0));
+        old.os_version = "16.0";
+        CHECK(!old.too_old(16));
+        old.os_version.clear();
+        CHECK(!old.too_old(16));
+    }
+    CHECK(date_text(2026, 11, 5, 6, 14, 3) == "Saturday 5 December 2026 at 14:03" && date_text(2026, 12, 5, 6, 0, 0) == "an unknown date");
     // An iPhone on iOS 15 has no Developer Mode to turn on.
     {
         Device old;
@@ -672,12 +747,14 @@ void test_ios() {
     const char* cue =
         "FILE \"Toy Commander (USA) (Track 01).bin\" BINARY\r\n  TRACK 01 MODE1/2352\r\n    INDEX 01 00:00:00\r\n"
         "FILE \"Toy Commander (USA) (Track 02).bin\" BINARY\r\n  TRACK 02 AUDIO\r\n    INDEX 00 00:00:00\r\n    INDEX 01 00:02:00\r\n"
-        "REM HIGH-DENSITY AREA\r\nFILE \"Toy Commander (USA) (Track 03).bin\" BINARY\r\n  TRACK 03 MODE1/2352\r\n";
+        "REM HIGH-DENSITY AREA\r\nFILE \"Toy Commander (USA) (Track 03).bin\" BINARY\r\n  TRACK 03 MODE1/2352\r\n    INDEX 01 00:00:00\r\n";
     const auto cue_files = disc_files("Toy Commander (USA).cue", cue);
     CHECK(cue_files && cue_files->size() == 4);
     CHECK(cue_files && cue_files->size() == 4 && (*cue_files)[0] == "Toy Commander (USA).cue" &&
           (*cue_files)[1] == "Toy Commander (USA) (Track 01).bin" && (*cue_files)[3] == "Toy Commander (USA) (Track 03).bin");
-    const auto plain = disc_files("/discs/game.CUE", "file track 01.bin BINARY\nFILE track02.bin BINARY\nFILE track02.bin BINARY\n");
+    const auto plain = disc_files("/discs/game.CUE", "file track 01.bin BINARY\ntrack 01 mode1/2352\nindex 01 00:00:00\n"
+                                                     "FILE track02.bin BINARY\nTRACK 02 AUDIO\nINDEX 01 00:00:00\n"
+                                                     "FILE track02.bin BINARY\nTRACK 03 AUDIO\nINDEX 01 00:01:00\n");
     CHECK(plain && plain->size() == 3 && (*plain)[0] == "game.CUE" && (*plain)[1] == "track 01.bin" && (*plain)[2] == "track02.bin");
     const char* gdi = "3\r\n1 0 4 2352 track01.bin 0\r\n2 756 0 2352 \"track 02.raw\" 0\r\n3 45000 4 2352 track 03.bin 0\r\n";
     const auto gdi_files = disc_files("disc.gdi", gdi);
@@ -694,6 +771,14 @@ void test_ios() {
     CHECK(!disc_files("disc.cue", "FILE track.bin BINARY\nREM malformed" + std::string(1, '\0')));
     CHECK(disc_files("disc.gdi", "1\n1\t0 4 2048 \"track one.bin\" 4294967296\n").has_value());
     CHECK(!disc_files("disc.cue", "REM nothing\n").has_value());
+    // Lines ended by a CR alone (a classic Mac sheet), as by LF or CRLF.
+    {
+        const auto mac_cue = disc_files("disc.cue", "FILE \"a.bin\" BINARY\r  TRACK 01 MODE1/2352\r    INDEX 01 00:00:00\r"
+                                                    "FILE \"b.bin\" BINARY\r  TRACK 02 AUDIO\r    INDEX 01 00:00:00\r");
+        CHECK(mac_cue && mac_cue->size() == 3 && (*mac_cue)[1] == "a.bin" && (*mac_cue)[2] == "b.bin");
+        const auto mac_gdi = disc_files("disc.gdi", "2\r1 0 4 2352 a.bin 0\r2 600 0 2352 b.bin 0\r");
+        CHECK(mac_gdi && mac_gdi->size() == 3 && (*mac_gdi)[2] == "b.bin");
+    }
     // A track name that isn't UTF-8 (a legacy code page's byte): an error, not an exception.
     {
         bool threw = false;
@@ -706,11 +791,14 @@ void test_ios() {
         CHECK(!threw && !legacy.has_value());
     }
     CHECK(!disc_files("disc.cue", "FILE \"track.bin\"BINARY\n").has_value());
-    const auto windows_path = disc_files("disc.cue", "FILE Tracks\\Track One.bin BINARY\n");
+    const auto windows_path = disc_files("disc.cue", one_track("FILE Tracks\\Track One.bin BINARY\n"));
     CHECK(windows_path && *windows_path == (std::vector<std::string>{"disc.cue", "Tracks/Track One.bin"}));
-    CHECK(!disc_files("disc.cue", "FILE \"../elsewhere.bin\" BINARY\n").has_value());
-    CHECK(!disc_files("disc.cue", "FILE \"/etc/passwd\" BINARY\n").has_value());
-    CHECK(!disc_files("disc.cue", "FILE \"C:\\\\x.bin\" BINARY\n").has_value());
+    CHECK(!disc_files("disc.cue", one_track("FILE \"../elsewhere.bin\" BINARY\n")).has_value());
+    CHECK(!disc_files("disc.cue", one_track("FILE \"/etc/passwd\" BINARY\n")).has_value());
+    CHECK(!disc_files("disc.cue", one_track("FILE \"C:\\\\x.bin\" BINARY\n")).has_value());
+    // The same sheet read the local way keeps the folder above (the disc reader finds it there).
+    const auto above = disc_files("disc.cue", one_track("FILE \"../elsewhere.bin\" BINARY\n"), DiscFileMode::local_paths);
+    CHECK(above && above->size() == 2 && (*above)[1] == "../elsewhere.bin");
     const auto chd = disc_files("Toy Racer.chd", "");
     CHECK(chd && chd->size() == 1 && (*chd)[0] == "Toy Racer.chd");
 
@@ -827,6 +915,21 @@ void test_ios() {
         CHECK(back && back->installed == i.installed && back->expires == i.expires && back->short_lived && back->team == i.team &&
               back->device == i.device && back->device_name == i.device_name && back->bundle_id == i.bundle_id && back->app == i.app &&
               back->disc == i.disc && back->without == i.without);
+        // Installed again: the new date counts at once, and what was copied to that app on that device is still known.
+        Install now = i;
+        now.expires = i.expires + 604800;
+        now.disc.clear();
+        Install before = i;
+        before.transfer_fingerprint = "copied";
+        const Install over = installed_over(now, before);
+        CHECK(over.expires == now.expires && over.disc == i.disc && over.transfer_fingerprint == "copied");
+        before.device = "another";
+        CHECK(installed_over(now, before).disc.empty() && installed_over(now, std::nullopt).expires == now.expires);
+        // The disc's own files among those in Documents: a file, a folder's, and what only starts like it.
+        CHECK(copy_still_there(parse_remote_files(R"({"result": [{"name": "Documents/My Disc/default.xbe", "size": 3}]})"), "/Volumes/USB/My Disc/"));
+        CHECK(copy_still_there({{"game.iso", 1}}, "/Volumes/USB/game.iso") && !copy_still_there({}, "/Volumes/USB/game.iso"));
+        CHECK(!copy_still_there({{"qilin/game.iso", 1}, {"game.iso.old", 1}, {"My Disc 2/a", 1}}, "/Volumes/USB/game.iso") &&
+              !copy_still_there({{"My Disc 2/a", 1}}, "/x/My Disc"));
         // A record from before launcher 6 has no `without`.
         CHECK(parse_install("installed=1796000000\nteam=T\n").value_or(Install{}).without.empty());
         CHECK(!parse_install("").has_value());
@@ -837,11 +940,15 @@ void test_ios() {
 // The window's words in other languages: every phrase whole and still in the
 // code, no text of the window without one, and what messages come out as.
 void test_words() {
-    std::string code, window;
-    const auto source = [](const std::filesystem::path& path) {
+    std::string code, window, panel;
+    const auto source = [](const std::filesystem::path& path, bool comments = true) {
         std::ifstream in(path, std::ios::binary);
         std::string text((std::istreambuf_iterator<char>(in)), {});
         std::erase(text, '\r');
+        for (std::size_t at = 0; !comments && (at = text.find("'\"'", at)) != std::string::npos;) text[at + 1] = ' ';  // (no text begins there)
+        for (std::size_t at = 0; !comments && (at = text.find("//", at)) != std::string::npos;)  // (not an address's)
+            if (at == 0 || text[at - 1] == ' ' || text[at - 1] == '\n') text.erase(at, text.find('\n', at) - at);
+            else at += 2;
         for (std::size_t at = 0; (at = text.find('"', at)) != std::string::npos;) {  // literals in pieces put together
             const std::size_t next = text.find_first_not_of(" \n", at + 1);
             const bool pieces = next != std::string::npos && next > at + 1 && text[next] == '"' && text.find('\n', at) < next;
@@ -855,6 +962,7 @@ void test_words() {
         if ((!name.ends_with(".cpp") && !name.ends_with(".hpp")) || name.find("test") != std::string::npos) continue;
         const std::string text = source(entry.path());
         if (name == "main.cpp") window = text;
+        if (name.starts_with("ios_")) panel += source(entry.path(), false);
         code += text;
     }
     CHECK(window.size() > 10000);
@@ -914,7 +1022,7 @@ void test_words() {
     // a text's letters in runs: one by one, MSVC's regex ran out of stack.)
     static const std::regex shown("(?:\\b(?:Button|SmallButton|big_button|same_line_if_fits|Checkbox|SeparatorText|SetTooltip|wrapped|quiet)\\(|"
                                   "\\bcoloured\\(k[A-Za-z]+, |\\bTextColored\\(g_quiet, |\\b(?:state|notice|failure|crash_message|more_notice_|update_message_|scan_notice_) = |[?:] )"
-                                  "\"([^\"\\\\]*(?:\\\\.[^\"\\\\]*)*)\"[),; ]");
+                                  "\"([^\"\\\\\n]*(?:\\\\.[^\"\\\\\n]*)*)\"[),; ]");  // (on one line: a quote taken for an opening one ran on for pages, and out of stack)
     std::size_t texts = 0;
     for (std::sregex_iterator it(window.begin(), window.end(), shown), end; it != end; ++it) {
         const std::string text = (*it)[1].str();
@@ -929,6 +1037,41 @@ void test_words() {
     }
     CHECK(texts > 60);
 
+    // "Play on iPad" puts its messages together from pieces: each sentence of a piece is in some phrase.
+    // (Not what goes to a log, nor what is looked for in a tool's answer.)
+    std::string table;
+    for (const LauncherPhrase& phrase : kLauncherPhrases) {
+        std::string english = with_nouns(phrase.english);
+        for (std::size_t at = next_place(english, 0); at != std::string::npos; at = next_place(english, at)) english.replace(at, 3, "\n");
+        table += english + "\n";
+    }
+    const std::set<std::string_view> not_shown = {"No space left on device", "Extended Virtual Addressing", "Increased Memory Limit",
+                                                  "Increased Debugging Memory Limit", "Apple Development:", "(Personal Team)"};
+    texts = 0;
+    for (std::size_t at = panel.find('"'); at != std::string::npos; at = panel.find('"', at)) {
+        std::size_t end = at + 1;
+        while (end < panel.size() && panel[end] != '"') end += panel[end] == '\\' ? 2 : 1;
+        if (end >= panel.size()) break;
+        const std::string literal = panel.substr(at + 1, end - at - 1);
+        const std::size_t statement = panel.find_last_of(";{}", at);
+        const std::string before = panel.substr(statement + 1, at - statement - 1);
+        at = end + 1;
+        const std::size_t first = literal.find_first_not_of(" (");
+        if (first == std::string::npos || literal[first] < 'A' || literal[first] > 'Z' || literal.find(' ', first + 1) == std::string::npos) continue;
+        if (before.find("log.line(") != std::string::npos || before.ends_with("says(text, ") || before.ends_with("says(found.text, ") || not_shown.contains(literal)) continue;
+        for (std::size_t from = 0; from < literal.size();) {
+            const std::size_t stop = std::min(literal.find(". ", from), literal.size());
+            std::string sentence = literal.substr(from, stop - from);
+            from = stop + 2;
+            if (const std::size_t place = sentence.find("%s"); place != std::string::npos) sentence.resize(place);
+            sentence.erase(0, std::min(sentence.find_first_not_of(' '), sentence.size()));
+            while (sentence.ends_with(' ') || sentence.ends_with('.')) sentence.pop_back();
+            ++texts;
+            if (table.find(sentence) == std::string::npos) std::printf("the iPad's panel, not in launcher_phrases.inc: %s\n", sentence.c_str()), ++failures;
+        }
+    }
+    CHECK(texts > 100);
+
     CHECK(language_of("de") == Language::German && language_of("fr_CA") == Language::French && language_of("es-419") == Language::Spanish);
     CHECK(!language_of("") && !language_of("den") && !language_of("ja") && language_of("en") == Language::English);
     const auto german = [](std::string_view text) { return translate(Language::German, text); };
@@ -939,8 +1082,43 @@ void test_words() {
     // Sentences by themselves, a value in the middle translated too, and what isn't known left as it is.
     CHECK(german("The game stopped with exit code 3. Windows couldn't start it: restart the computer and play again.") ==
           "Das Spiel endete mit Code 3. Windows konnte es nicht starten: den Computer neu starten und noch einmal spielen.");
+    for (const unsigned long error : {4551ul, 225ul}) {  // refused by Windows: no sentence of it left in English
+        const std::string why = "can't start Game.exe: " + std::string(start_refusal(error));
+        const std::string said = german("The game didn't start: " + why + "." + start_advice(why));
+        CHECK(said.starts_with("Das Spiel ist nicht gestartet: Game.exe l") && said.find("this computer") == std::string::npos &&
+              said.find("Windows Security") == std::string::npos && said.find("found") == std::string::npos);
+    }
     CHECK(german("Something nobody has translated. The update was stopped.") == "Something nobody has translated. Das Update wurde angehalten.");
     CHECK(german("A {0} in a name") == "A {0} in a name");
+    // Apple's tools on a Mac, whose screen this test's own computer mostly doesn't have: every sentence.
+    CHECK(german("Building the game needs Apple's command line tools: Apple's compiler, free from Apple (its licence doesn't let it come with this download). "
+                 "This Mac doesn't have them yet. Install them with Apple's installer below (a few minutes), then click Check again.").starts_with("Zum Erstellen des Spiels"));
+    CHECK(german("Apple's compiler (/usr/bin/clang++) doesn't start (exit code 1). Installing Apple's command line tools again usually mends that; then click Check again.")
+              .find("startet nicht (") != std::string::npos);
+    // "Play on iPad", which only a Mac shows: messages as they are put together, no sentence of them left in English.
+    {
+        using namespace qilin::launcher::ios;
+        const std::string details = " The details are in work/ios/build.log (Show build.log opens it).", ipad = "Player's iPad";
+        std::vector<std::string> said;
+        for (const char* text : {"No space left on device", "Unable to find a destination", "Unable to find a destination: iOS 18.2 is not installed", "maximum App ID limit",
+                                 "register the device", "Program License Agreement", "No Account for Team", "Xcode license", "errSecInternalComponent", "else"})
+            said.push_back(build_failure(text, "TEAM123456", ipad) + details);
+        for (const char* text : {"maximum number of apps", "Developer Mode", "locked", "not paired", "storage", "disconnected", "else"})
+            said.push_back(install_failure(text, ipad) + details);
+        said.push_back("The game is installed on " + ipad + ". But the disc wasn't seen on it (deleting the app deletes that too), and isn't at /Volumes/USB/game.iso any more "
+                       "to be copied. If the game asks for it, connect its drive or choose it again, then install once more.");
+        said.push_back("Copying the disc: game.iso (1 of 2, 1.0 GB of 2.0 GB)");
+        said.push_back(ipad + " (iPad Air (5th generation), iPadOS 18.1, over Wi-Fi)");
+        for (const std::string& text : said)
+            for (const Language language : {Language::German, Language::French, Language::Spanish, Language::Italian}) {
+                const std::string other = translate(language, text);
+                for (const char* word : {" the ", " then ", " again", " is ", " it ", " of ", " over ", "Show "})
+                    if (other.find(word) != std::string::npos) std::printf("still English (%s): %s\n", word, other.c_str()), ++failures;
+            }
+        CHECK(german("Works on " + ipad + " until " + date_text(2026, 11, 5, 6, 14, 3) + " (a free Apple ID's apps work for 7 days; then reinstall it: your saves stay).")
+                  .starts_with("L\xC3\xA4uft auf Player's iPad bis Samstag, 5. Dezember 2026 um 14:03 Uhr (Apps"));
+        CHECK(german("[to do] Your iPad (or iPhone)") == "[noch zu tun] Dein iPad (oder iPhone)");
+    }
     CHECK(german("Choose your ROM set") == "Choose your ROM set");  // (another project's word: English, not half of each)
     CHECK(translate(Language::French, "Building the game from your disc. This happens once (and after an update): a few minutes, up to 15 on a slower computer.")
               .find("quelques minutes") != std::string::npos);
@@ -951,6 +1129,14 @@ void test_words() {
           "Europa von Grabbed by the Ghoulies (MS-083).");
     CHECK(german("Can't open this Xbox disc image: bundles/a.bdl (sector 5, 9 bytes) is outside the image. The image is damaged or cut short: make a new "
                  "copy of your disc.").find("The ") == std::string::npos);
+    for (const char* text : {"game.iso can't be read to its end (can't read E:\\game.iso). If its drive was taken out, connect it again; else copy the image to this "
+                             "computer's own drive. Then choose it again. If the copy fails too, make the image again from your disc.",
+                             "What comes out of game.iso couldn't all be written to D:: the drive is full, or was taken out. It needs about 4.7 GB free there: "
+                             "make room and choose the image again.",
+                             "Can't read the whole disc (can't open E:\\a.bdl). If its drive was taken out, connect it again and try again; else choose your disc again."}) {
+        const std::string said = german(text);
+        CHECK(said.find("drive") == std::string::npos && said.find("can't") == std::string::npos && said.find("again") == std::string::npos);
+    }
     CHECK(german("Extracting my.iso and building the game needs about 5.0 GB free on C:. Make room and choose it again.").find("Extracting") == std::string::npos);
 }
 
@@ -982,6 +1168,96 @@ void test_read_aloud() {
     CHECK(said.size() == 1 && !said[0].now && said[0].text.starts_with("20%"));
 }
 
+// ---- The shared track sheet cases (disc_sheet_vectors.txt; the Android app's test reads them too) ----
+
+// A case's field as bytes: \n \r \t \\ and \xHH.
+std::string unescape(std::string_view text) {
+    std::string out;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] != '\\' || i + 1 == text.size()) {
+            out += text[i];
+            continue;
+        }
+        const char e = text[++i];
+        if (e == 'n') out += '\n';
+        else if (e == 'r') out += '\r';
+        else if (e == 't') out += '\t';
+        else if (e == 'x' && i + 2 < text.size()) {
+            const auto hex = [](char c) { return c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10; };
+            out += static_cast<char>(hex(text[i + 1]) * 16 + hex(text[i + 2]));
+            i += 2;
+        } else {
+            out += e;
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> split(std::string_view text, char separator) {
+    std::vector<std::string> out;
+    for (std::size_t start = 0;;) {
+        const std::size_t end = text.find(separator, start);
+        out.emplace_back(text.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start));
+        if (end == std::string_view::npos) return out;
+        start = end + 1;
+    }
+}
+
+// "!" for a refusal, else the files (and before them "<tracks>:" for the parse), joined by '|'.
+std::string shown(const std::vector<std::string>& files) {
+    std::string out;
+    for (const std::string& f : files) out += (out.empty() ? "" : "|") + f;
+    return out;
+}
+
+std::string expected_files(std::string_view field) {
+    std::vector<std::string> files;
+    for (const std::string& f : split(field, '|')) files.push_back(unescape(f));
+    return shown(files);
+}
+
+void test_sheet(const char* vectors) {
+    std::ifstream in(vectors ? vectors : "", std::ios::binary);
+    CHECK(in.good());
+    std::string line;
+    int cases = 0;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        const auto fields = split(line, '\t');
+        if (fields.size() != 5 || (fields[0] != "cue" && fields[0] != "gdi")) {
+            std::printf("FAILED: a malformed case: %s\n", line.c_str());
+            ++failures;
+            continue;
+        }
+        ++cases;
+        const bool gdi = fields[0] == "gdi";
+        const std::string sheet = unescape(fields[3]);
+        const auto parsed = qilin::disc_sheet::parse(sheet, gdi ? qilin::disc_sheet::Kind::gdi : qilin::disc_sheet::Kind::cue);
+        const std::string got_parse = parsed ? std::to_string(parsed->tracks.size()) + ":" + shown(parsed->files) : "!";
+        std::string want_parse = fields[1];
+        if (want_parse != "!") {
+            const auto colon = want_parse.find(':');
+            want_parse = want_parse.substr(0, colon + 1) + expected_files(std::string_view(want_parse).substr(colon + 1));
+        }
+        if (got_parse != want_parse) {
+            std::printf("FAILED: %s (%s): read as %s%s%s\n", fields[4].c_str(), fields[0].c_str(), got_parse.c_str(),
+                        parsed ? "" : ", ", parsed ? "" : parsed.error().c_str());
+            ++failures;
+        }
+        const auto copied = disc_files(gdi ? "disc.gdi" : "disc.cue", sheet);
+        std::string got_copy = "!";
+        if (copied) got_copy = shown(std::vector<std::string>(copied->begin() + 1, copied->end()));
+        const std::string want_copy = fields[2] == "!" ? "!" : fields[2] == "=" && parsed ? shown(parsed->files) : expected_files(fields[2]);
+        if (got_copy != want_copy) {
+            std::printf("FAILED: %s (%s): copied as %s%s%s\n", fields[4].c_str(), fields[0].c_str(), got_copy.c_str(),
+                        copied ? "" : ", ", copied ? "" : copied.error().c_str());
+            ++failures;
+        }
+    }
+    CHECK(cases >= 50);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -991,6 +1267,7 @@ int main(int argc, char** argv) {
     if (which.empty() || which == "kit") test_kit();
     if (which.empty() || which == "ios") test_ios();
     if (which.empty() || which == "words") test_words(), test_read_aloud();
+    if (which == "sheet") test_sheet(argc > 2 ? argv[2] : nullptr);
     if (failures) {
         std::printf("%d failed\n", failures);
         return 1;

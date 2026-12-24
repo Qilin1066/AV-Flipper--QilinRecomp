@@ -227,7 +227,7 @@ void apply_gain(RampedGain& gain, BYTE* data, UINT32 frames, unsigned channels, 
 // a thread at its normal priority still plays, only with less margin).
 struct Mmcss {
     HANDLE task = nullptr;
-    HMODULE avrt = LoadLibraryW(L"avrt.dll");
+    HMODULE avrt = LoadLibraryExW(L"avrt.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)  /* never one beside the game */;
     Mmcss() {
         using Set = HANDLE(WINAPI*)(LPCWSTR, LPDWORD);
         if (!avrt) return;

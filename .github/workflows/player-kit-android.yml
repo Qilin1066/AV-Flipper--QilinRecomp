@@ -66,7 +66,7 @@ jobs:
           echo "ASSET=$asset" >> "$GITHUB_ENV"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           sh tools/player-kit/licences.sh "$PWD" build-android android-licenses
-          curl -fL https://raw.githubusercontent.com/gradle/gradle/v8.12.0/LICENSE -o android-licenses/Gradle-LICENSE.txt
+          curl -sSfL --retry 3 --retry-all-errors https://raw.githubusercontent.com/gradle/gradle/v8.12.0/LICENSE -o android-licenses/Gradle-LICENSE.txt
           (. tools/player-kit/games.sh; write_game_txt android-games "" android-ndk)
           python3 tools/player-kit/package-android.py build-android --sdl build-android/_deps/sdl3-src \
             --games android-games --licenses android-licenses --output "$asset"
@@ -82,8 +82,13 @@ jobs:
           mkdir "$kit/generated"
           cp tools/player-kit/link_check.cpp flipper/src/dsp_no_ucode.cpp "$kit/generated/"
           chmod +x "$kit/gradlew"
-          (cd "$kit" && ./gradlew --no-daemon --max-workers 2 -PqilinJobs=2 -PqilinGame=supermonkeyball \
-            "-PqilinTitle=Super Monkey Ball (in development)" assembleRelease)
+          # (Three times, a minute apart: Maven Central refuses a runner now and then.)
+          for try in 1 2 3; do
+            (cd "$kit" && ./gradlew --no-daemon --max-workers 2 -PqilinJobs=2 -PqilinGame=supermonkeyball \
+              "-PqilinTitle=Super Monkey Ball (in development)" assembleRelease) && break
+            [ "$try" -lt 3 ] || exit 1
+            sleep 60
+          done
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$kit/app/build/outputs/apk/release/app-release.apk"
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$kit/app/build/outputs/apk/release/app-release.apk"
       - uses: actions/upload-artifact@v4

@@ -27,6 +27,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -35,6 +36,7 @@
 #include <string_view>
 #include <system_error>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "background.hpp"
@@ -66,12 +68,14 @@
 #include "profile.hpp"
 #include "settings.hpp"
 #include "save_history.hpp"
+#include "sleep_watch.hpp"
 #include "build.hpp"
 #include "qilin/host/paths.hpp"
 #include "qilin/path.hpp"
 #include "qilin/rt/file.hpp"
 #include "qilin/rt/options.hpp"
 #include "qilin/rt/report.hpp"
+#include "qilin/rt/thread.hpp"
 #include "renderer.hpp"
 #include "recorder.hpp"
 #include "texture.hpp"
@@ -82,7 +86,9 @@
 #include "qilin/host/pad.hpp"
 #include "qilin/host/wheel_force.hpp"
 #include <SDL3/SDL_hints.h>
+#include <SDL3/SDL_cpuinfo.h>
 #include <SDL3/SDL_messagebox.h>
+#include <SDL3/SDL_power.h>
 #include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_video.h>
 #include "threads.hpp"
@@ -118,6 +124,10 @@
 #include <windows.h>
 #include <timeapi.h>
 #endif
+#if !defined(_WIN32) && !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
+#include <signal.h>
+#include <unistd.h>
+#endif
 
 #ifndef AVF_VERSION  // (CMake's project version)
 #define AVF_VERSION "?"
@@ -136,6 +146,39 @@ extern const unsigned kWrappedCount;
 }  // namespace qilin::gen
 
 namespace {
+// The host asking the program to end other than at the window's close button: Ctrl+C, Ctrl+Break, the
+// console window closed, the session ending (Windows), or SIGINT, SIGTERM or SIGHUP where SDL doesn't
+// turn them into its quit event. They ended the process on the spot: a save under way and the
+// pipelines made were lost, a pad was left rumbling. Counted here, and taken by the main loop as the
+// window's close is. `g_host_quit_soon`: the system ends the process itself in about 5 s.
+std::atomic<int> g_host_quit{0};
+std::atomic<bool> g_host_quit_soon{false};
+static_assert(std::atomic<int>::is_always_lock_free);  // (a signal handler's)
+#if defined(_WIN32)
+BOOL WINAPI on_console_event(DWORD event) {
+    if (event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT) {
+        g_host_quit.fetch_add(1);
+        return TRUE;  // (handled: the main loop ends the program)
+    }
+    g_host_quit_soon.store(true);
+    g_host_quit.fetch_add(1);
+    // Windows ends the process as soon as this returns: wait for the main loop to end it (it doesn't
+    // return from that), within the 5 s the system gives.
+    Sleep(4800);
+    return TRUE;
+}
+#elif !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
+void on_quit_signal(int) {
+    if (g_host_quit.fetch_add(1) >= 2) _exit(130);  // a third: the main loop isn't answering
+}
+void catch_quit_signal(int number) {
+    struct sigaction action {};
+    action.sa_handler = on_quit_signal;
+    sigemptyset(&action.sa_mask);
+    sigaction(number, &action, nullptr);
+}
+#endif
+
 bool g_display_locked = false;  // the retraces run at the display's refresh (or a whole fraction of it)
 
 // Vblank steering (Beat the Beat's, Windows): with the retraces locked to the
@@ -246,7 +289,8 @@ static void main_doing(const char* what) { g_main_doing.store(what, std::memory_
 // loop (input, drawing, presenting) stops for 5 s, and when each goes again.
 // It changes nothing: the log is for working out what happened.
 static void start_watchdog() {
-    std::thread([] {
+    std::thread watch;
+    if (!qilin::rt::try_thread(watch, [] {
         namespace rt = qilin::rt;
         avf::set_this_thread_priority(avf::Priority::background);
         rt::set_thread_role("the watchdog");
@@ -276,13 +320,25 @@ static void start_watchdog() {
                         g_main_doing.load(std::memory_order_relaxed));
             }
         }
-    }).detach();
+    })) return;  // (the game does without it)
+    watch.detach();
 }
 
 // Pictures presented (the game's frames, and those between them), for the readout.
 static std::atomic<uint64_t> g_pictures_shown{0};
+// The file a start leaves in the data folder until the game's first picture (<exe>.starting). The start
+// after one that never got there leaves other programs' Vulkan overlays out. Empty: none left.
+static std::filesystem::path g_starting_file;
+static void start_over() {  // the first picture, or an end that has nothing to do with drawing
+    if (g_starting_file.empty()) return;
+    std::error_code ec;
+    std::filesystem::remove(std::exchange(g_starting_file, {}), ec);
+}
 static void picture_presented() {
-    if (g_pictures_shown.fetch_add(1, std::memory_order_relaxed) == 0) qilin::rt::log("first game picture presented");
+    if (g_pictures_shown.fetch_add(1, std::memory_order_relaxed) == 0) {
+        qilin::rt::log("first game picture presented");
+        start_over();
+    }
 }
 
 // The F3 readout's details (each second) and the timing log (each 5 s).
@@ -544,6 +600,7 @@ int main(int argc, char** argv) {
     rt::set_thread_role("the main thread (the window, drawing, presenting)");
     // The host layer's fatal errors (Vulkan, SDL, the sound device) go through rt::fatal: into the log too.
     qilin::host::set_fatal_handler([](const char* message) { rt::fatal(nullptr, "%s", message); });
+    qilin::host::set_log_handler([](const char* line) { rt::log("%s", line); });
 #if defined(QILIN_IOS)
     // stderr is the log already (ios::start: <exe>.log in the data folder).
     static const std::string ios_log = qilin::utf8_path(g_ios_log);
@@ -599,6 +656,7 @@ int main(int argc, char** argv) {
     }
     if (bench_dff) {  // then out at once: the GPU thread is waiting, and exit's destructors would wait for it
         const int code = avf::bench_recording(bench_dff, bench_times);
+        qilin::rt::flush_log();
         std::fflush(nullptr);
         std::_Exit(code);
     }
@@ -645,6 +703,7 @@ int main(int argc, char** argv) {
         const std::vector<uint8_t> px = display.read_back();
         if (!rt::write_ppm(qilin::native_path(render_out), px, kReadW, kReadH, shown_w, shown_h))
             rt::fatal(nullptr, "--render-dff: %s can't be written", render_out);
+        qilin::rt::flush_log();
         std::fflush(nullptr);
         std::_Exit(0);
     }
@@ -661,13 +720,63 @@ int main(int argc, char** argv) {
     const std::filesystem::path data = qilin::host::user_folder();
     std::vector<std::string> settings_problems = std::move(start_notes);  // (the settings file's lines that didn't read: said on screen once the menu is there)
     avf::Settings settings = avf::load_settings(data, &settings_problems);
+    std::unique_ptr<qilin::host::Display> display;
     if (!headless) avf::choose_menu_language(settings.menu_language);
+    {
+        int percent = -1;
+        const SDL_PowerState power = SDL_GetPowerInfo(nullptr, &percent);
+        rt::log("computer: %s, %d threads, %d MB of memory%s", rt::platform(), SDL_GetNumLogicalCPUCores(), SDL_GetSystemRAM(),
+                power == SDL_POWERSTATE_ON_BATTERY ? ", on battery" : "");
+        avf::log_settings(settings);
+    }
+    // A start that never shows the game's first picture leaves <exe>.starting in the data folder. The
+    // start after one leaves other programs' Vulkan overlays out of the game, as QILIN_VULKAN_LAYERS=off
+    // always does (=on: never): an implicit layer that misbehaves (an overlay, a recorder) can stop the
+    // game as it starts, or keep its window black, with nothing said.
+    std::string layers_note;
+    if (!headless && !offscreen) {
+        const char* asked = std::getenv("QILIN_VULKAN_LAYERS");
+        if (asked && std::strcmp(asked, "on") != 0 && std::strcmp(asked, "off") != 0) rt::fatal(nullptr, "QILIN_VULKAN_LAYERS is on or off, not \"%s\"", asked);
+        const std::filesystem::path mark = data / (exe + ".starting");
+        std::error_code ec;
+        if (asked && std::strcmp(asked, "off") == 0) {
+            qilin::host::Gpu::leave_out_overlays();
+            layers_note = "QILIN_VULKAN_LAYERS=off";
+        } else if (!asked && std::filesystem::exists(mark, ec)) {
+            qilin::host::Gpu::leave_out_overlays();
+            layers_note = "the last start didn't get as far as the game's first picture";
+            settings_problems.push_back("The last start didn't get as far as the game's first picture, so this one leaves other programs' overlays "
+                                        "(Steam's, OBS's, RivaTuner's...) out of the game. If this start works, one of those was the cause.");
+        }
+        if (std::FILE* f = qilin::rt::open_file(mark, "w")) {
+            std::fputs("The game started and hasn't shown its first picture yet (or it never did: then the next start leaves other programs' "
+                       "Vulkan overlays out of the game). It deletes this file at its first picture.\n", f);
+            std::fclose(f);
+            g_starting_file = mark;
+        }
+#if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)  // (these show every end already)
+        // A crash, or a fatal error once the game runs, in a box of the system's where nobody would see it otherwise.
+        rt::tell_stops(avf::game().title, avf::text::say("The game had to stop. What was saved before is safe. The log in the data folder has the "
+                                                         "details; please send it with a report.").c_str());
+#endif
+    }
+    // For a report of a start that goes wrong: the GPU's driver, and what layers Vulkan loads with the game.
+    const auto log_driver = [&] {
+        const qilin::host::Gpu& gpu = display->gpu();
+        rt::log("graphics driver: %s", gpu.driver.c_str());
+        std::string offered;
+        for (const std::string& layer : gpu.layers) offered += (offered.empty() ? "" : "; ") + layer;
+        rt::log("Vulkan layers the loader offers (another program's implicit ones load into the game unasked): %s", offered.empty() ? "none" : offered.c_str());
+        for (const char* variable : {"VK_INSTANCE_LAYERS", "VK_LOADER_LAYERS_ENABLE", "VK_LOADER_LAYERS_DISABLE"})
+            if (const char* value = std::getenv(variable); value && *value) rt::log("Vulkan: %s=%s", variable, value);
+        if (qilin::host::Gpu::overlays_left_out())
+            rt::log("Vulkan: other programs' overlay layers (Steam's, OBS's, RivaTuner's...) are left out of this run: %s", layers_note.c_str());
+    };
     avf::enhance::set_draw_distance(settings.draw_distance);
     // What the system's sound mixer and the like call the game (before SDL starts its video or sound).
     SDL_SetHint(SDL_HINT_APP_NAME, avf::game().window_title);
     // The picture's shape (enhance.hpp: the cameras' aspect widened); 4:3 by default.
     float aspect = 4.0f / 3.0f;
-    std::unique_ptr<qilin::host::Display> display;
     std::unique_ptr<avf::Renderer> renderer;
     std::unique_ptr<avf::Menu> menu;
     constexpr int kOffscreenW = 1280, kOffscreenH = 960;
@@ -680,11 +789,15 @@ int main(int argc, char** argv) {
         o.headless = offscreen;
         if (!offscreen && settings.window_w && settings.window_h) o.width = settings.window_w, o.height = settings.window_h;  // as last left
         if (offscreen) o.width = kOffscreenW, o.height = kOffscreenH;  // what AVF_DUMP saves: the picture as shown (4:3, the game's frame filling it), 960 lines
+        o.x = settings.window_x == avf::kWindowCentered ? o.kCentered : settings.window_x;
+        o.y = settings.window_y == avf::kWindowCentered ? o.kCentered : settings.window_y;
+        o.maximized = settings.window_maximized;
         o.fullscreen = settings.fullscreen;
         o.monitor = settings.monitor;
         o.picture = avf::picture_of(settings);
         rt::log("starting Vulkan (%s)", offscreen ? "offscreen" : "windowed output");
         display = std::make_unique<qilin::host::Display>(o);
+        if (!again) log_driver();
         if (!display->mode_note().empty()) rt::log("%s", display->mode_note().c_str());
         if (auto* w = static_cast<SDL_Window*>(display->sdl_window())) {
             if (const char* backend = SDL_GetCurrentVideoDriver()) rt::log("SDL video driver: %s", backend);
@@ -708,6 +821,7 @@ int main(int argc, char** argv) {
 #if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)  // (these show every fatal error already)
         // A window that closed again without a word would be worse than none: what is wrong with the disc is said in a box.
         const auto show = [](const char* message) {
+            start_over();  // (the disc's fault, not the drawing's)
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, avf::game().title, avf::text::say(message).c_str(), nullptr);
         };
 #endif
@@ -719,6 +833,8 @@ int main(int argc, char** argv) {
         avf::load_game(folder, [&] {
             if (!display->poll()) {
                 rt::log("window closed while the disc was being opened");
+                start_over();
+                qilin::rt::flush_log();
                 std::fflush(nullptr);
                 std::_Exit(0);  // (the thread that opens it may be waiting for its drive)
             }
@@ -874,6 +990,14 @@ int main(int argc, char** argv) {
             static_cast<qilin::host::AudioOut*>(out)->push(lr, frames, rate);
         }, audio.get());
     }
+    // The host's other ways of asking the program to end (g_host_quit): from now, the main loop takes them.
+#if defined(_WIN32)
+    SetConsoleCtrlHandler(on_console_event, TRUE);
+#elif !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
+    // With a window SDL makes SIGINT and SIGTERM its quit event, the window's close; without one, here.
+    if (headless || offscreen) catch_quit_signal(SIGINT), catch_quit_signal(SIGTERM);
+    catch_quit_signal(SIGHUP);  // (the terminal it was started from closing)
+#endif
     avf::run_on_host_thread([](void*) { avf::start_game(); }, nullptr);
 
     // Each port's controls, with each key's name looked up once (again when the menu changes them).
@@ -1020,25 +1144,15 @@ int main(int argc, char** argv) {
     // (the menu closed, frames shown) until the card has been quiet a moment, a few seconds at most.
     std::optional<std::chrono::steady_clock::time_point> quit_by;
     constexpr uint64_t kCardQuietNs = 500'000'000;
-    // The window's size into the settings, where it is a plain window (not full screen, maximised or
-    // minimised: those aren't its own size): true if it changed.
+    // The window's size and place into the settings as they are now; saved as the game is left.
+    bool window_moved = false;
     const auto remember_window_size = [&] {
-#if defined(QILIN_IOS) || defined(QILIN_ANDROID)
-        return false;  // (the whole screen, always)
-#else
-        auto* w = display ? static_cast<SDL_Window*>(display->sdl_window()) : nullptr;
-        if (!w || (SDL_GetWindowFlags(w) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED))) return false;
-        int ww = 0, wh = 0;
-        if (!SDL_GetWindowSize(w, &ww, &wh) || ww < 160 || wh < 120 || ww > 16384 || wh > 16384) return false;
-        if (unsigned(ww) == settings.window_w && unsigned(wh) == settings.window_h) return false;
-        settings.window_w = unsigned(ww), settings.window_h = unsigned(wh);
-        return true;
-#endif
+        if (display && avf::remember_window(*display, settings)) window_moved = true;
     };
     const auto leave = [&](const char* why) {
         if (!quit_by && avf::card_saving(kCardQuietNs)) {
             rt::log("%s while the game is saving: it finishes first", why);
-            quit_by = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            quit_by = std::chrono::steady_clock::now() + std::chrono::seconds(g_host_quit_soon ? 3 : 5);
             if (menu && menu->is_open()) menu->close_now();
             return;
         }
@@ -1051,7 +1165,7 @@ int main(int argc, char** argv) {
             // A change to the card still under way (a large save) is made whole with the game parked, as a
             // restart from the menu does it: left so, it was dropped.
             avf::request_background_pause(true);
-            if (!avf::game_parked() && now < *quit_by + std::chrono::seconds(2)) return;
+            if (!avf::game_parked() && now < *quit_by + std::chrono::milliseconds(g_host_quit_soon ? 700 : 2000)) return;
             const unsigned made = avf::game_parked() ? avf::card_finish_now() : 0;
             rt::log("the save didn't finish in time: leaving anyway (%u memory card change%s under way made first)", made, made == 1 ? "" : "s");
         } else if (quit_by) {
@@ -1059,16 +1173,19 @@ int main(int argc, char** argv) {
         } else {
             rt::log("%s", why);
         }
-        // The window's size kept for the next start.
-        if (remember_window_size() && !(menu && menu->is_open()) && !avf::save_settings(data, settings))
+        start_over();
+        // The window's size and place kept for the next start.
+        remember_window_size();
+        if (window_moved && !(menu && menu->is_open()) && !avf::save_settings(data, settings))
             rt::log("the settings can't be saved");
         // The menu's changes saved, as its own Close saves them: the menu's Quit and the window
         // closed with the menu open lost them.
         if (menu && menu->is_open()) menu->close_now();
         dump_writer.finish();
         if (menu) menu->finish_screenshots();
-        if (display) display->wheel_force_end();
+        if (display) display->rumble_off(), display->wheel_force_end();
         avf::before_exit();
+        qilin::rt::flush_log();
         std::fflush(nullptr);
         std::_Exit(0);  // guest threads are parked on host threads: no static destructors
     };
@@ -1089,6 +1206,8 @@ int main(int argc, char** argv) {
     uint32_t drawing_again_at = 0;  // the retrace it went on at
     const bool windowed = display && display->sdl_window();
     const auto drop_frames = [] { while (auto f = avf::gx::next_frame(0)) avf::gx::frame_dropped(*f), avf::gx::recycle_frame(std::move(f)); };
+    std::function<void()> live_step;        // the window held by the mouse (below)
+    const char* lost_while_held = nullptr;  // the device lost during it
     const auto draw_again = [&](const char* call) {
         const auto now = std::chrono::steady_clock::now();
         std::erase_if(losses, [now](auto t) { return now - t > std::chrono::minutes(2); });
@@ -1128,6 +1247,7 @@ int main(int argc, char** argv) {
             rt::log("the graphics device was lost %zu times in two minutes: the game ends here (saves are kept)", losses.size());
             dump_writer.finish();
             avf::before_exit();
+            qilin::rt::flush_log();
             std::fflush(nullptr);
             if (windowed) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, avf::game().title, avf::text::say(told).c_str(), nullptr);
             std::_Exit(1);
@@ -1142,6 +1262,8 @@ int main(int argc, char** argv) {
 #if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
         rt::on_fatal(nullptr);
 #endif
+        if (windowed) display->set_live_resize(live_step);
+        lost_while_held = nullptr;
         look_up_controls();
         xfb_frame.clear();
         newest_xfb = 0, newest_foretold = vi_pending = was_between = was_unlimited = false;
@@ -1170,6 +1292,59 @@ int main(int argc, char** argv) {
         }
         if (arcade) avf::set_cabinet({});
     };
+    // While the window is moved or resized (Display::set_live_resize: Windows holds poll meanwhile), the
+    // frames the game sends are drawn in order and what VI shows is presented, as a pass would: the game,
+    // its pictures and its sound stood still for as long as the window was held. Run from inside SDL's
+    // event pump, which no exception may cross: a lost device waits for the poll's end.
+    live_step = [&] {
+        if (!display || !renderer || first_held || lost_while_held) return;
+        g_main_passes.fetch_add(1, std::memory_order_relaxed);
+        try {
+            if ((menu && menu->is_open()) || avf::game_parked()) {
+                display->present_again();
+                return;
+            }
+            for (int i = 0; i < 2; ++i) {
+                std::unique_ptr<avf::gx::Frame> f = waiting_frame ? std::move(waiting_frame) : avf::gx::next_frame(0);
+                if (!f) break;
+                if (f->textures_age != avf::gx::textures_age()) {
+                    avf::gx::frame_dropped(*f);
+                    avf::gx::recycle_frame(std::move(f));
+                    continue;
+                }
+                if (!renderer->ready(*f)) {  // (the game's first: the loop's pass waits for it)
+                    waiting_frame = std::move(f);
+                    return;
+                }
+                if (!f->confirming) ++taken;
+                avf::enhance::frame_taken(f->serial);
+                for (const auto& c : f->copies)
+                    if (c.to_xfb) xfb_frame[c.dest & 0x1FFFFFFFu] = taken, newest_xfb = c.dest, newest_foretold = f->foretold;
+                if (was_between) {
+                    renderer->render_held(std::move(f));
+                    arrived_ns = clock_ns();
+                } else {
+                    renderer->render(*f);
+                    renderer->keep_for_motion(std::move(f));
+                }
+                avf::latency::frame_drawn(taken);
+            }
+            uint32_t live_xfb = 0, live_w = 0, live_h = 0;
+            if (avf::take_xfb(&sequence, 0, live_xfb, live_w, live_h)) vi_xfb = live_xfb, vi_h = live_h;
+            if (const qilin::host::Image* x = vi_xfb && !renderer->cpu_wrote_xfb(vi_xfb) ? renderer->xfb(vi_xfb) : nullptr) {
+                renderer->set_shown(x);
+                if (display->present_image(x->image, x->view, x->width, x->height, avf::enhance::shown_aspect(), vi_h ? vi_h : x->height / renderer->scale()))
+                    picture_presented();
+            }
+        } catch (const qilin::host::DeviceLost& lost) {
+            lost_while_held = lost.call;
+        }
+    };
+    if (windowed) display->set_live_resize(live_step);
+    [[maybe_unused]] avf::SleepWatch sleep_watch;  // Settings::pause_asleep
+    [[maybe_unused]] bool focus_paused = false;    // Settings::pause_unfocused: the game parked while the window hasn't the focus
+    int joined_pads = 0;                           // the controllers that have played (Display::joined_pads), as of the last pass
+    int host_quits = 0;                            // of g_host_quit, those taken
     for (;;) try {
         g_main_passes.fetch_add(1, std::memory_order_relaxed);
         main_doing("the window's events, input and settings");
@@ -1204,6 +1379,16 @@ int main(int argc, char** argv) {
         if (display && (window_closed || !display->poll())) {
             window_closed = false;
             if (!quit_by) leave("window closed");
+        }
+        if (const char* lost = std::exchange(lost_while_held, nullptr)) {
+            draw_again(lost);
+            continue;
+        }
+        if (const int asked = g_host_quit.load(); asked != host_quits) {
+            // (Asked again: no more waiting for the game's own time.)
+            if (quit_by) quit_by = std::min(*quit_by, std::chrono::steady_clock::now());
+            host_quits = asked;
+            if (!quit_by) leave(g_host_quit_soon ? "the console window closed, or the session is ending" : "asked to end (Ctrl+C or a signal)");
         }
         if (quit_by) leave("");  // (gone once the save is)
 #if defined(QILIN_IOS) || defined(QILIN_ANDROID)
@@ -1262,6 +1447,33 @@ int main(int argc, char** argv) {
             }
         }
 #endif
+#if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
+        if (display) {  // the window as it is left (before it was maximised, say), looked at once a second
+            static auto next_look = std::chrono::steady_clock::time_point{};
+            if (const auto t = std::chrono::steady_clock::now(); t >= next_look) {
+                next_look = t + std::chrono::seconds(1);
+                remember_window_size();
+            }
+        }
+        if (sleep_watch.look(std::chrono::steady_clock::now(), std::chrono::system_clock::now()) && settings.pause_asleep && menu && menu->ok() &&
+            !menu->is_active() && !quit_by && g_pictures_shown.load(std::memory_order_relaxed)) {
+            rt::log("the computer slept: the settings menu opens (pause_asleep)");
+            menu->request_toggle();
+            menu->notify("The computer slept: the game is paused. Close this menu to go on.");
+        }
+#endif
+        // A controller that was playing unplugged (its battery, a cable): the settings menu opens over the
+        // paused game, rather than the race going on without the player.
+        if (display && menu && menu->ok()) {
+            const int joined = display->joined_pads();
+            if (joined < joined_pads && settings.pause_on_disconnect && !menu->is_active() && !quit_by && !display->in_background() &&
+                g_pictures_shown.load(std::memory_order_relaxed)) {
+                rt::log("a controller that was playing was disconnected: the settings menu opens (pause_on_disconnect)");
+                menu->request_toggle();
+                menu->notify("A controller was disconnected: the game is paused. Connect it again, then close this menu.");
+            }
+            joined_pads = joined;
+        }
         // Full screen as last left (F11, Alt+Enter), kept for the next start.
         if (display && display->take_fullscreen_changed() && display->fullscreen() != settings.fullscreen) {
             settings.fullscreen = display->fullscreen();
@@ -1316,6 +1528,26 @@ int main(int argc, char** argv) {
                 continue;
             }
         }
+#if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
+        // [display] pause_unfocused: another window has the focus, the game parks (its time stopped, its
+        // sound paused) as for the menu, the last picture kept; back when this one has it again.
+        if (display && display->sdl_window()) {
+            const bool away = settings.pause_unfocused && !display->focused() && !quit_by && g_pictures_shown.load(std::memory_order_relaxed);
+            if (away != focus_paused) {
+                focus_paused = away;
+                avf::request_focus_pause(away);
+                if (audio) audio->set_paused(away);
+                wait_control_release = true, analog_waiting = false;
+                rt::log(away ? "the window lost the focus: the game is paused (pause_unfocused)" : "the window has the focus: the game goes on");
+            }
+            if (focus_paused && avf::game_parked()) {
+                let_go_controls();
+                display->present_again();
+                SDL_Delay(50);
+                continue;
+            }
+        }
+#endif
         if (renderer) renderer->set_anisotropy(settings.anisotropy);  // the menu's, once it's closed (unchanged: nothing to do)
         avf::enhance::set_draw_distance(settings.draw_distance);
         if (renderer) renderer->set_lod_bias(float(settings.lod_bias) / 4.0f);
@@ -1680,6 +1912,17 @@ int main(int argc, char** argv) {
                 }
             }
         }
+        // A scale there wasn't the graphics memory for (looked at after the frame it was asked for).
+        if (const unsigned refused = renderer->take_short()) {
+            const unsigned kept = renderer->scale();
+            rt::log("render resolution: not enough graphics memory for %ux: the game is drawn at %ux", refused, kept);
+            renderer_scale = kept;
+            if (menu) {
+                menu->set_running_scale(kept);
+                menu->notify(avf::text::filled("Not enough graphics memory for {0}x the console's resolution: the game is drawn at {1}x.",
+                                               {std::to_string(refused), std::to_string(kept)}));
+            }
+        }
         // Every second: where a frame's time goes, for the F3 readout; every
         // 5 s, the log has it with how evenly frames reached the screen.
         if (display) report_timing(display.get(), menu.get(), audio.get(), renderer.get());
@@ -1911,6 +2154,7 @@ std::string disc_in_documents() {
             return {};
         }
         if (!qilin::host::ios::ask(found.empty() ? "No disc" : "More than one disc", text.c_str(), "Check again", "Quit")) {
+            qilin::rt::flush_log();
             std::fflush(nullptr);
             std::_Exit(0);
         }

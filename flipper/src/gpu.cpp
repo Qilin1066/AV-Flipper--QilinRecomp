@@ -51,6 +51,7 @@
 #include "qilin/rt/file.hpp"
 #include "qilin/rt/options.hpp"
 #include "qilin/rt/report.hpp"
+#include "qilin/rt/thread.hpp"
 
 namespace avf {
 namespace rt = qilin::rt;
@@ -1386,7 +1387,7 @@ void init_gpu() {
     map_mmio({0xC8400000u, 0xC8800000u, "the EFB's depth (GXPeekZ)", peek_z_read, peek_z_write});
     rt::g_pipe_write = pipe_write;  // the stores' direct route (cpu.hpp)
     add_timer_source(poll_pe, pe_deadline);
-    if (g_gpu_threaded) std::thread(gpu_thread).detach();  // runs until the process exits
+    if (g_gpu_threaded) rt::needed_thread("the GPU's work", gpu_thread).detach();  // runs until the process exits
 }
 namespace {
 void pend_tag(uint32_t tag, const float* view, uint32_t id) {

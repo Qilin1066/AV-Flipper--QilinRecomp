@@ -62,6 +62,9 @@ public:
     unsigned scale() const;
     // The scale last asked for: scale() is lower where the GPU can't make an EFB that large.
     unsigned requested_scale() const;
+    // Once after there wasn't the graphics memory for a scale (or its multisampling): the scale refused,
+    // for the player to be told; scale() and samples() stayed as they were. Otherwise 0.
+    unsigned take_short();
     // The picture is shown `times` as wide as the game drew it for (1 to 3; enhance::picture_widening()):
     // from the next frame drawn the EFB has enough whole columns for each of the console's that
     // the stretch doesn't blur it (scale x times, rounded up; width_scale() says how many).
@@ -119,6 +122,7 @@ public:
     // request_scale is, between two frames (the GPU idle, the EFB made again with its picture).
     void set_msaa(unsigned samples);
     unsigned msaa() const;      // what set_msaa asked for, after the device's limit
+    unsigned samples() const;   // those drawn with (less than msaa() for want of graphics memory)
     unsigned max_msaa() const;  // the device's most (1: none)
     // AMD FSR 3 (docs/design.md, "FSR 3"): `ratio` 0 off, 1 anti-aliasing alone (native), 1.5,
     // 1.7 or 2 the 3D scene drawn that many times smaller and upscaled; `frame_generation` a

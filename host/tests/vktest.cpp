@@ -264,8 +264,28 @@ int result_name_test() {
     return failures;
 }
 
+// Other programs' layers by their names (Gpu::leave_out_overlays), and an image that finds no memory.
+int layers_test() {
+    using qilin::host::overlay_layer;
+    if (overlay_layer("VK_LAYER_VALVE_steam_overlay_64") && overlay_layer("vk_layer_valve_STEAM_overlay_32") &&
+        !overlay_layer("VK_LAYER_KHRONOS_validation") && !overlay_layer("VK_LAYER") && !overlay_layer(""))
+        return 0;
+    std::puts("vktest: another program's overlay isn't told from the system's layers");
+    return 1;
+}
+int refused_image_test(const qilin::host::Gpu& gpu) {
+    using qilin::host::Image;
+    Image image;
+    qilin::host::g_refuse_images = 1;
+    const bool refused = !Image::try_create(image, gpu, 64, 64, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT) && !image.image && !image.view;
+    const bool made = Image::try_create(image, gpu, 64, 64, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT) && image.image && image.view;
+    image.destroy(gpu);
+    if (refused && made) return 0;
+    std::puts("vktest: an image without memory isn't refused cleanly");
+    return 1;
+}
 int main() {
-    if (const int failures = controller_db_test() + save_failures_test() + controller_key_test() + surface_format_test() + present_mode_test() +
+    if (const int failures = controller_db_test() + layers_test() + save_failures_test() + controller_key_test() + surface_format_test() + present_mode_test() +
                              enumeration_test() + pipeline_cache_bytes_test() + result_name_test())
         return failures;
     if (!vulkan_13_device()) {
@@ -462,6 +482,7 @@ int main() {
         }
     }
     std::printf("vktest: %s on %s\n", failures ? "FAILED" : "passed", d.device_name().c_str());
+    failures += refused_image_test(d.gpu());
     // Saved pipeline cache data: the device's own fits; another device's or driver's (its cache
     // UUID), a cut-off header or none doesn't.
     {

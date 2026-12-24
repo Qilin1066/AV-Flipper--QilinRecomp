@@ -8,6 +8,7 @@
 namespace { struct AudioFailure {}; }
 namespace qilin::host {
 [[noreturn]] void die(const char*, ...) { throw AudioFailure{}; }
+void note(const char*, ...) {}
 }
 
 int main() {

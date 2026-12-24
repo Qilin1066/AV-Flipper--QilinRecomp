@@ -28,11 +28,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include "qilin/host/audio_cushion.hpp"
 #include "qilin/host/wasapi.hpp"
 
 struct SDL_AudioStream;
@@ -398,6 +401,9 @@ private:
     uint64_t looked_ = 0, not_before_ = 0, wait_ = 0, returned_ = 0;
 };
 
+// Tests: opening a device takes this much longer.
+inline std::atomic<unsigned> g_slow_open_ms{0};
+
 class AudioOut {
 public:
     // The sound queued ahead of the device, the latency it adds (settings: [sound] latency): 40 ms
@@ -413,7 +419,7 @@ public:
         // refused (said in the log); elsewhere, and with an SDL driver other than WASAPI, ignored.
         bool exclusive = false;
     };
-    // The playback devices' names, for the settings.
+    // The playback devices' names, for the settings: of two with one name the second is "Name (2)".
     static std::vector<std::string> playback_devices();
 
     AudioOut();  // the system's default device, stereo
@@ -436,7 +442,10 @@ public:
     // left for the system's default; with no device at all, again every 3 s
     // until one is there; the settings' device, plugged in again while the
     // default stood in for it, is gone back to. Returns what changed, for the
-    // log (empty: nothing).
+    // log (empty: nothing). A device is opened on a thread of its own, as it can
+    // take half a second and more (a Bluetooth headset waking up): what came of
+    // it is returned by the first call after, and the game's sound until then
+    // goes nowhere (push doesn't wait).
     std::string keep_playing();
     // Tests: the device stops asking for sound, as an unplugged one does.
     void stop_device_for_test();
@@ -447,14 +456,14 @@ public:
     // the stream to another device (keep_playing reads the device's own period again).
     void set_device_period_for_test(double period_ms);
 
-    double target_ms() const { return target_ms_; }
+    double target_ms() const { return target_ms_; }  // (with what crackling added: AudioCushion)
     // The device's own buffer, played after the queue: a period, the sound it takes at a time (0: not known).
     double device_period_ms() const { return device_period_ms_; }
     // Asked for below what the device can be kept fed with: raised to target_ms() (for the log).
     bool latency_raised() const { return target_ms_ > double(options_.latency_ms); }
     // What was opened, for the log: the device's name, and whether it's given 5.1.
-    const std::string& device_name() const { return device_name_; }
-    bool surround() const { return channels_ == 6; }
+    const std::string& device_name() const { return shown_name_; }
+    bool surround() const { return shown_surround_; }
     bool exclusive() const {
 #if defined(_WIN32)
         return exclusive_ != nullptr;
@@ -479,6 +488,11 @@ private:
     std::string follow_device_period();
     std::string return_to_chosen(uint64_t now);
     void set_device_period(double period_ms);
+    // `job` (device_lock_ taken by it) on a thread of its own: its answer now if there is no thread to
+    // be had, else from a later keep_playing.
+    std::string aside(std::function<std::string()> job);
+    void opened();       // what was opened, for device_name() and surround(): the caller's thread
+    void apply_limits();  // the queue's limits, with the cushion as it is now (under both locks)
     // `fade`: a device still playing is faded out first (fade_out), not cut off in the middle of a
     // waveform (a click when going back to the settings' device, and at the end).
     void close(bool fade = false);
@@ -506,12 +520,26 @@ private:
     bool on_fallback_ = false;
     DeviceReturn chosen_;
     unsigned silent_ = 0;
+    // A device being opened aside: everything above and the device's own state are that thread's until
+    // `opened_` is set and keep_playing has taken it back.
+    std::thread opener_;
+    std::atomic<bool> opening_{false}, opened_{false};
+    std::string opener_says_;
+    bool pause_wanted_ = false;  // set_paused meanwhile
+    std::string shown_name_;     // device_name_ and surround, as last opened
+    bool shown_surround_ = false;
+    // Dry moments, and the sound queued on top of the latency asked for because of them (under the stream lock).
+    AudioCushion cushion_;
+    int cushion_ms_ = 0;
+    bool dry_seen_ = false;
+    uint64_t pushed_ms_ = 0;     // the last push (0: none since the start or a pause)
     bool paused_ = false;  // set_paused's (the main thread's, as keep_playing)
     unsigned rate_ = 0, channels_ = 2;
     std::string device_name_;
     SurroundDecoder surround_;       // the device thread's own
     std::vector<int16_t> decoded_;
-    double target_ms_ = kDefaultLatencyMs, cap_ms_ = 2.0 * kDefaultLatencyMs, device_period_ms_ = 0;
+    std::atomic<double> target_ms_{kDefaultLatencyMs}, device_period_ms_{0};
+    double cap_ms_ = 2.0 * kDefaultLatencyMs;
     double smoothed_ms_ = kDefaultLatencyMs, ratio_ = 1.0;  // the pushing thread's own
     // SDL stream lock protects the queue, format and resampler state, including callbacks.
     float gain_ = 1.0f;

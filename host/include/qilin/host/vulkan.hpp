@@ -11,6 +11,7 @@
 #include <volk.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -33,6 +34,9 @@ bool throw_lost(bool on);
 // Where die's message goes instead of only stderr: the program's own fatal
 // path (its log), which doesn't return. Unset, die writes to stderr and exits.
 void set_fatal_handler(void (*handler)(const char* message));
+// Where note's lines go (the program's log); unset, to stderr.
+void set_log_handler(void (*handler)(const char* line));
+void note(const char* format, ...);
 
 namespace detail {
 // A Vulkan list (devices, extensions, a surface's formats): counted, then filled. A driver's list
@@ -87,6 +91,10 @@ bool pipeline_cache_bytes(std::vector<char>& out, Get get) {
     return false;
 }
 
+// Other programs' overlay and capture layers (Steam's overlay and Fossilize, OBS, RivaTuner, Overwolf,
+// Bandicam, ReShade, Epic's overlay, MangoHud), by a layer's name, in any case.
+bool overlay_layer(const std::string& name);
+
 struct Gpu {
     VkInstance instance = VK_NULL_HANDLE;
     VkPhysicalDevice physical = VK_NULL_HANDLE;
@@ -124,6 +132,11 @@ struct Gpu {
     // the plainest GPU the renderer draws with (the presents' own two stay).
     // Every device here that could draw (the settings menu offers them).
     std::vector<std::string> usable;
+    // For the log: the driver ("NVIDIA 566.36, Vulkan 1.3.289, loader 1.4.304"), and every Vulkan layer
+    // the loader offers, "<name> (<what it says it is>)". Another program's implicit layer (an overlay,
+    // a recorder) comes into the game without being asked for, and one that misbehaves can stop it.
+    std::string driver;
+    std::vector<std::string> layers;
 
     // `instance_extensions`: what the window system needs (none when headless).
     // `surface`: if given, the queue must be able to present to it.
@@ -135,12 +148,23 @@ struct Gpu {
     // The device to use when it's there (by its name; empty: the best one).
     // Set before create.
     static void prefer(const std::string& name);
+    // Other programs' layers (overlay_layer) left out of the game, through the loader's own switches, for
+    // when one stops the game starting. Before create (it sets the loader's environment variables here).
+    static void leave_out_overlays();
+    static bool overlays_left_out();
 
     uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags want) const;
     // Whether saved pipeline cache data (vkGetPipelineCacheData's) is this device's and driver's, by its
     // header: Vulkan takes only such data, and some drivers fail badly on another's or a damaged one.
     bool pipeline_cache_fits(const void* data, size_t size) const;
 };
+
+// vkWaitForFences for work the program submitted, with no limit of its own, except that a GPU which
+// never finishes is said: in the log after 5 s, and after 30 s the program stops with a message naming
+// the wait (`what`) and what to do (a hung driver, or another program's layer holding the queue),
+// where the window stood still for good. A software renderer, which may take that long, is only said.
+// A device lost ends the wait at once, as check does.
+void wait_fences(const Gpu& gpu, uint32_t count, const VkFence* fences, const char* what);
 
 // Saving the pipeline cache and its keys: a save that fails is tried again later, but once
 // kTries in a row have failed (a read-only or full folder) not again this session.
@@ -214,8 +238,15 @@ struct Image {
     // multisampled image's, for drawing into (one level).
     static Image create(const Gpu& gpu, uint32_t width, uint32_t height, VkFormat format, VkImageUsageFlags usage,
                         uint32_t levels = 1, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, ImageMemory* pool = nullptr);
+    // The same where doing without is possible: false, `out` empty and nothing else changed, where
+    // there isn't the memory for it (create stops the program then, as either does at other errors).
+    static bool try_create(Image& out, const Gpu& gpu, uint32_t width, uint32_t height, VkFormat format, VkImageUsageFlags usage,
+                           uint32_t levels = 1, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, ImageMemory* pool = nullptr);
     void destroy(const Gpu& gpu);
 };
+// Tests: the next this many try_create calls of an image at least `g_refuse_from` pixels large find no memory.
+extern std::atomic<int> g_refuse_images;
+extern std::atomic<uint32_t> g_refuse_from;
 
 // One layout transition with synchronization2, for everything the image needs
 // (and an execution and memory dependency on all earlier work on the queue).

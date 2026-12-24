@@ -33,7 +33,8 @@ void check(bool ok, const char* what) {
 }
 
 bool same(const avf::Settings& a, const avf::Settings& b) {
-    if ( a.fullscreen != b.fullscreen || a.window_w != b.window_w || a.window_h != b.window_h || a.monitor != b.monitor || a.aspect_w != b.aspect_w ||
+    if ( a.fullscreen != b.fullscreen || a.window_w != b.window_w || a.window_h != b.window_h || a.window_x != b.window_x || a.window_y != b.window_y || a.window_maximized != b.window_maximized ||
+        a.pause_unfocused != b.pause_unfocused || a.pause_asleep != b.pause_asleep || a.pause_on_disconnect != b.pause_on_disconnect || a.monitor != b.monitor || a.aspect_w != b.aspect_w ||
         a.aspect_h != b.aspect_h || a.hud != b.hud || a.hud_placement != b.hud_placement || a.hud_inset_x != b.hud_inset_x ||
         a.hud_inset_y != b.hud_inset_y || a.scaling != b.scaling || a.smooth != b.smooth || a.smaa != b.smaa ||
         a.fsr != b.fsr || a.sharpness != b.sharpness || a.fsr3 != b.fsr3 || a.fsr3_frame_generation != b.fsr3_frame_generation || a.look != b.look || a.scanlines != b.scanlines || a.mask != b.mask ||
@@ -572,7 +573,8 @@ int main(int argc, char** argv) {
     check(error_has("[display]\nfullscreen\n", "expected name = value"), "a line that isn't a setting");
     {
         avf::Settings s = d;
-        s.window_w = 1280, s.window_h = 800;
+        s.window_w = 1280, s.window_h = 800, s.window_x = -1900, s.window_y = 40, s.window_maximized = true;
+        s.pause_unfocused = s.pause_asleep = s.pause_on_disconnect = true;
         s.fullscreen = true, s.monitor = "\"Odd\" #1 monitor ", s.aspect_w = 64, s.aspect_h = 27, s.hud = avf::Hud::stretched;
         s.hud_placement = avf::HudPlacement::custom, s.hud_inset_x = 7, s.hud_inset_y = 9;
         s.scaling = host::Scaling::integer, s.smooth = false, s.smaa = true, s.fsr = true, s.sharpness = 35, s.look = host::Look::crt;
@@ -816,6 +818,51 @@ int main(int argc, char** argv) {
                       "avf.ini in UTF-16 or with CR line ends is read, and left as it is");
             }
         }
+        std::filesystem::remove_all(dir);
+    }
+    {
+        // The window's place, what pauses by itself (all off for a player who had the older file), and
+        // what a report says of the settings: never a device's or a display's name.
+        avf::Settings s;
+        std::string e;
+        check(avf::parse_settings("[display]\nwindow_x = -1920\nwindow_y = center\n", s, e) && s.window_x == -1920 && s.window_y == avf::kWindowCentered,
+              "a window left of the main display");
+        check(!d.pause_unfocused && !d.pause_asleep && !d.pause_on_disconnect && !d.window_maximized, "nothing pauses by itself unless asked");
+        check(error_has("[display]\nwindow_x = 40000\n", "from -32767 to 32767") && error_has("[display]\nwindow_y = 1.5\n", "window_y is center"),
+              "a place that isn't one is named");
+        check(avf::changed_settings(d) == "none", "the defaults aren't listed");
+        s = d;
+        s.volume = 40, s.sound_device = "Somebody's headphones", s.monitor = "Somebody's screen", s.players[1].controller = "guid:n:1:0";
+        const std::string said = avf::changed_settings(s);
+        check(said.find("sound.volume = 40") != std::string::npos && said.find("sound.device = (set)") != std::string::npos &&
+                  said.find("Somebody") == std::string::npos && said.find("guid") == std::string::npos,
+              "what differs is listed, and names are only said to be set");
+    }
+    {
+        // Saving: the first start is known; a file that says the same isn't written again; one edited
+        // meanwhile by somebody else is kept beside it.
+        const auto dir = std::filesystem::temp_directory_path() / "avf_settings_kept_test";
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+        std::vector<std::string> problems;
+        const auto text_of = [](const std::filesystem::path& p) {
+            std::ifstream in(p, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), {});
+        };
+        const auto file = dir / "avf.ini", aside = dir / "avf.ini.edited";
+        avf::Settings s = avf::load_settings(dir, &problems);
+        check(s.first_start && std::filesystem::exists(file) && problems.empty(), "the first start writes the defaults, and is known as one");
+        check(!avf::load_settings(dir, &problems).first_start, "the second isn't the first");
+        const auto long_ago = std::filesystem::last_write_time(file) - std::chrono::hours(1);
+        std::filesystem::last_write_time(file, long_ago);
+        const auto stamp = std::filesystem::last_write_time(file);
+        check(avf::save_settings(dir, s) && std::filesystem::last_write_time(file) == stamp, "the same settings aren't written again");
+        s.volume = 30;
+        check(avf::save_settings(dir, s) && text_of(file) == avf::settings_text(s) && !std::filesystem::exists(aside), "changed ones are, with nothing kept aside");
+        const std::string edited = "[sound]\nvolume = 77\n";
+        { std::ofstream(file, std::ios::binary) << edited; }
+        s.volume = 31;
+        check(avf::save_settings(dir, s) && text_of(file) == avf::settings_text(s) && text_of(aside) == edited, "a file edited while the game ran is kept as avf.ini.edited");
         std::filesystem::remove_all(dir);
     }
     {

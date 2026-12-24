@@ -173,10 +173,9 @@ set(QILIN_DISC_LIBRARIES qilin_compressed ${QILIN_DECOMPRESSORS})
 # downloads' LICENSES folder (libchdr's LICENSE.txt, the LZMA SDK's LICENSE and
 # miniz's notice at the top of miniz.c are in ${libchdr_SOURCE_DIR}).
 set(QILIN_ZSTD_LICENSE "${CMAKE_BINARY_DIR}/_deps/zstd-LICENSE.txt")
-if(NOT EXISTS "${QILIN_ZSTD_LICENSE}")
-    file(DOWNLOAD https://raw.githubusercontent.com/facebook/zstd/v1.5.7/LICENSE "${QILIN_ZSTD_LICENSE}"
-         EXPECTED_HASH SHA256=7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8)
-endif()
+include(cmake/pinned_sources.cmake)  # (qilin_download: tried again where a server refuses)
+qilin_download(https://raw.githubusercontent.com/facebook/zstd/v1.5.7/LICENSE "${QILIN_ZSTD_LICENSE}"
+               7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8)
 
 add_library(qilin_disc STATIC disc/src/container.cpp disc/src/disc.cpp disc/src/file.cpp disc/src/image_check.cpp disc/src/tools.cpp)
 target_include_directories(qilin_disc PUBLIC disc/include)
@@ -366,6 +365,10 @@ if(BUILD_TESTING)
     add_executable(qilin_cache_file_test host/tests/cache_file_test.cpp host/src/cache_file.cpp)
     target_include_directories(qilin_cache_file_test PRIVATE host/include)
     target_link_libraries(qilin_cache_file_test PRIVATE qilin_warnings)
+    # A download tried again, its SHA-256 checked, and a clear stop after the last try (local files only).
+    add_test(NAME qilin_download_test COMMAND ${CMAKE_COMMAND} "-DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/download-test"
+             -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/download_test.cmake")
+    set_tests_properties(qilin_download_test PROPERTIES TIMEOUT 60)
     add_test(NAME qilin_cache_file_test COMMAND qilin_cache_file_test)
     set(dsp_synth "${CMAKE_CURRENT_BINARY_DIR}/dsp_test/dsp_synth.cpp")
     set(dsp_fixture "${CMAKE_CURRENT_SOURCE_DIR}/host/tests/dsp_synth.txt")
@@ -427,6 +430,20 @@ if(BUILD_TESTING)
         add_test(NAME qilin_crash_report_test_memory COMMAND qilin_crash_report_test memory)
         set_tests_properties(qilin_crash_report_test_memory PROPERTIES TIMEOUT 30
             PASS_REGULAR_EXPRESSION "crashed: an exception nothing caught: [^\n]*refused memory[^\n]*\n  .not on a guest thread: on the test's thread")
+        # Two threads faulting at once: one report, whole, not two mixed or one cut short.
+        add_test(NAME qilin_crash_report_test_together COMMAND qilin_crash_report_test together)
+        set_tests_properties(qilin_crash_report_test_together PROPERTIES TIMEOUT 30
+            PASS_REGULAR_EXPRESSION "crashed: (an access violation|a segmentation fault|a bus error)[^\n]*\n  .not on a guest thread: on the test's thread[^\n]*\n  build: the test's build 1.2.3"
+            FAIL_REGULAR_EXPRESSION "crashed: [^\n]*\n.*crashed: ")
+        # A check compiled into the program or a library (a trap instruction).
+        add_test(NAME qilin_crash_report_test_trap COMMAND qilin_crash_report_test trap)
+        set_tests_properties(qilin_crash_report_test_trap PROPERTIES TIMEOUT 30
+            PASS_REGULAR_EXPRESSION "crashed: (an exception|an illegal instruction|a trap instruction)[^\n]*\n  .not on a guest thread: on the test's thread")
+        # The log's threads: a console that takes nothing, one that has gone; and threads refused.
+        foreach(kind held gone threads)
+            add_test(NAME qilin_crash_report_test_${kind} COMMAND qilin_crash_report_test ${kind})
+            set_tests_properties(qilin_crash_report_test_${kind} PROPERTIES TIMEOUT 30)
+        endforeach()
         # The log file stops at 64 MiB, but for a crash report after it.
         add_test(NAME qilin_crash_report_test_log COMMAND qilin_crash_report_test log)
         set_tests_properties(qilin_crash_report_test_log PROPERTIES TIMEOUT 120)

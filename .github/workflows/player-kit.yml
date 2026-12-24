@@ -10,7 +10,7 @@ name: Downloads
 # The Mac app carries the iOS kit for the launcher's "Play on iPad"
 # (package-ios-kit.sh, built in the ios-kit job for a device and the Simulator;
 # check-ios-kit.sh links an app from each and runs the Simulator's in its self
-# test). Each is checked as a player gets it (smoke-linux.sh, check-macos.sh on
+# test). Each is checked as a player gets it (smoke-windows.sh, smoke-linux.sh, check-macos.sh on
 # both kinds of Mac). No game
 # data is used or included: players lift the code from their own disc with
 # the bundled tools (the launcher, tools/player-kit/launcher).
@@ -54,6 +54,8 @@ jobs:
   windows:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      version: ${{ steps.package.outputs.version }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -74,15 +76,39 @@ jobs:
           echo "LLVM_MINGW_CROSS=$PWD/cross/llvm-mingw-$LLVM_MINGW-ucrt-ubuntu-22.04-x86_64" >> "$GITHUB_ENV"
           echo "LLVM_MINGW_WINDOWS=$PWD/windows/llvm-mingw-$LLVM_MINGW-ucrt-x86_64" >> "$GITHUB_ENV"
       - name: Package
+        id: package
         run: |
           version="$(git describe --tags --always --match 'v*')"; version="${version#v}"
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           tools/player-kit/package.sh "$version" "$PWD/$PACKAGE-$version-windows-x64.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.PACKAGE }}-${{ env.VERSION }}-windows-x64
           path: ${{ env.PACKAGE }}-${{ env.VERSION }}-windows-x64.zip
           retention-days: 14
+
+  # The download tried on Windows, from a folder with a space and an accent in its name: the bundled
+  # compiler starts and links the kit for each game, and what it makes starts.
+  windows-check:
+    needs: windows
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.PACKAGE }}-${{ needs.windows.outputs.version }}-windows-x64
+          path: download
+      - name: Compile, link and start the kit's stand-in games
+        shell: bash
+        run: |
+          set -- download/*.zip
+          [ $# -eq 1 ] && [ -f "$1" ] || { echo "Expected one zip, not: $*" >&2; exit 1; }
+          bash tools/player-kit/smoke-windows.sh "$1"
 
   linux:
     strategy:
@@ -118,7 +144,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/tools" && cd "$RUNNER_TEMP/tools"
           name="zig-$ZIG_ARCH-linux-$ZIG_VERSION"
-          curl -sSfL --retry 3 -o zig.tar.xz "https://ziglang.org/download/$ZIG_VERSION/$name.tar.xz"
+          curl -sSfL --retry 3 --retry-all-errors -o zig.tar.xz "https://ziglang.org/download/$ZIG_VERSION/$name.tar.xz"
           if [ "$ZIG_ARCH" = x86_64 ]; then sum=$ZIG_X86_64_SHA256; else sum=$ZIG_AARCH64_SHA256; fi
           echo "$sum  zig.tar.xz" | sha256sum -c
           tar xJf zig.tar.xz
