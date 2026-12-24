@@ -116,6 +116,6 @@ build/qilin-dsp lift main.dol -o dsp_ucode.cpp             # the DSP microcode a
 
 ## Licence
 
-All rights reserved. No licence is granted for this project's own code or documentation (`LICENSE`). Third-party parts keep their own licences: [docs/provenance.md](docs/provenance.md).
+All rights reserved. No licence is granted for this project's own code or documentation: nobody may use, copy, change or distribute it without the owner's explicit written permission ([LICENSE](LICENSE)). Third-party parts keep their own licences: [docs/provenance.md](docs/provenance.md).
 
 This project is not affiliated with or endorsed by SEGA or Nintendo. The games' names are used only to say what it works with.
