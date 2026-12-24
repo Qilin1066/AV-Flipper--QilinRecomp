@@ -31,7 +31,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -120,19 +119,18 @@ struct Card {
 };
 std::array<Card, kSlots> g_cards;
 fs::path g_user;
-// For the main thread's quit (card_saving): the calls that change a card under way, and the
-// steady clock's ns when the last of them ended.
+// For the main thread's quit (card_saving): the calls that change a card under way, and when the
+// last of them ended, by the game's clock. (By the host's, a game parked by the menu between two
+// writes of one save was taken for done with it half a second later.)
 std::atomic<unsigned> g_changes_under_way{0};
-std::atomic<int64_t> g_last_change_ns{-(int64_t{1} << 62)};  // (long ago)
-int64_t steady_now_ns() {
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-}
+constexpr uint64_t kNoChange = ~uint64_t{0};
+std::atomic<uint64_t> g_last_change{kNoChange};
 void change_begins(const std::function<int32_t()>& commit) {
     if (commit) g_changes_under_way.fetch_add(1);
 }
 void change_ends(const std::function<int32_t()>& commit) {
     if (!commit) return;
-    g_last_change_ns.store(steady_now_ns());
+    g_last_change.store(time_base());
     g_changes_under_way.fetch_sub(1);
 }
 
@@ -608,12 +606,20 @@ bool same_save(const Entry& a, const Entry& b) { return std::memcmp(a.e.data() +
 bool put_on_card(uint32_t slot, const Save& save, bool replace, fs::path& written, bool& replaced, std::string& error) {
     const fs::path folder = card_folder(slot);
     const std::vector<Entry> there = folder_entries(slot, nullptr);
+    // Of two files that are that save, the one the card uses (scan leaves the other out): the first
+    // listed was replaced, and the game went on with the old one.
+    const auto used_by_card = [&](const Entry& f) {
+        for (const auto& on : g_cards[slot].dir)
+            if (on && on->host == f.host) return 2;
+        return f.host.filename() == fs::path(host_name(f) + kSuffix) ? 1 : 0;
+    };
     const Entry* same = nullptr;
     uint32_t used = 0;
     for (const Entry& f : there) {
-        if (!same && same_save(f, save.entry)) same = &f;
-        else used += blocks_of(f);
+        used += blocks_of(f);
+        if (same_save(f, save.entry) && (!same || used_by_card(f) > used_by_card(*same))) same = &f;
     }
+    if (same) used -= blocks_of(*same);
     const uint32_t blocks = blocks_of(save.entry);
     const std::optional<uint64_t> disk = g_disk_space(folder);
     replaced = false;
@@ -652,6 +658,17 @@ bool put_on_card(uint32_t slot, const Save& save, bool replace, fs::path& writte
     return true;
 }
 
+// A .gcs or .sav in a card's folder, now on the card, gets the name `kept` (<name>.gcs.imported): it isn't taken again
+// at the next mount, and nothing a player put in is lost.
+bool set_aside(const fs::path& p, fs::path& kept, std::error_code& ec) {
+    for (unsigned n = 1; n < 1000; ++n) {
+        kept = p;
+        kept += n == 1 ? std::string(".imported") : ".imported-" + std::to_string(n);
+        if (!fs::exists(kept, ec) && !ec) break;
+    }
+    rt::rename_file(p, kept, ec);
+    return !ec;
+}
 // A .gcs or .sav dropped into a card's folder, found as the card is mounted: made a .gci beside it
 // (`made`), the original renamed <name>.gcs.imported, kept. A save that can't be taken is left as it is,
 // said once a run.
@@ -673,16 +690,9 @@ bool import_dropped(uint32_t slot, const fs::path& p, fs::path& made) {
     fs::path written;
     bool replaced = false;
     if (!put_on_card(slot, *save, false, written, replaced, why)) return refuse_it(why);
-    // Renamed so it isn't taken again at the next mount, and kept (nothing a player put in is lost).
     std::error_code ec;
     fs::path kept;
-    for (unsigned n = 1; n < 1000; ++n) {
-        kept = p;
-        kept += n == 1 ? std::string(".imported") : ".imported-" + std::to_string(n);
-        if (!fs::exists(kept, ec) && !ec) break;
-    }
-    rt::rename_file(p, kept, ec);
-    if (ec) {
+    if (!set_aside(p, kept, ec)) {
         // (Taken back: left, the original would be imported again at the next mount, and refused as the same save.)
         std::error_code gone;
         remove_file(written, gone);
@@ -1271,38 +1281,8 @@ int32_t settle(uint32_t slot, const Outcome& o) {
     if (o.mount && result == kReady && k.mounted) k.mount_done = true;
     return result;
 }
-void finish(Cpu& c, uint32_t slot, const Outcome& o, const char* who) {
-    int32_t result = o.result;
-    if (o.transfer && o.ticks) {
-        if (in_interrupt()) rt::fatal(&c, "%s from an interrupt: it would wait for the card there for ever", who);
-        Card& k = g_cards[slot];
-        begin_transfer(k, o);
-        k.result = kBusy;
-        change_begins(o.commit);
-        run_after(o.ticks, [slot](Cpu& cc) {
-            end_transfer(g_cards[slot]);
-            wake_all(cc, kWaitKey + slot);
-        });
-        while (k.busy) wait_on(c, kWaitKey + slot);
-    }
-    if (o.transfer) result = settle(slot, o);
-    if (o.transfer && o.ticks) change_ends(o.commit);
-    // CARDGetResultCode's answer: what the SDK keeps in the control block, which CARDProbeEx leaves alone.
-    if (slot < kSlots && o.held && std::strcmp(who, "CARDProbeEx") != 0) g_cards[slot].result = result;
-    if (devices_log()) {
-        // (The game probes both slots every frame: only a change of answer is worth a line.)
-        static int32_t probed[kSlots] = {1, 1};
-        const bool probe = std::strcmp(who, "CARDProbeEx") == 0 && slot < kSlots;
-        if (!probe || probed[slot] != result)
-            rt::log("card: %s (slot %u) = %d%s", who, slot, result, o.transfer && o.ticks ? ", after the card's time" : "");
-        if (probe) probed[slot] = result;
-    }
-    c.r[3] = static_cast<uint32_t>(result);
-}
-// The asynchronous forms: a refusal is returned; otherwise READY, and the
-// result goes to callback(slot, result) when the card is done.
-// An asynchronous call under way, until its time is up; a change in it may be made sooner
-// (card_finish_now), its result then kept for the callback.
+// A call under way, until its time is up; a change in it may be made sooner (card_finish_now), its
+// result then kept for the callback, or for the thread asleep in a synchronous one.
 struct UnderWay {
     uint32_t slot;
     Outcome o;
@@ -1318,6 +1298,39 @@ int32_t settle_once(UnderWay& u) {
     }
     return u.result;
 }
+void finish(Cpu& c, uint32_t slot, const Outcome& o, const char* who) {
+    int32_t result = o.result;
+    std::shared_ptr<UnderWay> waited;
+    if (o.transfer && o.ticks) {
+        if (in_interrupt()) rt::fatal(&c, "%s from an interrupt: it would wait for the card there for ever", who);
+        Card& k = g_cards[slot];
+        begin_transfer(k, o);
+        k.result = kBusy;
+        change_begins(o.commit);
+        waited = std::make_shared<UnderWay>(UnderWay{slot, o});
+        g_under_way.push_back(waited);
+        run_after(o.ticks, [slot](Cpu& cc) {
+            end_transfer(g_cards[slot]);
+            wake_all(cc, kWaitKey + slot);
+        });
+        while (k.busy) wait_on(c, kWaitKey + slot);
+    }
+    if (waited) result = settle_once(*waited), std::erase(g_under_way, waited);
+    else if (o.transfer) result = settle(slot, o);
+    // CARDGetResultCode's answer: what the SDK keeps in the control block, which CARDProbeEx leaves alone.
+    if (slot < kSlots && o.held && std::strcmp(who, "CARDProbeEx") != 0) g_cards[slot].result = result;
+    if (devices_log()) {
+        // (The game probes both slots every frame: only a change of answer is worth a line.)
+        static int32_t probed[kSlots] = {1, 1};
+        const bool probe = std::strcmp(who, "CARDProbeEx") == 0 && slot < kSlots;
+        if (!probe || probed[slot] != result)
+            rt::log("card: %s (slot %u) = %d%s", who, slot, result, o.transfer && o.ticks ? ", after the card's time" : "");
+        if (probe) probed[slot] = result;
+    }
+    c.r[3] = static_cast<uint32_t>(result);
+}
+// The asynchronous forms: a refusal is returned; otherwise READY, and the
+// result goes to callback(slot, result) when the card is done.
 void finish_async(Cpu& c, uint32_t slot, Outcome o, uint32_t callback) {
     if (!o.transfer) {
         if (devices_log()) rt::log("card: an asynchronous call (slot %u) = %d", slot, o.result);
@@ -1573,16 +1586,23 @@ std::string take_card_problem() {
 }
 
 bool card_saving(uint64_t quiet_ns) {
-    return g_changes_under_way.load() != 0 || steady_now_ns() - g_last_change_ns.load() < int64_t(quiet_ns);
+    if (g_changes_under_way.load() != 0) return true;
+    const uint64_t last = g_last_change.load();
+    if (last == kNoChange) return false;
+    const uint64_t now = time_base();  // (another thread may have ended one since the load)
+    return (now > last ? now - last : 0) < ticks_from_us(quiet_ns / 1000);
 }
+
+bool card_in_use() { return card_busy() || card_saving(kCardQuietNs); }
 
 // ---- the settings menu's card manager (card.hpp)
 namespace {
 // What the card manager can't do now, if anything: a card in a call has a change on its way to
-// the folder (made when the game's thread runs again), which a change from here would cross.
+// the folder (made when the game's thread runs again), which a change from here would cross; and
+// between the calls of one save, the rest of it would go into a save changed from here.
 bool manager_refuses(uint32_t slot, std::string& error) {
     if (slot >= kSlots) error = "there is no such slot";
-    else if (card_busy()) error = "the game is using the memory card: close the menu a moment, then try again";
+    else if (card_in_use()) error = "the game is using the memory card: close the menu a moment, then try again";
     else if (!card_present(slot)) error = std::string("there is no card in slot ") + char('A' + slot);
     else return false;
     return true;
@@ -1697,6 +1717,10 @@ bool card_import(uint32_t slot, const fs::path& from, bool replace, std::string&
         error = qilin::utf8_path(from.filename()) + " wasn't imported: " + why;
         return false;
     }
+    // From the card's own folder: left there, the next look at the folder took it once more and said it couldn't be.
+    fs::path kept;
+    if (std::error_code ec; extension != kSuffix && in_card(slot, from) && !set_aside(from, kept, ec))
+        rt::log("saves: %s, imported, couldn't be renamed (%s)", qilin::utf8_path(from).c_str(), ec.message().c_str());
     manager_changed(slot);
     said = "Imported " + qilin::utf8_path(from.filename()) + " onto card " + char('A' + slot) + " as " + qilin::utf8_path(written.filename()) +
            (replaced ? " (the save it replaced is in the previous saves)." : ".");
@@ -1731,7 +1755,7 @@ bool set_card_inserted(uint32_t slot, bool in, std::string& error) {
         error = "slot A always holds a card";
         return false;
     }
-    if (card_busy()) {
+    if (card_in_use()) {
         error = "the game is using the memory card: close the menu a moment, then try again";
         return false;
     }

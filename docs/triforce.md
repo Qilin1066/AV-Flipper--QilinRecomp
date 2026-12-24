@@ -69,7 +69,7 @@ The card is written whole through a temporary file. Before it changes, the card 
 `save-backups/licence-card.bin.history`; the five latest copies are kept, and the settings menu's "Previous
 saves" lists them ("Arcade: licence-card") and puts one back at a restart, as it does for a memory card's
 saves. A card moved aside takes its copies with it. The rankings and the machine's own memory
-(`arcade-rankings.bin`, `arcade-backup.bin`) have no such copies.
+(`arcade-rankings.bin`, `arcade-backup.bin`) are kept so too, each as it was before a run first changed it.
 
 **The test menu** is the arcade owner's: tests of the controls, lamps and card reader, the game's
 assignments, the adjustment of wheel and pedals, race records and bookkeeping. F2 opens it, by a restart of the game, so not in the middle of a race. The service key (9)

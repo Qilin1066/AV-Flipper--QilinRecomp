@@ -124,8 +124,12 @@ struct Flat {
     bool clip;             // its scissor clips a pane: squeezed with it
     bool inset;            // a picture in a viewport of its own (a map): the viewport is what is placed
     bool text;             // a line of letters nearly as wide as the view, in one draw (row_of_letters)
+    bool row;              // a line of letters in one draw, whatever its width
+    bool fills;            // all across its player's side of a split screen (set_panes)
 };
 constexpr float kLetter = 0.1f;   // of the view's width: a letter's at most
+constexpr float kSide = 0.2f;     // of the view's width: what is by its side
+constexpr float kNotice = 0.06f;  // of its height: a notice's letters at least
 constexpr float kMargin = 0.005f;  // of the view's width: what ends this far inside its sides isn't a band across it
 bool inside(float x0, float x1, float left, float right) {
     const float margin = kMargin * (right - left);
@@ -329,8 +333,9 @@ void extent(const gx::Frame& f, const gx::Draw& d, const gx::State& s, float lo[
 
 // (set_own_places) A flat draw whose triangles, in their order, lie in places far apart is made a draw
 // for each: pieces drawn one after the other with one picture are one draw (recorder.cpp joins them),
-// a ball beside a score and the same ball in a notice below.
-void part_draws(gx::Frame& f) {
+// a ball beside a score and the same ball in a notice below. On a screen split down its middle (`split`)
+// also one with a word in each half, farther apart than two letters of a line are.
+void part_draws(gx::Frame& f, bool split) {
     constexpr float kFar = 0.25f;           // of the view, either way: between the pieces
     constexpr uint32_t kMost = 6 * 64;      // indices: a longer draw is a picture of its own
     thread_local gx::State s;
@@ -350,7 +355,10 @@ void part_draws(gx::Frame& f) {
             one.first_index = first + i;
             extent(f, one, s, tlo, thi);
             const auto apart = [&](unsigned a) { return std::max(tlo[a], lo[a]) - std::min(thi[a], hi[a]) > 2 * kFar; };  // (clip space is 2 across)
-            if (i > 0 && hi[0] >= lo[0] && thi[0] >= tlo[0] && (apart(0) || apart(1))) {
+            const float high = std::max(hi[1], thi[1]) - std::min(lo[1], tlo[1]);
+            const bool halves = split && std::max(tlo[0], lo[0]) >= 0 && std::min(thi[0], hi[0]) <= 0 &&
+                                (std::max(tlo[0], lo[0]) - std::min(thi[0], hi[0])) * std::fabs(one.viewport[2]) > 1.5f * high * std::fabs(one.viewport[3]);
+            if (i > 0 && hi[0] >= lo[0] && thi[0] >= tlo[0] && (apart(0) || apart(1) || halves)) {
                 // The rest becomes the next packet, looked at in its turn.
                 gx::Draw rest = f.draws[at];
                 rest.first_index = first + i, rest.index_count = count - i;
@@ -388,7 +396,14 @@ bool row_of_letters(const gx::Frame& f, gx::Draw one, const gx::State& s, float 
 // game drew it for (1: not widened), and moved in by the insets (fractions of the view).
 void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
     const bool own_places = g_own_places.load(std::memory_order_relaxed);
-    if (own_places && p == Place::edges) part_draws(f);
+    if (own_places && p == Place::edges) {
+        float width, height;
+        frame_size(f, width, height);
+        part_draws(f, g_panes.load(std::memory_order_relaxed) && std::any_of(f.draws.begin(), f.draws.end(), [&](const gx::Draw& d) {
+                       const Box b = cut(viewport_of(d), d);
+                       return is_port(d) && std::fabs(b.x0 - 0.5f * width) <= 0.02f * width && b.x1 >= 0.98f * width;
+                   }));
+    }
 
     float frame_width, frame_height;
     frame_size(f, frame_width, frame_height);
@@ -481,26 +496,83 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
                 return q.packet > pi && q.from.x0 < fl.x1 && q.from.x1 > fl.x0 && q.from.y0 < fl.y1 && q.from.y1 > fl.y0;
             }))
             continue;
+        fl.row = fl.text || (own_places && fl.x1 - fl.x0 >= view_width / 6 && row_of_letters(f, d, s, view_width));
         fl.follows = (follows && follows(f, d)) || (s.projection[3][3] != 1.0f && models_follow);
         flats.push_back(fl);
     }
     if (flats.empty()) return;
+
+    const bool together = p == Place::middle && g_together.load(std::memory_order_relaxed);
+
+    // (set_panes) What is drawn under the whole screen but lies in one side of a screen split down its
+    // middle there (with three players, only the lower half is): that player's view is its view, before the
+    // lines are made (two players' "FALL OUT" aren't one line). With something across the split over the
+    // same lines (a menu, a notice), a thing no wider may be a piece of that and stays the screen's.
+    if (!together && g_panes.load(std::memory_order_relaxed)) {
+        const float half = 0.5f * frame_width, slack = 0.02f * frame_width;
+        const auto whole = [&](const Flat& a) { return !a.follows && a.right - a.left >= kFills * frame_width; };
+        const auto split_at = [&](float y) -> const Box* {
+            const auto q = std::find_if(ports.begin(), ports.end(), [&](const Box& b) { return std::fabs(b.x0 - half) <= slack && b.x1 >= frame_width - slack && b.y0 <= y && y <= b.y1; });
+            return q == ports.end() ? nullptr : &*q;
+        };
+        if (std::any_of(ports.begin(), ports.end(), [&](const Box& b) { return std::fabs(b.x0 - half) <= slack && b.x1 >= frame_width - slack; })) {
+            // What is across the split: a piece itself, or two letters of one line, one at each side of it.
+            thread_local std::vector<Box> across_split;
+            across_split.clear();
+            for (uint32_t i = 0; i < flats.size(); ++i) {
+                const Flat& a = flats[i];
+                if (!whole(a) || a.x0 >= half) continue;
+                if (a.x1 > half + slack) {
+                    if (a.x0 < half - slack) across_split.push_back({a.x0, a.y0, a.x1, a.y1});
+                    continue;
+                }
+                const float high = a.y1 - a.y0;
+                if (half - a.x1 > 1.5f * high) continue;
+                for (const Flat& b : flats)
+                    if (whole(b) && b.x1 > half && b.x0 > a.x0 && b.x0 - a.x1 <= 1.5f * high && std::fabs(a.y0 - b.y0) <= 0.1f * high && std::fabs(a.y1 - b.y1) <= 0.1f * high) {
+                        across_split.push_back({a.x0, a.y0, b.x1, b.y1});
+                        break;
+                    }
+            }
+            for (Flat& a : flats) {
+                if (!whole(a) || (a.x0 < half && a.x1 > half)) continue;
+                const Box* const port = split_at(0.5f * (a.y0 + a.y1));
+                if (!port || std::any_of(across_split.begin(), across_split.end(), [&](const Box& q) { return q.y0 < a.y1 && q.y1 > a.y0 && a.x1 - a.x0 <= q.x1 - q.x0; })) continue;
+                (a.x1 <= half ? a.right : a.left) = half;
+                a.top = port->y0, a.bottom = port->y1;
+                a.fills = !a.row && a.x1 - a.x0 >= kFills * half;
+            }
+            std::erase_if(flats, [](const Flat& a) { return a.fills; });  // (left as drawn, as what fills the whole view is)
+        }
+    }
 
     // Lines: a part is the draws that sit side by side in one view.
     const float line_gap = g_line_gap.load(std::memory_order_relaxed), line_heights = g_line_heights.load(std::memory_order_relaxed);
     thread_local std::vector<uint32_t> part;
     part.resize(flats.size());
     std::iota(part.begin(), part.end(), 0u);
+    // A notice in one draw, over smaller letters in its way (a player's name and score) or beside a gauge
+    // that stands taller at the view's side: no line with them.
+    const auto falls_over = [](const Flat& notice, const Flat& q) {
+        const float width = notice.right - notice.left, high = notice.y1 - notice.y0, q_high = q.y1 - q.y0;
+        if (!notice.row || high < kNotice * (notice.bottom - notice.top) || notice.x1 - notice.x0 < width / 3 ||
+            std::fabs((notice.x0 + notice.x1) - (notice.left + notice.right)) > 0.04f * width)
+            return false;
+        const float middle = 0.5f * (q.x0 + q.x1);
+        if (q_high >= 1.25f * high) return middle <= q.left + kSide * width || middle >= q.right - kSide * width;
+        return q_high <= 0.85f * high && q.x1 - q.x0 <= 1.5f * kLetter * width &&
+               std::min(notice.x1, q.x1) - std::max(notice.x0, q.x0) >= 0.2f * (q.x1 - q.x0);
+    };
     const auto root = [&](uint32_t i) {
         while (part[i] != i) i = part[i] = part[part[i]];
         return i;
     };
-    const bool together = p == Place::middle && g_together.load(std::memory_order_relaxed);
     for (uint32_t i = 0; i < flats.size(); ++i)
         for (uint32_t j = i + 1; j < flats.size(); ++j) {
             const Flat& a = flats[i];
             const Flat& b = flats[j];
             if (a.left != b.left || a.right != b.right || a.follows || b.follows) continue;
+            if (falls_over(a, b) || falls_over(b, a)) continue;
             const float shared = std::min(a.y1, b.y1) - std::max(a.y0, b.y0);
             const float ha = a.y1 - a.y0, hb = b.y1 - b.y0;
             if (shared < 0.5f * std::min(ha, hb) || !(shared > 0) || std::max(ha, hb) > line_heights * std::min(ha, hb)) continue;
@@ -548,8 +620,6 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
         // A notice about the middle ("ROUND 1", "FALL OUT") whose first letter comes near a gauge at the view's
         // side, or its last near one at the other: what stands by the side, beyond the notice and taller than
         // its letters, keeps its side. (In a text of small letters, what is beyond a row of one height is its own.)
-        constexpr float kSide = 0.2f;     // of the view's width: what is by its side
-        constexpr float kNotice = 0.06f;  // of its height: a notice's letters at least
         thread_local std::vector<uint8_t> done;
         done.assign(flats.size(), 0);
         for (uint32_t i = 0; i < flats.size(); ++i) {
@@ -573,6 +643,29 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
             bool one_text = true;
             for (const auto& [from, to] : letters) one_text = one_text && from - hi <= 1.2f * (a.y1 - a.y0), hi = std::max(hi, to);
             if (!one_text || std::fabs((lo + hi) - (a.left + a.right)) > 0.04f * view_width || hi - lo < view_width / 3) continue;
+            // Smaller letters it falls over (a player's name and score) are no part of it, but lines of their own.
+            thread_local std::vector<uint32_t> under;
+            under.clear();
+            for (uint32_t j = 0; j < flats.size(); ++j) {
+                const Flat& q = flats[j];
+                if (part[j] == part[i] && letter(q) && q.y1 - q.y0 <= 0.85f * (a.y1 - a.y0) &&
+                    std::any_of(letters.begin(), letters.end(), [&](const auto& l) { return std::min(l.second, q.x1) - std::max(l.first, q.x0) >= 0.2f * (q.x1 - q.x0); }))
+                    under.push_back(j);
+            }
+            if (!under.empty()) {
+                const uint32_t whole = part[i];
+                uint32_t rest = ~0u;
+                for (uint32_t j = 0; j < flats.size(); ++j)
+                    if (part[j] == whole && std::find(under.begin(), under.end(), j) == under.end()) rest = std::min(rest, j);
+                for (uint32_t j = 0; j < flats.size(); ++j)
+                    if (part[j] == whole) part[j] = rest;
+                std::sort(under.begin(), under.end(), [&](uint32_t l, uint32_t r) { return flats[l].x0 < flats[r].x0; });
+                for (size_t n = 0; n < under.size(); ++n) {
+                    const Flat& q = flats[under[n]];
+                    const bool goes_on = n && q.x0 - flats[under[n - 1]].x1 <= 2.0f * (q.y1 - q.y0) && std::min(q.y1, flats[under[n - 1]].y1) > std::max(q.y0, flats[under[n - 1]].y0);
+                    part[under[n]] = goes_on ? part[under[n - 1]] : under[n];
+                }
+            }
             for (const bool at_left : {true, false}) {
                 uint32_t first = ~0u;
                 float top = 1e30f, bottom = -1e30f;  // of what is beyond
@@ -621,7 +714,7 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
         const auto width = [](const Flat& q) { return q.x1 - q.x0; };
         for (uint32_t i = 0; i < flats.size(); ++i) {
             const Flat& bar = flats[i];
-            if (bar.follows || width(bar) < 8.0f * (bar.y1 - bar.y0)) continue;
+            if (bar.follows || bar.row || width(bar) < 8.0f * (bar.y1 - bar.y0)) continue;
             for (uint32_t j = 0; j < flats.size(); ++j) {
                 const Flat& mark = flats[j];
                 const float at = 0.5f * (mark.x0 + mark.x1);
@@ -673,33 +766,6 @@ void squeeze(gx::Frame& f, float w, Place p, float across, float down) {
             todo.pop_back();
             for (const uint32_t b : lines)
                 if (!text[b] && next(a, b)) text[b] = 1, todo.push_back(b);
-        }
-    }
-
-    // (set_panes) A part drawn under the whole screen but lying in one side of a screen split down its
-    // middle there (with three players, only the lower half is): that side is its view. With something across
-    // the split over the same lines (a menu, a question), it may be a piece of that and stays the screen's.
-    if (!together && g_panes.load(std::memory_order_relaxed)) {
-        const float half = 0.5f * frame_width, slack = 0.02f * frame_width;
-        const auto whole = [&](const Flat& a) { return a.right - a.left >= kFills * frame_width; };
-        const auto split_at = [&](float y) {
-            return std::any_of(ports.begin(), ports.end(), [&](const Box& q) { return std::fabs(q.x0 - half) <= slack && q.x1 >= frame_width - slack && q.y0 <= y && y <= q.y1; });
-        };
-        thread_local std::vector<uint8_t> side;
-        side.assign(flats.size(), 0);
-        for (uint32_t i = 0; i < flats.size(); ++i) {
-            const uint32_t r = root(i);
-            if (!whole(flats[i]) || flats[i].follows || (x0[r] < half && x1[r] > half) || !split_at(0.5f * (y0[r] + y1[r]))) continue;
-            bool across_split = false;
-            for (uint32_t j = 0; j < flats.size() && !across_split; ++j) {
-                const uint32_t q = root(j);
-                across_split = whole(flats[j]) && x0[q] < half - slack && x1[q] > half + slack && y0[q] < y1[r] && y1[q] > y0[r];
-            }
-            if (!across_split) side[i] = x1[r] <= half ? 1 : 2;
-        }
-        for (uint32_t i = 0; i < flats.size(); ++i) {
-            if (side[i] == 1) flats[i].right = half;
-            if (side[i] == 2) flats[i].left = half;
         }
     }
 

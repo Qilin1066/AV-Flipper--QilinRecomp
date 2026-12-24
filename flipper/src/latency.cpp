@@ -262,7 +262,7 @@ static void slow_presented() {
     if (double(gap) >= slow_from_ms() * 1e6 && said < 200) {
         ++said;
         static constexpr const char* kNames[kParts] = {"waiting for the GPU", "textures", "making images", "making buffers", "waiting for pipelines", "giving images back",
-                                                       "copies for the CPU", "waiting for the writer", "submitting", "drawing", "pictures between", "presenting"};
+                                                       "copies for the CPU", "waiting for the writer", "submitting", "drawing", "pictures between", "presenting", "making copies' images"};
         std::string line;
         uint64_t in_all = 0;
         for (size_t i = 0; i < kParts; ++i) {

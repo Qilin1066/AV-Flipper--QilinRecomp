@@ -5370,7 +5370,7 @@ int gp_fifo() {
     std::_Exit(g_failures ? 1 : 0);  // (the GPU thread is detached and waiting)
 }
 
-// --no-threads-test: the renderer's own threads (the pipelines' compilers, their saver, the writer of a
+// --no-threads-test: the renderer's own threads (the pipelines' compilers, their saver, the maker of the copies', the writer of a
 // frame's buffers) refused by the system: the same picture as with them. A frame large enough for the writer.
 // On a device without dynamic blend state: that has one thread more, and makes no pipelines before the
 // first frame (90 otherwise, for each of the two renderers: minutes under lavapipe with ASan).
@@ -5392,7 +5392,7 @@ int no_threads(host::Gpu& device) {
     const std::vector<uint8_t> without = picture(1000);
     const int asked = 1000 - rt::g_refuse_threads.load();
     const std::vector<uint8_t> with = picture(0);
-    check(asked == 4, "no threads: the compilers', the saver's, the new blend states' and the writer's were asked for and refused (" + std::to_string(asked) + ")");
+    check(asked == 5, "no threads: the compilers', the saver's, the copies' pipelines', the new blend states' and the writer's were asked for and refused (" + std::to_string(asked) + ")");
     check(near(at(without, 84, 54), 154, 25, 96) && without == with, "no threads: the frame is drawn all the same");
     return g_failures ? 1 : 0;
 }

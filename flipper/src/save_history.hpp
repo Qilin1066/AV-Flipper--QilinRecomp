@@ -1,6 +1,7 @@
 // Bounded save history, stored beside the memory cards' folders (card.cpp):
 // <folder>/save-backups/card-a/<file>.history/<time>.bak. F-Zero AX's licence cards, which lie in
-// the user folder itself (licence-card.bin, licence-card-1.bin ...: triforce.cpp), have one too.
+// the user folder itself (licence-card.bin, licence-card-1.bin ...: triforce.cpp), have one too, and
+// so do its cabinet's memories there (arcade-rankings.bin, arcade-backup.bin).
 #pragma once
 #include <filesystem>
 #include <string>
@@ -8,7 +9,7 @@
 namespace avf {
 struct SaveBackup { std::filesystem::path file; std::string label; };
 // Keep the five most recent pre-write copies per card file. `folder` is the
-// user folder, `file` a file in its card-a or card-b, or a licence card.
+// user folder, `file` a file in its card-a or card-b, or one of the arcade's.
 bool backup_save(const std::filesystem::path& folder, const std::filesystem::path& file, std::string& error);
 // A card file renamed from `from` to `to` (both such files) takes its history with it, so a
 // backup restores over the file under its new name rather than beside it as a second copy.

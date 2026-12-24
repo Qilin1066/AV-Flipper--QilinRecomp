@@ -234,6 +234,48 @@ void test_parted(float aspect) {
         check(f->draws[0].index_count == 12 && f->draws[3].index_count == 6, "each with its own triangles");
     }
     if (f) gx::recycle_frame(std::move(f));
+    // Two players' notices in one draw, over the first one's name (set_panes): each in the middle of its half.
+    hud::set_panes(true);
+    f = record([&] {
+        g.scissor(321, 0, 319, 480), g.quad(600, 200, 630, 220), g.scissor(0, 0, 640, 480);  // the half at the right
+        g.quad(18, 15, 42, 32);
+        for (const float x : {0.0f, 320.0f})
+            for (int i = 0; i < 7; ++i) g.quad(x + float(35 + 36 * i), 13, x + float(69 + 36 * i), 45, x == 0 && i == 0);
+        g.quad(282, 10, 295, 120), g.quad(272, 40, 368, 60);  // a gauge at the first one's side, a banner across the split
+    });
+    check(f && f->draws.size() == 7, "a draw with a word in each half is two");
+    if (f && f->draws.size() == 7)
+        at(*f, 3, 282, 295, 320, "the gauge"), at(*f, 4, 272, 368, 320, "the banner");
+    if (f && f->draws.size() == 7)
+        at(*f, 1, 18, 42, 0, "the name"), at(*f, 2, 35, 285, 160, "the first half's word"), at(*f, 6, 355, 605, 480, "the other's");
+    if (f) gx::recycle_frame(std::move(f));
+    // The same with all that stands in such a quarter (Monkey Target's), the words falling past it.
+    for (const float y : {-10.0f, 13.0f, 50.0f, 75.0f, 96.0f, 112.0f}) {
+        f = record([&] {
+            g.scissor(320, 0, 320, 224), g.quad(600, 200, 630, 220), g.scissor(0, 0, 640, 480);
+            g.quad(0, 0, 320, 224);  // over all of the first quarter
+            for (const float x : {0.0f, 320.0f}) {
+                g.quad(x + 21, 47, x + 69, 97), g.quad(x + 16, 112, x + 74, 166), g.quad(x + 16, 15, x + 44, 30);  // the wind, the radar, the name
+                g.quad(x + 282, 47, x + 295, 160), g.quad(x + 243, 143, x + 278, 155);                              // the height, a mark by it
+            }
+            for (const float x : {0.0f, 320.0f})
+                for (int i = 0; i < 7; ++i) g.quad(x + float(30 + 38 * i), y, x + float(63 + 38 * i), y + 30, x == 0 && i == 0);
+        });
+        check(f && f->draws.size() == 15, "a quarter's things and its falling word");
+        if (f && f->draws.size() == 15) {
+            check(close(span_of(*f, 1).x0, 0) && close(span_of(*f, 1).x1, 320), "what fills a quarter is left as drawn");
+            const std::string when = " with the word at " + std::to_string(int(y));
+            for (const size_t q : {size_t{0}, size_t{1}}) {
+                const float x = 320.0f * float(q);
+                const size_t n = 2 + 5 * q;
+                at(*f, n, x + 21, x + 69, x, "the wind" + when), at(*f, n + 1, x + 16, x + 74, x, "the radar" + when), at(*f, n + 2, x + 16, x + 44, x, "the name" + when);
+                at(*f, n + 3, x + 282, x + 295, x + 320, "the height" + when), at(*f, n + 4, x + 243, x + 278, x + 320, "its mark" + when);
+                at(*f, q ? 14 : 12, x + 30, x + 291, x + 160, "the word" + when);
+            }
+        }
+        if (f) gx::recycle_frame(std::move(f));
+    }
+    hud::set_panes(false);
     f = record([&] { g.quad(20, 20, 200, 40), g.quad(440, 20, 620, 40, false); });
     check(f && f->draws.size() == 3, "a draw with a bar at each side is two");
     if (f && f->draws.size() == 3) at(*f, 0, 20, 200, 0, "the left bar"), at(*f, 2, 440, 620, 640, "the right bar");
@@ -519,6 +561,33 @@ void test_hud() {
                   for (int i = 0; i < 4; ++i) g.quad(float(241 + 32 * i), 404, float(262 + 32 * i), 425);
               },
               {{0, 0, "the first word"}, {5, 320, "the other"}}, 9);
+        // Four players (set_panes): each one's "FALL OUT" over his name and score, all under the whole screen,
+        // is in the middle of his quarter, and the name and score stay; a notice across the split is the screen's.
+        hud::set_panes(true);
+        const auto quarters = [](Gx& g, bool words) {
+            g.scissor(321, 0, 319, 239), g.quad(600, 200, 630, 220);    // 0, 1: the quarters at the right
+            g.scissor(321, 241, 319, 239), g.quad(600, 441, 630, 461);
+            g.scissor(0, 0, 640, 480);
+            for (const float x : {0.0f, 320.0f}) {
+                g.quad(x + 18, 15, x + 42, 32), g.quad(x + 115, 15, x + 127, 32);  // 2, 3 and 4, 5: a name, a score
+            }
+            for (const float x : {0.0f, 320.0f})  // 6 to 12, 13 to 19
+                for (int i = 0; words && i < 8; ++i)
+                    if (i != 4) g.quad(x + float(i < 4 ? 35 + 34 * i : 19 + 34 * i), 13, x + float(i < 4 ? 63 + 34 * i : 47 + 34 * i), 40);
+        };
+        const auto notices = [&](Gx& g) { quarters(g, true); };
+        scene("a notice in each quarter", hud::Place::edges, aspect, notices,
+              {{2, 0, "a name"}, {3, 160, "its score"}, {4, 320, "the other's name"}, {5, 480, "his score"}, {6, 160, "the notice"}, {12, 160, "its last letter"},
+               {13, 480, "the other's"}, {19, 480, "its last letter"}}, 20);
+        scene("the quarters without it", hud::Place::edges, aspect, [&](Gx& g) { quarters(g, false); },
+              {{2, 0, "a name"}, {3, 160, "its score"}, {4, 320, "the other's name"}, {5, 480, "his score"}}, 6);
+        scene("a notice across the split", hud::Place::edges, aspect,
+              [&](Gx& g) {
+                  quarters(g, false);
+                  for (int i = 0; i < 6; ++i) g.quad(float(202 + 40 * i), 200, float(236 + 40 * i), 236);  // 6 to 11: none on the split
+              },
+              {{6, 320, "its first letter"}, {8, 320, "the one before the split"}, {9, 320, "the one after"}, {11, 320, "its last"}}, 12);
+        hud::set_panes(false);
         // A text written letter by letter in a box about the middle: a full line, and the next one's first word.
         scene("a text in its box", hud::Place::edges, aspect,
               [](Gx& g) { g.quad(60, 380, 580, 460), g.quad(150, 385, 490, 405), g.quad(70, 410, 95, 430); },

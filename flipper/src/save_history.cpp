@@ -83,9 +83,13 @@ bool licence_card(const fs::path& relative) {
     if (name.empty()) return true;
     return name.size() >= 2 && name.size() <= 4 && name[0] == '-' && name.find_first_not_of("0123456789", 1) == name.npos;
 }
-// A save lives on a memory card: <folder>/card-a or card-b (card.cpp), one host file each; or is a licence card.
+// Those, and the cabinet's own memories (triforce.cpp): the rankings and the battery-backed settings.
+bool arcade_file(const fs::path& relative) {
+    return relative == "arcade-rankings.bin" || relative == "arcade-backup.bin" || licence_card(relative);
+}
+// A save lives on a memory card: <folder>/card-a or card-b (card.cpp), one host file each; or is the arcade's.
 bool on_a_card(const fs::path& relative) {
-    if (licence_card(relative)) return true;
+    if (arcade_file(relative)) return true;
     const auto first = relative.begin();
     return first != relative.end() && (*first == "card-a" || *first == "card-b") && std::next(first) != relative.end();
 }
@@ -306,7 +310,7 @@ std::vector<SaveBackup> save_backups(const fs::path& folder) {
                     label = formatted;
             }
             const fs::path saved = target.lexically_relative(folder);
-            const std::string kind = licence_card(saved) ? "Arcade: " : *saved.begin() == "card-a" ? "Card A: " : "Card B: ";
+            const std::string kind = arcade_file(saved) ? "Arcade: " : *saved.begin() == "card-a" ? "Card A: " : "Card B: ";
             // The card file's name as the game gives it, not as the host's file name escapes it (%20 and
             // the like, card.cpp's host_name); and whether that save is still on the card: a deleted
             // one's copies looked like any other's, and a player looking for it couldn't tell.
@@ -319,7 +323,7 @@ std::vector<SaveBackup> save_backups(const fs::path& folder) {
             }
             std::error_code there_ec;
             const bool there = fs::exists(target, there_ec);
-            out.push_back({it->path(), kind + shown + " / " + label + (there || there_ec ? "" : licence_card(saved) ? " (no longer there)" : " (no longer on the card)")});
+            out.push_back({it->path(), kind + shown + " / " + label + (there || there_ec ? "" : arcade_file(saved) ? " (no longer there)" : " (no longer on the card)")});
         }
     }
     std::sort(out.begin(), out.end(), [](const SaveBackup& a, const SaveBackup& b) {
@@ -447,13 +451,13 @@ void remove_cut_short_backups(const fs::path& folder) {
     // A restore cut short leaves its staging folder beside the save (<save>.stage<n>, with the copy
     // it was putting back): the card's listing passes over folders, so they stayed for good, and
     // after 64 of them every restore failed for want of a free name. Old ones go, as below.
-    for (const char* card : {"card-a", "card-b", ""}) {  // ("": the licence cards' own place)
+    for (const char* card : {"card-a", "card-b", ""}) {  // ("": the arcade's files' own place)
         std::vector<fs::path> stages;
         for (fs::directory_iterator it(folder / card, ec), end; !ec && it != end; it.increment(ec)) {
             std::error_code entry_ec;
             if (!fs::is_directory(it->symlink_status(entry_ec)) || entry_ec) continue;
             const std::string extension = qilin::utf8_path(it->path().extension());
-            if (!*card && !licence_card(it->path().stem())) continue;
+            if (!*card && !arcade_file(it->path().stem())) continue;
             if (extension.size() <= 6 || !extension.starts_with(".stage") ||
                 extension.find_first_not_of("0123456789", 6) != std::string::npos)
                 continue;

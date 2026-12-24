@@ -119,6 +119,9 @@ private:
     void take_picked_file();        // Android: what the file picker gave an export or an import (menu.cpp's Picker)
     // The game started again (the settings saved, a card change under way made first): a restore, an import.
     void restart_game();
+    void restart_when_saved();
+    [[noreturn]] void restart_now();
+    uint64_t restart_by_ = 0;  // a restart waiting for the game's save to end, until this time (SDL's ms; 0: none)
     void draw_hint();
     void draw_starting();
     void draw_frame_times();

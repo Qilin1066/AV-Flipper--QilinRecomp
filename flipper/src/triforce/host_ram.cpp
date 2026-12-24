@@ -4,6 +4,7 @@
 #include <cstring>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 #include "qilin/rt/file.hpp"
 #include "qilin/rt/system.hpp"
@@ -24,7 +25,7 @@ HostRam::~HostRam() {
     if (opened()) flush();
 }
 
-std::string HostRam::open(const std::filesystem::path& file, std::size_t size) {
+std::string HostRam::open(const std::filesystem::path& file, std::size_t size, std::function<void()> before_first_write) {
     std::error_code ec;
     std::string found;
     const bool there = std::filesystem::exists(file, ec);
@@ -33,6 +34,7 @@ std::string HostRam::open(const std::filesystem::path& file, std::size_t size) {
     if (there && found.size() != size)
         return "it holds " + std::to_string(found.size()) + " bytes, not " + std::to_string(size) + "; move it away to start afresh";
     file_ = file;
+    before_first_write_ = std::move(before_first_write);
     bytes_.assign(size, 0);
     if (there) std::memcpy(bytes_.data(), found.data(), size);
     try {
@@ -72,6 +74,7 @@ bool HostRam::save(std::unique_lock<std::mutex>& lock) {
     const uint64_t now = changes_;
     const std::vector<uint8_t> copy = bytes_;
     lock.unlock();
+    if (const auto before = std::exchange(before_first_write_, {})) before();
     std::error_code ec;
     const bool ok = qilin::rt::write_file_atomically(file_, {reinterpret_cast<const char*>(copy.data()), copy.size()}, &ec);
     if (!ok) qilin::rt::log("arcade memory: %s couldn't be saved (%s)", file_.filename().string().c_str(), ec.message().c_str());

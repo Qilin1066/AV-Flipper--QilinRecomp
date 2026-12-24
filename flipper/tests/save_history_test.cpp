@@ -257,11 +257,28 @@ int main() {
         kept = avf::save_backups(root);
         check(kept.size() == 2 && kept[0].label.starts_with("Arcade: licence-card-1 / ") && !kept[0].label.contains("no longer"), "under its new name");
         bool refused = true;
-        for (const char* other : {"licence-card-.bin", "licence-card-x.bin", "licence-cards.bin", "arcade-rankings.bin", "settings.ini"}) {
+        for (const char* other : {"licence-card-.bin", "licence-card-x.bin", "licence-cards.bin", "arcade-rankings.bin.tmp", "arcade.bin", "settings.ini"}) {
             std::ofstream(root / other, std::ios::binary) << "x";
             refused = refused && !avf::backup_save(root, root / other, error);
         }
         check(refused, "no other file of the folder has");
+        for (const char* memory : {"arcade-rankings.bin", "arcade-backup.bin"}) {
+            const fs::path file = root / memory;
+            fs::path stage = file;
+            stage += ".stage0";
+            std::ofstream(file, std::ios::binary) << "last week";
+            check(avf::backup_save(root, file, error), "the cabinet's memories have one");
+            std::ofstream(file, std::ios::binary) << "today";
+            fs::create_directories(stage);
+            fs::last_write_time(stage, fs::file_time_type::clock::now() - std::chrono::hours(1));
+            kept = avf::save_backups(root);
+            check(!kept.empty() && kept[0].label.starts_with("Arcade: arcade-") && avf::request_save_restore(root, kept[0].file, error) &&
+                      avf::apply_save_restore(root, error) && read(file) == "last week" && !fs::exists(stage),
+                  "are put back from it, and an old staging folder goes");
+            fs::remove(file);
+            kept = avf::save_backups(root);
+            check(!kept.empty() && kept[0].label.contains("(no longer there)"), "one deleted is said to be");
+        }
     }
     {
         // A restore chosen, then a save made before the restart (the reset lets a write finish): the

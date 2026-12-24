@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <cstdint>
 #include <initializer_list>
 #include <iterator>
@@ -325,6 +326,19 @@ void test_natives(const fs::path& folder) {
     check(rt::peek32(in) == 0x12345678, "natives: its last word");
     check(flush() && fs::file_size(folder / "arcade-backup.bin") == 0x10000 && fs::file_size(folder / "arcade-rankings.bin") == 0x300000,
           "natives: both are files");
+    // The run began without them: their first saves had nothing to keep. A file there before is kept once a run.
+    check(avf::save_backups(folder).empty(), "natives: nothing was there to keep");
+    {
+        const fs::path kept = folder / "kept.bin";
+        std::ofstream(kept, std::ios::binary) << std::string(16, 'a');
+        int calls = 0;
+        char seen = 0;
+        HostRam ram;
+        check(ram.open(kept, 16, [&] { ++calls, seen = char(std::ifstream(kept, std::ios::binary).get()); }).empty() && ram.flush() && calls == 0,
+              "memory: unchanged, nothing is kept");
+        check(ram.write(0, "bb", 2) && ram.flush() && ram.write(0, "cc", 2) && ram.flush() && calls == 1 && seen == 'a',
+              "memory: the file as it was is there to be kept before the first write of a run, and only then");
+    }
 }
 
 // The card button's file: kept in the save history before it changes, and put back from there.

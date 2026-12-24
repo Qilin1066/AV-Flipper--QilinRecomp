@@ -53,6 +53,7 @@ namespace {
 constexpr uint64_t kHintMs = 10000;    // how long the hint shows at the start
 constexpr uint64_t kBannerMs = 6000;   // and a capture's file name
 constexpr uint64_t kCaptureMs = 6000;  // how long a control waits to be pressed
+constexpr uint64_t kRestartWaitMs = 5000;  // how long a restart waits for the game's save (as a quit)
 constexpr unsigned kCaptureFrames = 4; // F9: this many pictures in a row
 #if defined(QILIN_ANDROID)
 constexpr const char* kHint = "The Settings button or Back (controller: Back + Start): settings";  // (GameActivity.java's)
@@ -572,6 +573,7 @@ bool Menu::handle(const void* event) {
 }
 
 void Menu::toggle() {
+    if (restart_by_) return;  // (the game is about to start again)
     if (open_ || opening_) {
         close();
         return;
@@ -633,7 +635,8 @@ void Menu::bind(const Binding& b) {
 
 void Menu::tick() {
     if (!ok_) return;
-    if (opening_ && game_parked()) {
+    restart_when_saved();
+    if (opening_ && !restart_by_ && game_parked()) {
         opening_ = false, open_ = true, hint_until_ = 0;
         ImGui::GetIO().ClearInputKeys();
     }
@@ -1557,9 +1560,38 @@ void Menu::display_page() {
 }
 
 void Menu::restart_game() {
-    // A save the game had under way as the menu opened (its thread parked mid-save) is written
-    // whole first: the restart went without it, and that save was lost.
-    if (const unsigned made = card_finish_now()) qilin::rt::log("restart: %u memory card change%s under way made first", made, made == 1 ? "" : "s");
+    // In the middle of a save (several calls, the game parked between or in them): the menu closes
+    // and the game runs on until it is done (tick), as for a quit; ended there, the save was half the
+    // new one and half the old.
+    if (card_saving(kCardQuietNs)) {
+        restart_by_ = SDL_GetTicks() + kRestartWaitMs;
+        close_asked_ = true;
+        notify("The game finishes its save, then starts again.");
+        return;
+    }
+    restart_now();
+}
+
+// The restart waiting for the game's save: once the card is quiet (or the time is up) the game is
+// parked again, and then it goes.
+void Menu::restart_when_saved() {
+    if (!restart_by_ || open_) return;
+    const uint64_t now = SDL_GetTicks();
+    if (!opening_) {
+        if (card_saving(kCardQuietNs) && now < restart_by_) return;
+        opening_ = true;
+        request_pause(true);
+    } else if (game_parked() || now >= restart_by_ + 2000) {
+        restart_now();
+    }
+}
+
+void Menu::restart_now() {
+    // A change still under way is made whole first: the restart went without it, and that save was
+    // lost. (Only with the game parked: the cards are its thread's.)
+    if (!game_parked()) qilin::rt::log("restart: the game didn't stop for it");
+    else if (const unsigned made = card_finish_now()) qilin::rt::log("restart: %u memory card change%s under way made first", made, made == 1 ? "" : "s");
+    shot_writer_.finish();  // (a report or a screenshot just asked for: cut short, it was a broken file)
     restart_program();
 }
 
@@ -1621,6 +1653,11 @@ void Menu::take_picked_file() {
     constexpr size_t kMost = size_t{20} << 20;  // (a card's 16 MB and a card manager's header over it)
     const bool out = asked == Picker::Asked::export_to;
     const std::string name = qilin::utf8_path(file.filename());
+    if (!uri.empty() && !out && !open_) {
+        // (The menu made again after a lost device, closed: the game runs, and the cards are its thread's.)
+        uri.clear(), error = "the settings menu had closed: open it and import again";
+        notify("Not imported: " + error);
+    }
     if (!uri.empty() && out) {
         if (copy_file(qilin::utf8_path(file), uri, kMost, error)) card_note_ = "Exported " + name + " to the place you chose.";
     } else if (!uri.empty()) {
@@ -1697,7 +1734,7 @@ void Menu::cards_section() {
     ImGui::SeparatorText("Memory cards");
     if (!cards_loaded_) cards_section_defaults();
     const auto changed = [&] { cards_loaded_ = false, history_loaded_ = false; };
-    const bool busy = card_busy();
+    const bool busy = card_in_use();
     if (busy) ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "The game is using the memory card: close the menu a moment to let it finish, then come back.");
     ImGui::BeginDisabled(busy);
     for (uint32_t slot = 0; slot < 2; ++slot) {

@@ -246,7 +246,15 @@ void start(const std::filesystem::path& folder, Region region) {
     cab.board = Baseboard(region);
     cab.card_file = folder / "licence-card.bin";
     const auto open = [&](HostRam& ram, const char* name, std::size_t bytes) {
-        const std::string why = ram.open(folder / name, bytes);
+        // As the last run left it, kept in the save history before this one changes it. (The memory is
+        // saved without the copy too: the game can't be told that it wasn't.)
+        const auto keep = [folder, name] {
+            const std::filesystem::path file = folder / name;
+            std::error_code ec;
+            if (std::string why; std::filesystem::exists(file, ec) && !backup_save(folder, file, why))
+                rt::log("arcade memory: %s as it was couldn't be kept in save-backups (%s)", name, why.c_str());
+        };
+        const std::string why = ram.open(folder / name, bytes, keep);
         if (!why.empty()) rt::fatal(nullptr, "%s in the data folder: %s", name, why.c_str());
     };
     open(cab.backup, "arcade-backup.bin", kBackupBytes);

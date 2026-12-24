@@ -55,6 +55,9 @@
 #include <type_traits>
 #include <unordered_map>
 #include <iterator>
+#include <memory>
+#include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -1056,8 +1059,13 @@ struct Renderer::Impl {
     std::vector<uint32_t> ground_instance;  // this frame's draws': their constants' place (ground and lit draws; 0 for the rest)
     double spec_ms = 0;      // time the worker spent compiling (under spec_lock)
     uint64_t spec_count = 0;
-    std::map<unsigned, VkPipeline> clear_pipelines;  // colour mask | depth write << 4 | samples << 8
-    std::map<uint64_t, VkPipeline> copy_pipelines;  // by copy_kind and samples
+    // The pipelines of clears and copies, by clear_key and copy_key. Made ahead by a worker (build_kinds)
+    // and the recorder's thread (make_kinds), else as first drawn with: whichever is first, nobody waits for another.
+    std::map<uint64_t, VkPipeline> plain_pipelines;  // under plain_lock
+    std::mutex plain_lock;
+    std::thread kinds_worker;
+    std::atomic<bool> kinds_quit{false};
+    bool kinds_asked = false;  // (the main thread's)
     static constexpr bool kPaletteShader = std::size(::kPaletteFrag) > 1;
     VkShaderModule palette_frag = VK_NULL_HANDLE;  // these four only with it (compose)
     VkDescriptorSetLayout palette_set_layout = VK_NULL_HANDLE;
@@ -1159,6 +1167,9 @@ struct Renderer::Impl {
             Buffer buffer;
         };
         std::vector<Ready> ready;     // the slots' next buffers (make_buffers), taken by ensure
+        // As the last frame was drawn: what the kinds of its copies go by (make_kinds).
+        uint32_t scale = 0;  // 0: no frame drawn yet
+        bool true_color = false;
         VkDeviceSize have[4][kMaxSlots] = {};  // each kind's (kSlotBuffers) size in each slot, in the GPU's memory (0: not there)
     };
     // The kinds of a slot's buffers that grow with a frame (ensure's with a Placement).
@@ -1238,6 +1249,7 @@ struct Renderer::Impl {
         try {
             make_buffers(f);
             make_textures(f);
+            make_kinds(f);
         } catch (const host::DeviceLost&) {  // (the main thread says it, at its next call; this frame isn't drawn)
         }
         host::throw_lost(before);
@@ -1275,7 +1287,6 @@ struct Renderer::Impl {
         for (gx::Texture& t : f.textures) std::vector<uint8_t>().swap(t.rgba);
         f.made_textures = std::move(made);
     }
-
     // An image of this size and use: a spare one if there is one.
     Image obtain(uint32_t w, uint32_t h, uint32_t levels, VkImageUsageFlags usage) {
         for (size_t i = 0; i < spares.size(); ++i) {
@@ -1287,7 +1298,7 @@ struct Renderer::Impl {
                 return found;
             }
         }
-        const latency::Timed mark(latency::Part::kImages);
+        const latency::Timed mark(usage == kUploaded ? latency::Part::kImages : latency::Part::kTargets);
         gx::recorder_stats().images_made.fetch_add(1, std::memory_order_relaxed);
         return Image::create(gpu, w, h, kColor, usage, levels, VK_SAMPLE_COUNT_1_BIT, &image_memory);
     }
@@ -2311,7 +2322,12 @@ struct Renderer::Impl {
     // them compiled.
     void collect_specialized() {
         trade();
-        const size_t have = specialized.size() + pipelines.size() + copy_pipelines.size() + clear_pipelines.size() + palette_pipelines.size();
+        size_t plain = 0;
+        {
+            std::lock_guard lock(plain_lock);
+            plain = plain_pipelines.size();
+        }
+        const size_t have = specialized.size() + pipelines.size() + plain + palette_pipelines.size();
         const auto now = std::chrono::steady_clock::now();
         if (!cache_path.empty() && !saves_off.load(std::memory_order_relaxed) && (have > cache_saved_at || !keys_new.empty() || save_retry.load(std::memory_order_relaxed)) && now - last_save > std::chrono::seconds(20)) {
             if (std::unique_lock lock(spec_lock, std::try_to_lock); lock.owns_lock()) {  // (else at the next frame)
@@ -2456,6 +2472,8 @@ struct Renderer::Impl {
             blend_quit = true;
         }
         blend_wake.notify_all();
+        kinds_quit = true;
+        if (kinds_worker.joinable()) kinds_worker.join();
         for (std::thread& t : spec_workers) t.join();
         if (blend_worker.joinable()) blend_worker.join();
         asks.clear();
@@ -2472,14 +2490,107 @@ struct Renderer::Impl {
         vkDestroyPipelineCache(gpu.device, own_cache, nullptr);
     }
     VkPipeline clear_pipeline(unsigned mask, bool depth) {  // (into the EFB: its samples)
-        auto& p = clear_pipelines[mask | (depth ? 16u : 0u) | samples << 8];
-        if (p) return p;
-        const latency::Timed mark(latency::Part::kPipelines);
+        return plain_drawn(clear_key(mask, depth, samples));
+    }
+    static uint64_t clear_key(unsigned mask, bool depth, uint32_t n) { return 1ull << 63 | mask | (depth ? 16u : 0u) | uint64_t(n) << 48; }
+    static uint64_t copy_key(uint32_t format, uint32_t flags, bool filtered, uint32_t n) {
+        return uint64_t(format) | uint64_t(flags) << 32 | uint64_t(filtered) << 40 | uint64_t(n) << 48;
+    }
+    bool plain_there(uint64_t key) {
+        std::lock_guard lock(plain_lock);
+        return plain_pipelines.contains(key);
+    }
+    // A clear's or a copy's pipeline, by its key. Any thread.
+    VkPipeline plain_pipeline(uint64_t key) {
+        {
+            std::lock_guard lock(plain_lock);
+            if (const auto it = plain_pipelines.find(key); it != plain_pipelines.end()) return it->second;
+        }
+        const uint32_t n = uint32_t(key >> 48) & 0x7FFFu;
         VkPipelineColorBlendAttachmentState b{};
-        b.colorWriteMask = mask;
-        p = make_pipeline(fs_vert, clear_frag, clear_layout, false, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, b, true, true, -1, false, nullptr,
-                          gx::kLayoutFull, false, false, samples);
+        VkPipeline p;
+        if (key >> 63) {
+            b.colorWriteMask = uint32_t(key) & 15u;
+            p = make_pipeline(fs_vert, clear_frag, clear_layout, false, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, b, true, true, -1, false, nullptr,
+                              gx::kLayoutFull, false, false, n);
+        } else {
+            const uint32_t kind[3] = {uint32_t(key), uint32_t(key >> 32) & 0xFFu, uint32_t(key >> 40) & 1u};
+            const VkSpecializationMapEntry entries[3] = {{0, 0, 4}, {1, 4, 4}, {2, 8, 4}};
+            const VkSpecializationInfo si{3, entries, sizeof kind, kind};
+            b.colorWriteMask = 0xF;
+            p = make_pipeline(fs_vert, copy_frag, copy_layout, false, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, b, false, false, -1, false, &si,
+                              gx::kLayoutFull, false, false, n);
+        }
+        std::lock_guard lock(plain_lock);
+        const auto [it, first] = plain_pipelines.try_emplace(key, p);
+        if (!first) vkDestroyPipeline(gpu.device, p, nullptr);  // (another thread had it first)
+        return it->second;
+    }
+    // The main thread's, as it draws: one that isn't there is a wait.
+    VkPipeline plain_drawn(uint64_t key) {
+        if (plain_there(key)) return plain_pipeline(key);
+        const latency::Timed mark(latency::Part::kPipelines);
+        const auto t0 = std::chrono::steady_clock::now();
+        const VkPipeline p = plain_pipeline(key);
+        if (latency::following_slow())
+            rt::log("pipelines: %s %08X, flags %X, filter %u, %u samples, built by the main thread in %.1f ms", key >> 63 ? "a clear's" : "a copy's",
+                    uint32_t(key), uint32_t(key >> 32) & 0xFFu, uint32_t(key >> 40) & 1u, uint32_t(key >> 48) & 0x7FFFu,
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
         return p;
+    }
+    // The flags copy.frag has for a copy, and whether it blurs across lines (copy()).
+    static uint32_t copy_flags(const gx::Copy& c, bool full_color) {
+        return (c.half_scale ? 1u : 0u) | (c.from_depth && !c.to_xfb ? 2u : 0u) | (c.efb_alpha ? 4u : 0u) | (full_color ? 8u : 0u);
+    }
+    static bool own_line_only(const gx::Copy& c, uint32_t by) { return c.to_xfb && by > 1 && c.filter[0] + c.filter[1] + c.filter[2] == 64; }
+    // The recorder's thread: a frame's copies of kinds not drawn before.
+    void make_kinds(const gx::Frame& f) {
+        uint32_t by;
+        bool full_color;
+        {
+            std::lock_guard l(ahead_home->lock);
+            by = ahead_home->scale, full_color = ahead_home->true_color;
+        }
+        if (!by) return;
+        for (const gx::Copy& c : f.copies)
+            plain_pipeline(copy_key(c.to_xfb ? 0xFFFFu : c.format, copy_flags(c, full_color), !own_line_only(c, by) && (c.filter[0] || c.filter[2]), 1));
+        for (const gx::Compose& c : f.composes) {
+            if (c.base >= 0) plain_pipeline(copy_key(6u, 4u | 8u, false, 1));
+            if (c.palette < 0)
+                for (const gx::Compose::Part& part : c.parts) plain_pipeline(copy_key(part.format, 4u | 8u, false, 1));
+        }
+    }
+    // The worker, from the first frame on: the kinds games use, before one is drawn (17 ms for two of
+    // them in F-Zero GX). Whichever this leaves out is made as before.
+    void build_kinds(bool full_color, uint32_t n) {
+        set_this_thread_priority(Priority::background);
+        tl_shared_cache = true;
+        host::throw_lost(true);
+        const uint32_t always = full_color ? 8u : 0u;
+        std::vector<uint64_t> keys;
+        for (const unsigned mask : {7u, 8u})
+            for (const bool depth : {true, false}) keys.push_back(clear_key(mask, depth, n));
+        for (const uint32_t alpha : {0u, 4u}) keys.push_back(copy_key(0xFFFFu, always | alpha, false, 1));
+        // GX's formats (+ 0x100: of the intensity): RGB565, RGB5A3, RGBA8, I8, IA8, I4, RA8, A8, R8; Z8, Z16, Z24X8.
+        for (const uint32_t half : {0u, 1u})
+            for (const uint32_t alpha : {0u, 4u}) {
+                for (const uint32_t format : {0x4u, 0x5u, 0x6u, 0x101u, 0x103u, 0x100u, 0x3u, 0x7u, 0x8u}) keys.push_back(copy_key(format, always | half | alpha, false, 1));
+                for (const uint32_t format : {0x1u, 0x3u, 0x6u}) keys.push_back(copy_key(format, always | half | alpha | 2u, false, 1));
+            }
+        try {
+            for (const uint64_t key : keys) {
+                if (kinds_quit.load(std::memory_order_relaxed)) return;
+                plain_pipeline(key);
+            }
+        } catch (const host::DeviceLost&) {  // (the main thread says it, at its next call)
+        }
+    }
+    void ask_kinds() {
+        if (std::exchange(kinds_asked, true) || !ahead_on || specialize != Specialize::kAsync) return;
+        try {
+            kinds_worker = rt::start_thread([this, full = true_color, n = samples] { build_kinds(full, n); });
+        } catch (const std::system_error&) {  // (each is made as first drawn, then)
+        }
     }
 
     VkSampler sampler(const gx::Sampler& s) {
@@ -3054,18 +3165,7 @@ struct Renderer::Impl {
     // The copy shader's pipeline for a copy of this kind (copy.frag's FORMAT, FLAGS and FILTERED, from
     // the push constants `p` the copy draws with) into `n` samples a pixel, made the first time one is drawn.
     VkPipeline copy_pipeline(const FullscreenPush& p, uint32_t n) {
-        const uint32_t kind[3] = {p.format, p.flags, p.filter[0] != 0 || p.filter[2] != 0 ? 1u : 0u};
-        VkPipeline& pipeline = copy_pipelines[uint64_t(kind[0]) | uint64_t(kind[1]) << 32 | uint64_t(kind[2]) << 40 | uint64_t(n) << 48];
-        if (!pipeline) {
-            const latency::Timed mark(latency::Part::kPipelines);
-            const VkSpecializationMapEntry entries[3] = {{0, 0, 4}, {1, 4, 4}, {2, 8, 4}};
-            const VkSpecializationInfo si{3, entries, sizeof kind, kind};
-            VkPipelineColorBlendAttachmentState b{};
-            b.colorWriteMask = 0xF;
-            pipeline = make_pipeline(fs_vert, copy_frag, copy_layout, false, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, b, false, false, -1, false, &si,
-                                     gx::kLayoutFull, false, false, n);
-        }
-        return pipeline;
+        return plain_drawn(copy_key(p.format, p.flags, p.filter[0] != 0 || p.filter[2] != 0, n));
     }
     // The copy shader bound to read `ii`, with the push constants `p` (inside the copy's rendering, into `n` samples a pixel).
     void bind_copy(VkCommandBuffer cmd, Slot& s, const VkDescriptorImageInfo& ii, const FullscreenPush& p, uint32_t n = 1) {
@@ -3130,14 +3230,14 @@ struct Renderer::Impl {
         p.src[2] = float(c.src[2]) / kEfbWidth;
         p.src[3] = float(c.src[3]) / kEfbHeight;
         p.format = c.to_xfb ? 0xFFFFu : c.format;
-        p.flags = (c.half_scale ? 1u : 0u) | (c.from_depth && !c.to_xfb ? 2u : 0u) | (c.efb_alpha ? 4u : 0u) | (true_color ? 8u : 0u);
+        p.flags = copy_flags(c, true_color);
         p.gamma = c.gamma;
         for (int i = 0; i < 3; ++i) p.filter[i] = c.filter[i];
         // The copy to the frame buffer's vertical (deflicker) filter weighs the console's lines, so at a
         // render resolution above 1x it blurs across several rows of the sharper picture: there it
         // keeps only the line itself. Copies with other weights (effects) and texture copies keep
         // theirs. (From Wii Sports QilinRecomp.)
-        if (c.to_xfb && scale > 1 && c.filter[0] + c.filter[1] + c.filter[2] == 64) p.filter[0] = p.filter[2] = 0, p.filter[1] = 64;
+        if (own_line_only(c, scale)) p.filter[0] = p.filter[2] = 0, p.filter[1] = 64;
         // Without the clamp bits the hardware reads past the rectangle, into the EFB around it.
         p.line = 1.0f / float(kEfbHeight);
         p.clamp_top = (float(c.clamp_top ? c.src[1] : 0) + 0.5f) / float(kEfbHeight);
@@ -3718,6 +3818,7 @@ struct Renderer::Impl {
         replaying.store(keep_replay, std::memory_order_relaxed);
         if (!keep_replay) discard_held();  // (back to the game's own frames: the frames held are history no pair may start from)
         apply_scale();
+        ask_kinds();
         collect_specialized();
         poll_readbacks();  // the last frame's, if the GPU is done with it
         publish_z();       // (likewise)
@@ -4134,6 +4235,10 @@ struct Renderer::Impl {
         }
         gx::recorder_stats().gpu_textures.store(textures.size(), std::memory_order_relaxed);
         gx::recorder_stats().gpu_spares.store(spares.size(), std::memory_order_relaxed);
+        if (ahead_on) {
+            std::lock_guard l(ahead_home->lock);
+            ahead_home->scale = scale, ahead_home->true_color = true_color;
+        }
         ++frames;
     }
 
@@ -4405,8 +4510,7 @@ struct Renderer::Impl {
         for (auto& [k, x] : xfbs) x.destroy(gpu);
         stop_specialization();
         for (auto& [k, p] : pipelines) vkDestroyPipeline(gpu.device, p, nullptr);
-        for (auto& [k, p] : clear_pipelines) vkDestroyPipeline(gpu.device, p, nullptr);
-        for (auto& [k, p] : copy_pipelines) vkDestroyPipeline(gpu.device, p, nullptr);
+        for (auto& [k, p] : plain_pipelines) vkDestroyPipeline(gpu.device, p, nullptr);
         for (auto& [k, p] : palette_pipelines) vkDestroyPipeline(gpu.device, p, nullptr);
         vkDestroyPipelineLayout(gpu.device, palette_layout, nullptr);
         vkDestroyDescriptorSetLayout(gpu.device, palette_set_layout, nullptr);

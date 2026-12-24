@@ -55,7 +55,7 @@ void hash_picture(const std::vector<uint8_t>& rgba, double game_seconds, const c
 // AVF_SLOW_FRAMES=<ms>: each time two pictures are presented further apart than that, one line in
 // the log says what the main thread did between them, so that a hitch has a name (the first 200).
 // The main thread only: its work is marked with Timed, each mark's time less that of those within it.
-enum class Part : uint8_t { kFence, kTextures, kImages, kBuffers, kPipelines, kGiveBack, kCopies, kWriting, kSubmit, kDrawing, kBetween, kPresent, kCount };
+enum class Part : uint8_t { kFence, kTextures, kImages, kBuffers, kPipelines, kGiveBack, kCopies, kWriting, kSubmit, kDrawing, kBetween, kPresent, kTargets, kCount };
 bool following_slow();
 class Timed {
 public:

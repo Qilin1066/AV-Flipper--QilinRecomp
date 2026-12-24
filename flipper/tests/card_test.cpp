@@ -21,6 +21,7 @@
 
 #include "boot.hpp"
 #include "card.hpp"
+#include "later.hpp"
 #include "save_history.hpp"
 #include "device_harness.hpp"
 #include "builds.hpp"
@@ -585,6 +586,13 @@ int main() {
               "the manager lists a save with its blocks and game");
         fs::path exported;
         std::string said;
+        check(write(info2, buffer2, 8192, 0) == 0 && !avf::card_delete(0, card / "GEZE8P-FromSav.gci", error) &&
+                  error.find("using the memory card") != std::string::npos && avf::card_saving(avf::kCardQuietNs) &&
+                  fs::exists(card / "GEZE8P-FromSav.gci"),
+              "just after a write the save may go on: the manager changes nothing, however long the menu is open");
+        advance(cpu, ms(500));
+        check(!avf::card_in_use(), "and may once the card has been quiet for half a second of the game's time");
+        std::ofstream(card / "GEZE8P-FromSav.gci", std::ios::binary | std::ios::trunc) << sav_save;
         check(avf::card_export(card / "GEZE8P-FromGcs.gci", folder / "exports", exported, error) && bytes(exported) == gcs_save,
               "a save is exported as its .gci");
         fs::path again;
@@ -602,12 +610,26 @@ int main() {
         bool kept_copy = false;
         for (const auto& b : avf::save_backups(folder)) kept_copy = kept_copy || bytes(b.file) == gcs_save;
         check(kept_copy, "and the save it replaced is in the history");
+        // A second copy of the save, listed first, which the card leaves out: the one it uses is replaced.
+        std::ofstream(card / "A copy.gci", std::ios::binary) << gcs_save;
+        newer[64] = '\x42';
+        std::ofstream(exported, std::ios::binary | std::ios::trunc) << newer;
+        check(avf::card_import(0, exported, true, said, error) && bytes(card / "GEZE8P-FromGcs.gci") == newer && bytes(card / "A copy.gci") == gcs_save,
+              "an import over a save there twice replaces the one the game reads");
+        fs::remove(card / "A copy.gci");
         check(avf::card_delete(0, card / "GEZE8P-FromSav.gci", error) && !fs::exists(card / "GEZE8P-FromSav.gci"), "a save is deleted");
         set(name2, "FromSav");
         kept_copy = false;
         for (const auto& b : avf::save_backups(folder)) kept_copy = kept_copy || (bytes(b.file) == sav_save && b.label.find("no longer on the card") != std::string::npos);
         check(call("CARDOpen", 0, name2, info2) == -4 && kept_copy, "gone from the mounted card, kept in the history, which says so");
         check(!avf::card_import(0, folder / "exports" / "nothing.txt", false, said, error), "only .gci, .gcs and .sav are imported");
+        // A .gcs in the card's own folder, imported from there: set aside, not found again and said to be refused.
+        std::ofstream(card / "chosen.gcs", std::ios::binary) << std::string(0x110, 'G') << gci_of("Chosen", '\x35');
+        (void)avf::take_card_problem();
+        check(avf::card_import(0, card / "chosen.gcs", false, said, error) && fs::exists(card / "GEZE8P-Chosen.gci") &&
+                  !fs::exists(card / "chosen.gcs") && fs::exists(card / "chosen.gcs.imported") && avf::take_card_problem().empty(),
+              "one imported from the card's own folder is set aside, with no false word of a refusal");
+        check(avf::card_delete(0, card / "GEZE8P-Chosen.gci", error), "(and it goes)");
 
         // ---- card B out and in from the menu: its folder kept aside meanwhile
         fs::create_directories(folder / "card-b");
@@ -699,6 +721,21 @@ int main() {
     check(moved(0) == moved_before + 4 * 8192 && wait(0, 0) == 0 && moved(0) == moved_before + 6 * 8192, "a write's progress counts up with its time");
     check(call("CARDWrite", info, buffer, 8192, 0) == 0 && call("CARDRead", info, buffer2, 0x200, 0x200) == 0 && *rt::guest_ptr(buffer2) == 0x44,
           "CARDWrite and CARDRead");
+    {   // a reset during a call whose caller sleeps: its change is made then too
+        static unsigned made;
+        static bool written;
+        static fs::path sync_save;
+        sync_save = folder / "card-a" / "GFZJ8P-f_zero.dat.gci";
+        std::memset(rt::guest_ptr(buffer), 0x6C, 8192);
+        avf::run_after(ms(100), [](rt::Cpu&) {
+            made = avf::card_finish_now();
+            std::ifstream in(sync_save, std::ios::binary);
+            in.seekg(64);
+            written = in.get() == 0x6C;
+        });
+        check(call("CARDWrite", info, buffer, 8192, 0) == 0 && made == 1 && written && !avf::card_saving(0) && avf::card_finish_now() == 0,
+              "a write whose caller sleeps is made by the reset too, once, and ends as ever");
+    }
     const auto permission = [&] { return static_cast<uint8_t>(bytes(folder / "card-a" / "GFZJ8P-f_zero.dat.gci")[0x34]); };
     check(permission() == 4 && wait(call("CARDSetAttributesAsync", 0, rt::peek32(info + 4), 0x18, done), 0) == 0 && permission() == 0x18 &&
               call("CARDSetAttributes", 0, rt::peek32(info + 4), 4) == 0 && permission() == 4 && call("CARDSetAttributes", 0, 99, 4) == -4,
