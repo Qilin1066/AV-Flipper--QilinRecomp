@@ -1172,7 +1172,8 @@ void build_xf_regs(const uint32_t* xf, State& s) {
     const float half_width = as_float(xf[0x101A]), half_height = as_float(xf[0x101B]);
     const float range = as_float(xf[0x101C]), far_depth = as_float(xf[0x101F]);
     // The console samples 7/12 into a pixel and the host 6/12, so the picture moves by 1/12, in clip
-    // units. (Observed. libogc and US 7,184,059 have the sample in the pixel's middle.)
+    // units. (Observed. libogc and US 7,184,059 have the sample in the pixel's middle.) The sign is the
+    // half size's, and tells the shader to mirror; the move itself is the same way for either.
     constexpr float kLate = 1.0f / 12.0f;
     s.pixel_center[0] = kLate / half_width;
     s.pixel_center[1] = kLate / half_height;
@@ -1221,12 +1222,12 @@ void build_bp_derived(const Registers& r, State& s, uint32_t groups) {
         }
     }
     if (groups & kDerTev) std::memcpy(s.tev_regs, g_tev_regs, sizeof g_tev_regs), std::memcpy(s.konst, g_konst, sizeof g_konst);
-    // Indirect matrices: 11-bit signed S0.10 entries; the scale is 2^(scale - 17).
+    // Indirect matrices: 11-bit signed S0.10 entries; the scale is 2^(scale - 17), scale in six bits.
     if (groups & kDerInd) {
         for (int i = 0; i < 3; ++i) {
             const uint32_t A = r.bp[0x06 + 3 * i], B = r.bp[0x07 + 3 * i], C = r.bp[0x08 + 3 * i];
             const auto s11 = [](uint32_t v) { return int32_t(v << 21) >> 21; };
-            const int scale = int(((A >> 22) & 3) | (((B >> 22) & 3) << 2) | (((C >> 22) & 1) << 4));
+            const int scale = int(((A >> 22) & 3) | (((B >> 22) & 3) << 2) | (((C >> 22) & 3) << 4));
             s.indmtx[2 * i][0] = s11(A), s.indmtx[2 * i][1] = s11(B), s.indmtx[2 * i][2] = s11(C);
             s.indmtx[2 * i + 1][0] = s11(A >> 11), s.indmtx[2 * i + 1][1] = s11(B >> 11), s.indmtx[2 * i + 1][2] = s11(C >> 11);
             s.indmtx[2 * i][3] = 17 - scale;
@@ -2273,7 +2274,7 @@ static Copy copy_state(const uint32_t* bp, uint32_t command) {
     c.from_depth = (bp[0x43] & 7) == 3;  // Z24: the EFB copy reads depth
     c.efb_alpha = (bp[0x43] & 7) == 1;   // RGBA6_Z24: the only format that keeps alpha
     static constexpr float kGamma[4] = {1.0f, 1.7f, 2.2f, 2.2f};
-    c.gamma = kGamma[(command >> 7) & 3];
+    c.gamma = c.to_xfb ? kGamma[(command >> 7) & 3] : 1.0f;  // (GXSetDispCopyGamma: libogc's GX_CopyTex has none)
     // The copy filter, which every EFB copy (to a texture or the frame buffer)
     // applies: GX's vertical filter, used for deflicker and to blend
     // alternate-line patterns. Weights w0-w3 in BP 0x53, w4-w6 in BP 0x54.

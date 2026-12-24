@@ -85,9 +85,11 @@ uvec4 filtered_pixel() {
 
 // ---- writing
 
-// A byte's top `bits` bits, over the most they hold.
-float narrow(uint byte, uint bits) { return float(byte >> (8u - bits)) / float((1u << bits) - 1u); }
-vec3 narrow(uvec3 bytes, uint bits) { return vec3(bytes >> (8u - bits)) / float((1u << bits) - 1u); }
+// A byte's top `bits` bits (three at least), and those again below them until the byte is full: what a
+// texture of the game's own with the same bits reads as (texture.cpp).
+uvec3 widened(uvec3 top, uint bits) { return top | (top >> bits) | (top >> (2u * bits)); }
+vec3 narrow(uvec3 bytes, uint bits) { return vec3(widened((bytes >> (8u - bits)) << (8u - bits), bits)) / 255.0; }
+float narrow(uint byte, uint bits) { return narrow(uvec3(byte), bits).r; }
 
 vec4 as_texture(uvec4 c) {
     vec4 whole = vec4(c) / 255.0;
@@ -103,7 +105,7 @@ vec4 as_texture(uvec4 c) {
     case 7u: return whole.aaaa;                                         // A8
     case 9u: return whole.gggg;                                         // G8
     case 10u: return whole.bbbb;                                        // B8
-    case 11u: return whole.rrrg;                                        // RG8, in IA8
+    case 11u: return OF_DEPTH ? whole.gggr : whole.rrrg;                // RG8, in IA8; Z16 again, as the SDK asks for it
     case 12u: return OF_DEPTH ? whole.bbbg : whole.gggb;                // GB8, in IA8; Z16L (its bytes' order observed)
     default: return whole;                                              // RGBA8, Z24X8
     }

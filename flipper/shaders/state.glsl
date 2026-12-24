@@ -90,12 +90,14 @@ vec4 clip_position(const bool tabled, vec3 eye) {
     p.w = times_point(uintBitsToFloat(state(tabled, AT_PROJECTION + 3u)), eye);
     // To Vulkan's clip space. GX's depth runs from -w (near) to 0 (far); z and w of `clip` turn that
     // into w to 0, or into a part of it where the viewport can't. The signs of its x and y are those of
-    // the viewport's half sizes (Vulkan is given positive ones), and their sizes move the picture to
-    // where the console samples a pixel. Vulkan's y points down.
+    // the viewport's half sizes (Vulkan is given positive ones): a negative one mirrors the picture.
+    // Their sizes then move it, right and down to left and up, to where the console samples a pixel.
+    // That is a place on the screen, the same whichever way round the picture is: after the mirroring,
+    // and never turned round with it. Vulkan's y points down, as the console's screen does.
     vec4 clip = uintBitsToFloat(state(tabled, AT_CLIP));
     precise vec4 q;
-    q.x = (clip.x < 0.0 ? -p.x : p.x) - p.w * clip.x;
-    q.y = -((clip.y > 0.0 ? -p.y : p.y) - p.w * clip.y);
+    q.x = (clip.x < 0.0 ? -p.x : p.x) - p.w * abs(clip.x);
+    q.y = (clip.y < 0.0 ? -p.y : p.y) - p.w * abs(clip.y);
     q.z = p.w * clip.w - p.z * clip.z;
     q.w = p.w;
     // A depth outside by no more than rounding is on the plane: a flat picture drawn at the near or the

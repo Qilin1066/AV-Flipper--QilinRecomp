@@ -40,6 +40,8 @@ Hardware facts (registers, command formats, timings) were checked against [YAGCD
 
 - **A second set was rewritten the same way** on 23 December 2026: `viewport_and_scissor`, `build_lights`, the pixel-centre, depth-range and fog terms in `flipper/src/recorder.cpp`; `flipper/shaders/copy.frag`; and the address arithmetic, the rounding of the product's low word and the accelerator's sample reading in `host/src/dsp_core.hpp` and `dsp_core.cpp`. Its specification adds Nintendo's US 7,184,059 as a source. The writer of the first set had seen the old pixel-centre and fog terms while working on it, so another one, who had seen none of the old code, wrote those two and `copy.frag`.
 
+- **Corrected on 24 December 2026** in both sets, with the author's own code from Billy Hatcher QilinRecomp, from the same kind of specification: the order of fog and dither, mirrored viewports, 16-bit depth copied as format 11, the indirect matrix's scale (six bits), `utcLod` (both libogc's `GX_SetIndTexMtx` and `GX_SetTevIndirect`), the Z texture's stage (US 6,664,958) and the gamma of frame buffer copies only (libogc). That the dither comes after the fog is a decision for all of the author's projects; no public source settles it.
+
 **Reviewed on 23 December 2026.** The other comments that name Dolphin were read, with the code around them, and judged to cite a fact about the hardware or a file format, not to mark adapted code. That is a judgement: Dolphin's source was not opened for it, and code without such a comment was not searched line by line.
 
 **A third set was written anew** on 24 December 2026, from a specification in words, by a writer who opened neither the text it replaces nor any emulator's source:
