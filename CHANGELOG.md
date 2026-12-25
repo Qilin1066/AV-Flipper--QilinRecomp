@@ -8,6 +8,7 @@
 - Android: closing the app from the list of recent apps gives the game up to five seconds to finish what it is writing, also a save it was in the middle of.
 - The launcher (now version 42), on Linux: started from another launcher that is an AppImage, the build and the game no longer get that program's own libraries; the bundled compiler ignores a developer's include and library settings; when the system's security rules (SELinux, AppArmor) refuse to start the compiler, the message says so; on Bazzite and Fedora Atomic it suggests rpm-ostree for Vulkan, and a disc kept in the download folder is found again after the folder is moved.
 - Plainer words where another region's or revision's disc is used, for force feedback and for surround sound: they are called experimental or not officially supported, in all five languages.
+- RecompLauncher knows all four games' saves, F-Zero AX's rankings, machine settings and licence cards included, for its save backups and cloud saves.
 
 ## [0.1.0] - 2026-12-25
 

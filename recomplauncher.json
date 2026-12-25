@@ -365,6 +365,19 @@
       }
     }
   ],
+  "saves": [
+    "{data}/supermonkeyball/card-a",
+    "{data}/supermonkeyball/card-b",
+    "{data}/supermonkeyball2/card-a",
+    "{data}/supermonkeyball2/card-b",
+    "{data}/fzerogx/card-a",
+    "{data}/fzerogx/card-b",
+    "{data}/fzeroax/card-a",
+    "{data}/fzeroax/card-b",
+    "{data}/fzeroax/arcade-rankings.bin",
+    "{data}/fzeroax/arcade-backup.bin",
+    "{data}/fzeroax/licence-card*.bin"
+  ],
   "games": [
     {
       "id": "supermonkeyball",
@@ -419,7 +432,10 @@
       ],
       "saves": [
         "{data}/fzeroax/card-a",
-        "{data}/fzeroax/card-b"
+        "{data}/fzeroax/card-b",
+        "{data}/fzeroax/arcade-rankings.bin",
+        "{data}/fzeroax/arcade-backup.bin",
+        "{data}/fzeroax/licence-card*.bin"
       ]
     }
   ],
