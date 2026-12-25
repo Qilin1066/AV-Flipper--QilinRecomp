@@ -574,7 +574,7 @@ int main(int argc, char** argv) {
     {
         avf::Settings s = d;
         s.window_w = 1280, s.window_h = 800, s.window_x = -1900, s.window_y = 40, s.window_maximized = true;
-        s.pause_unfocused = s.pause_asleep = s.pause_on_disconnect = true;
+        s.pause_unfocused = s.pause_on_disconnect = true, s.pause_asleep = false;
         s.fullscreen = true, s.monitor = "\"Odd\" #1 monitor ", s.aspect_w = 64, s.aspect_h = 27, s.hud = avf::Hud::stretched;
         s.hud_placement = avf::HudPlacement::custom, s.hud_inset_x = 7, s.hud_inset_y = 9;
         s.scaling = host::Scaling::integer, s.smooth = false, s.smaa = true, s.fsr = true, s.sharpness = 35, s.look = host::Look::crt;
@@ -827,7 +827,7 @@ int main(int argc, char** argv) {
         std::string e;
         check(avf::parse_settings("[display]\nwindow_x = -1920\nwindow_y = center\n", s, e) && s.window_x == -1920 && s.window_y == avf::kWindowCentered,
               "a window left of the main display");
-        check(!d.pause_unfocused && !d.pause_asleep && !d.pause_on_disconnect && !d.window_maximized, "nothing pauses by itself unless asked");
+        check(!d.pause_unfocused && d.pause_asleep && !d.pause_on_disconnect && !d.window_maximized, "only a sleep pauses unless asked");
         check(error_has("[display]\nwindow_x = 40000\n", "from -32767 to 32767") && error_has("[display]\nwindow_y = 1.5\n", "window_y is center"),
               "a place that isn't one is named");
         check(avf::changed_settings(d) == "none", "the defaults aren't listed");

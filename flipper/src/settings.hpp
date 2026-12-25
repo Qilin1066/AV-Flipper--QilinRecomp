@@ -203,7 +203,7 @@ struct Settings {
     unsigned language = 0;            // OS_LANG_*: 0 English to 5 Dutch (kGameLanguages); a disc without it reads its own
     unsigned sound = 1;               // OSGetSoundMode: 0 mono, 1 stereo
     bool eu_rgb60 = false;            // OSGetEuRgb60Mode ("pal60"): a PAL disc's 60 Hz; NTSC discs ignore it
-    bool pause_asleep = false;        // [display]: the settings menu opens (pausing) once the computer has slept
+    bool pause_asleep = true;         // [display]: the settings menu opens (pausing) once the computer has slept
     bool first_start = false;         // not in the file: this start wrote it (load_settings), so the menu's hint is shown
 };
 
