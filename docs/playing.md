@@ -54,6 +54,8 @@ What was unpacked is kept in `%LOCALAPPDATA%\qilin\discs` on Windows, `~/.cache/
 | F11, Alt+Enter | full screen |
 | F12 | saves a picture of the game |
 
+"Menu size" on the Game page makes the menu and its notices larger or smaller.
+
 The game can also pause by itself: while another window has the focus, once the computer has slept (both on the Display page), and when a controller that was playing is disconnected (Controls page). The pause after sleep is on; the other two are off until you switch them on.
 
 ## Keys and controllers
@@ -146,7 +148,10 @@ All on the Display page. Changes show at once, except where the menu says "from 
 | smoother motion on a fast display | Frame rate: pictures are drawn between the game's own 60. It adds one frame (17 ms) of delay |
 | less delay | Frame rate 60, Vsync off (the picture may tear) |
 | an old television's look | CRT television |
-| a slow computer or phone | Render resolution 1x, Frame rate 60, everything under Enhancements off |
+| a slow computer or phone | the button "For a slow device": Render resolution 1x, Frame rate 60, no smoothing |
+| a fast graphics card | the button "For a fast graphics card" |
+| the picture as it was at first | "Picture back to the defaults" |
+| a texture pack | put its PNG files in `textures/load` in the game's folder and tick "Load texture packs". Packs with Dolphin's file names (`tex1_...`) work too |
 
 ## When something goes wrong
 

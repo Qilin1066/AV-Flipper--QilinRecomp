@@ -26,8 +26,28 @@ Nothing has been released. All four games run and play in scripted tests on Wind
 - The earlier register-level boot probe is kept as a side tool behind `-DAVF_PROBE=ON` (`docs/probe.md`).
 - `main.dol` is recognised by its SHA-256, and disc images and extracted folders are read without DolphinTool.
 
+- Restoring an earlier save is carried out once. Cut short at the wrong moment (a crash, a power cut), it could be carried out again at a later start, over newer saves.
+- Things the console passes over no longer stop a game: a display list outside the memory or inside another, a texture loaded to nowhere, an interrupt nobody handles, and some unused sound registers. The log names them.
+- Signing out of Windows or shutting it down ends the game as closing it does, and a crash waits a moment for a save being written.
+- Short graphics memory while a frame is sent, and a window the driver refuses for a moment, are tried again before the game gives up.
+- A settings file marked read-only is replaced when you change a setting, instead of the change being lost.
+- Two controllers of the same make keep their players after the program or the computer is started again.
+- Each graphics card keeps its own prepared effects, so going back and forth between two cards no longer means waiting for them again; two cards of the same name can both be chosen, and the menu says why the chosen one isn't used.
+- The game's own reset keeps the log of the run before it.
+- Pictures between frames: a cut that only changes the zoom is no longer blended into a smear.
+- "Back to the defaults" for a player's controls asks first.
+- Turning Vsync on or off in full screen also picks the display mode that suits it, and on a Mac the sharp mode is kept.
+- The window can't be made smaller than 320x240.
+- A press on a controller that ends "Look at the picture" no longer works the menu as well, and an F9 report asked for just before the game is closed is still written.
+- A rumble a controller refused is still told to stop, and controllers that vanished without a word give their place back.
+
 ### Added
 
+- Settings menu: **Menu size** (50 to 200 percent), **For a slow device** and **For a fast graphics card** (several picture settings at once), **Picture back to the defaults**, and **Try the rumble**.
+- Texture packs with Dolphin's file names (`tex1_...`) load as they are. Tried with made-up textures only, not with a ready pack.
+- Android: the touch controls step aside while a controller is used and come back at the next touch, and have a size and a strength of their own. Without a touch screen they are off from the start.
+- Android: "Remove a game..." frees the room of a game's disc copy and build and keeps its saves; and the saves and settings that a restore replaced can be put back.
+- A version tag builds the downloads and publishes them (`docs/design.md`, "Releases"). It has never run.
 - The settings menu's window keeps its place and whether it was maximised, as well as its size.
 - Pausing by itself, on the Display and Controls pages: once the computer has slept (on), and, off until switched on, while another window has the focus and when a controller that was playing is disconnected.
 - "Open the data folder" and "Copy details for a report" at the foot of the settings menu's Game page. The log now says which settings differ from the defaults (never the names of your devices), and names the computer and the graphics driver.

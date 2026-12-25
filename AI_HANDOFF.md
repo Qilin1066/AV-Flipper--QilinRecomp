@@ -116,7 +116,21 @@ The older probe ([docs/probe.md](docs/probe.md)): `-DAVF_PROBE=ON`, target `avf_
 5. When a game plays, change its state in `tools/player-kit/games.sh`, `recomplauncher.json`, `README.md` and here.
 6. Before any release: read the open points in [docs/provenance.md](docs/provenance.md) (the owner decided on 24 December 2026: no licence, all rights reserved), try the downloads on each system, and give the repository the four secrets of the Android release key ([docs/design.md](docs/design.md), "Releases"): without them a release has no APK. The release jobs have never run.
 
+Left for later, with what each takes:
+
+- Recording a frame's vertices as fast as the sister projects do (Billy Hatcher's `PodBuffer` and `CommandScan` in `recorder.cpp` and `gpu.cpp`): large, on the hottest path. It needs captured command streams of all four games drawn before and after, byte for byte the same.
+- iPad: touch controls (there are none; a controller is needed). They could be laid out as Android's `TouchLayout`; it takes a device to try them on.
+- Vsync changed without a new swapchain (`VK_EXT_swapchain_maintenance1`'s present modes): saves a short hitch in the menu only.
+- The last good settings file kept beside the settings, for one a crash left empty: writes are already atomic, so it is rare.
+- A crash report that lists the host's callers after the failing address, and, outside Windows, a word at the next start that the last run crashed.
+- At most 30 pictures between frames while a phone is hot; brightness, contrast, gamma and an aid for colour blindness in the last pass; night mode and balance for the sound (mono is the console's own setting, on the Game page).
+- `recomplauncher.json` could name the known dumps by size and CRC-32: only their `main.dol`s' SHA-256 are known here.
+- Fewer headers in the lifted files: measure one file's compile first.
+- `docs/provenance.md`: whether names and addresses from a project without a licence file (the Super Monkey Ball decompilation) may stay as facts is the owner's to say.
+
 ## Not verified
+
+- The changes taken over from the sister projects on 25 December 2026: checked by compiling each changed file and by the save, settings, menu text, kit and Android logic tests. No game was run with them, no controller, second graphics card, zoomed boost in the F-Zeros or phone was tried, and the release workflows have never run.
 
 - The German, French, Spanish and Italian of the menu and the Android app are machine translations that no native speaker has read.
 - GCC, macOS, Linux and Android builds of the new tree: CI has not run on it yet.
