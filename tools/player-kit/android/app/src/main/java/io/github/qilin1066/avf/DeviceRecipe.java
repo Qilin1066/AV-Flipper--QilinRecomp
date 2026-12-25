@@ -144,7 +144,7 @@ final class DeviceRecipe {
         List<String> steps = GameList.steps(description);
         if (steps.isEmpty()) throw new IOException("No build steps for " + game + ". Reinstall the app.");
         for (int i = 0; i < steps.size(); ++i)
-            DeviceBuild.run(context, stage, "Recompiler, step " + (i + 1), stepCommand(steps.get(i), description, values));
+            DeviceBuild.runAgain(context, stage, "Recompiler, step " + (i + 1), stepCommand(steps.get(i), description, values), output);
     }
 
     private static List<String> stepCommand(String step, Map<String, String> description, Map<String, String> values)

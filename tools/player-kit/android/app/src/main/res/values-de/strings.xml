@@ -52,6 +52,8 @@
     <string name="p_image_added">Das Image ist hinzugefügt.</string>
     <string name="p_build_stopped">Erstellen abgebrochen</string>
     <string name="p_build_stopped_text">Was schon kompiliert ist, bleibt erhalten: Auf \"Erstellen\" tippen, um dort weiterzumachen.</string>
+    <string name="p_ended_build">Die App wurde beendet, bevor der Build fertig war: Sie wurde geschlossen, oder das Telefon wurde neu gestartet oder hatte zu wenig Speicher.</string>
+    <string name="p_ended_copy">Die App wurde beendet, bevor das Disc-Image kopiert war: Sie wurde geschlossen, oder das Telefon wurde neu gestartet oder hatte zu wenig Speicher. Wähle es noch einmal aus.</string>
     <string name="p_game_stopped">Das Spiel wurde beendet</string>
     <string name="p_exit_hung">Das Spiel hat nicht mehr reagiert und wurde deshalb geschlossen. Passiert es wieder, das Fehlerprotokoll speichern und mit der Meldung schicken.</string>
     <string name="p_exit_memory">Android hat das Spiel geschlossen, weil der Speicher dieses Geräts knapp wurde. Andere Apps schließen oder in den Einstellungen des Spiels eine niedrigere Renderauflösung wählen, dann weiterspielen.</string>

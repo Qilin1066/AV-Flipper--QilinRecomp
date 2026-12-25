@@ -52,6 +52,8 @@
     <string name="p_image_added">La imagen del juego se ha añadido.</string>
     <string name="p_build_stopped">Creación detenida</string>
     <string name="p_build_stopped_text">Lo que ya está compilado se conserva: toca \"Crear\" para seguir desde ahí.</string>
+    <string name="p_ended_build">La aplicación se cerró antes de terminar la compilación: se cerró a mano, o el teléfono se reinició o se quedó sin memoria.</string>
+    <string name="p_ended_copy">La aplicación se cerró antes de terminar de copiar la imagen de disco: se cerró a mano, o el teléfono se reinició o se quedó sin memoria. Elígela otra vez.</string>
     <string name="p_game_stopped">El juego se ha detenido</string>
     <string name="p_exit_hung">El juego dejó de responder y se cerró. Si vuelve a pasar, guarda el registro de errores y envíalo con tu aviso.</string>
     <string name="p_exit_memory">Android cerró el juego porque a este dispositivo le faltaba memoria. Cierra las demás aplicaciones o elige una resolución de renderizado más baja en los ajustes del juego y vuelve a jugar.</string>

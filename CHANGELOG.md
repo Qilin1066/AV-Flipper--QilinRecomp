@@ -7,6 +7,10 @@
 - A save put back from the save history is the one the game plays, also when the card has another copy of it.
 - Sound: on a device of a low rate (a Bluetooth headset while its microphone is in use, some old or simple devices), music and voices no longer have a harsh ringing over them. Tones such a device can't play came back as false ones; they are now taken out first. Every other device gets exactly the sound it did.
 - The download has the full licence texts of the Vulkan headers beside the page that names them.
+- Android: when the phone runs short of memory and ends the recompiler or the linker, the build starts that step again, up to twice, instead of stopping.
+- Android: when the app was ended in the middle of a copy or a build, it says so the next time it opens.
+- Android: a game that isn't whole on the storage is built again instead of being called ready.
+- Android: in split screen or an upright window the touch buttons are as wide as a thumb, where they had shrunk to half of that; the size you chose for them counts there too.
 
 ## [0.1.1] - 2026-12-25
 

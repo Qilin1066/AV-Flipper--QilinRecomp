@@ -56,6 +56,8 @@
     <string name="p_image_added">The game image is added.</string>
     <string name="p_build_stopped">Build stopped</string>
     <string name="p_build_stopped_text">What is already compiled is kept: tap Build to go on from there.</string>
+    <string name="p_ended_build">The app was ended before the build was done: it was closed, or the phone restarted or ran short of memory.</string>
+    <string name="p_ended_copy">The app was ended before the game image was copied: it was closed, or the phone restarted or ran short of memory. Choose it again.</string>
     <string name="p_game_stopped">The game stopped</string>
     <string name="p_exit_hung">The game stopped answering, so it was closed. If it happens again, save the troubleshooting log and send it with your report.</string>
     <string name="p_exit_memory">Android closed the game because this device ran short of memory. Close your other apps, or set a lower render resolution in the game\'s settings, then play again.</string>
@@ -220,6 +222,8 @@
         <item>@string/p_image_added</item>
         <item>@string/p_build_stopped</item>
         <item>@string/p_build_stopped_text</item>
+        <item>@string/p_ended_build</item>
+        <item>@string/p_ended_copy</item>
         <item>@string/p_game_stopped</item>
         <item>@string/p_exit_hung</item>
         <item>@string/p_exit_memory</item>

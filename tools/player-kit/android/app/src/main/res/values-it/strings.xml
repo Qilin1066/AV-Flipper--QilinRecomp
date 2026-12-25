@@ -52,6 +52,8 @@
     <string name="p_image_added">L\'immagine del gioco è stata aggiunta.</string>
     <string name="p_build_stopped">Costruzione fermata</string>
     <string name="p_build_stopped_text">Ciò che è già compilato resta: tocca \"Costruisci\" per continuare da lì.</string>
+    <string name="p_ended_build">L\'app si è chiusa prima che la compilazione finisse: è stata chiusa, oppure il telefono si è riavviato o ha esaurito la memoria.</string>
+    <string name="p_ended_copy">L\'app si è chiusa prima che l\'immagine del disco fosse copiata: è stata chiusa, oppure il telefono si è riavviato o ha esaurito la memoria. Sceglila di nuovo.</string>
     <string name="p_game_stopped">Il gioco si è fermato</string>
     <string name="p_exit_hung">Il gioco non rispondeva più ed è stato chiuso. Se succede ancora, salva il registro degli errori e invialo con la segnalazione.</string>
     <string name="p_exit_memory">Android ha chiuso il gioco perché a questo dispositivo mancava memoria. Chiudi le altre app, o scegli una risoluzione di rendering più bassa nelle impostazioni del gioco, poi gioca di nuovo.</string>
