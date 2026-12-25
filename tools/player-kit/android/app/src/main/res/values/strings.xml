@@ -93,6 +93,7 @@
     <string name="p_could_not_restore">Could not restore the saves</string>
     <string name="p_not_saves">This isn\'t a saves file of this app.</string>
     <string name="p_no_saves">This saves file holds no saves.</string>
+    <string name="p_folder_in_place">A folder stands where the file %1$s goes.</string>
     <string name="p_copy_cancelled">The copy was stopped. Nothing was changed.</string>
     <string name="p_copy_short">The copy stopped after %1$s of %2$s MB. If the image is on a cloud drive, download it to the phone first, then choose it again.</string>
     <string name="p_copy_grew">The file grew while it was copied (%1$s MB, not the %2$s MB it was): if it is still being downloaded or written, wait until that has finished, then choose it again.</string>

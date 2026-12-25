@@ -89,6 +89,7 @@
     <string name="p_could_not_restore">Die Spielstände konnten nicht zurückgeholt werden</string>
     <string name="p_not_saves">Das ist keine Datei mit Spielständen dieser App.</string>
     <string name="p_no_saves">Diese Datei enthält keine Spielstände.</string>
+    <string name="p_folder_in_place">Wo die Datei %1$s hingehört, steht ein Ordner.</string>
     <string name="p_copy_cancelled">Das Kopieren wurde angehalten. Nichts wurde geändert.</string>
     <string name="p_copy_short">Das Kopieren endete nach %1$s von %2$s MB. Liegt das Image in einem Cloud-Speicher, es zuerst auf das Handy herunterladen und dann noch einmal auswählen.</string>
     <string name="p_copy_grew">Die Datei ist beim Kopieren gewachsen (%1$s MB statt %2$s MB): Wird sie noch heruntergeladen oder geschrieben, das abwarten und sie dann noch einmal auswählen.</string>

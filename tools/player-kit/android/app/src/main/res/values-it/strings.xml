@@ -89,6 +89,7 @@
     <string name="p_could_not_restore">Impossibile ripristinare le partite</string>
     <string name="p_not_saves">Questo non è un file di partite di questa app.</string>
     <string name="p_no_saves">Questo file non contiene partite.</string>
+    <string name="p_folder_in_place">C\'è una cartella al posto del file %1$s.</string>
     <string name="p_copy_cancelled">La copia è stata fermata. Non è stato modificato nulla.</string>
     <string name="p_copy_short">La copia si è fermata dopo %1$s di %2$s MB. Se l\'immagine è su un cloud, scaricala prima sul telefono, poi sceglila di nuovo.</string>
     <string name="p_copy_grew">Il file è cresciuto durante la copia (%1$s MB invece di %2$s MB): se è ancora in fase di download o scrittura, attendi la fine, poi sceglilo di nuovo.</string>

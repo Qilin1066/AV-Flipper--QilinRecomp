@@ -89,6 +89,7 @@
     <string name="p_could_not_restore">No se han podido restaurar las partidas</string>
     <string name="p_not_saves">Este no es un archivo de partidas de esta aplicación.</string>
     <string name="p_no_saves">Este archivo no contiene partidas.</string>
+    <string name="p_folder_in_place">Hay una carpeta donde va el archivo %1$s.</string>
     <string name="p_copy_cancelled">La copia se ha detenido. No se ha cambiado nada.</string>
     <string name="p_copy_short">La copia se detuvo tras %1$s de %2$s MB. Si la imagen está en la nube, descárgala primero al teléfono y elígela otra vez.</string>
     <string name="p_copy_grew">El archivo ha crecido mientras se copiaba (%1$s MB en vez de %2$s MB): si aún se está descargando o escribiendo, espera a que termine y elígelo otra vez.</string>
