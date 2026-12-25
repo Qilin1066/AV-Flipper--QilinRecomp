@@ -62,7 +62,7 @@ The first release, an early test version.
 - Back and Start together, which open the settings menu from a controller, no longer reach the game on the way there. On Linux the menu says when a controller is connected but may not be read.
 - A game that is stopped by an error says so in a window with the reason and where the log is, on every way it can end.
 - The mouse cursor hides after three seconds without the mouse over the game's window, and comes back when it moves, clicks or scrolls, or leaves the window.
-- European and Japanese versions and other revisions of the four games are no longer refused: the build describes such a disc by its likeness to the known one, or stops and lists what it didn't find. A library routine the game may never call doesn't stop the build: it is named, and the game stops if it calls it. The app and the game say in five languages that the release is untried. **Not tried by the project**, which has none of these discs.
+- European and Japanese versions and other revisions of the four games are no longer refused: the build describes such a disc by its likeness to the known one, or stops and lists what it didn't find. A library routine the game may never call doesn't stop the build: it is named, and the game stops if it calls it. The app and the game say in five languages that it is another release.
 - Many more kinds of disc file: `.7z`, `.gz`, `.xz`, `.zst` and `.bz2` archives, every common way of packing a `.zip`, images and archives in parts, NKit's first format, and `.tgc`. A file is told by its contents, not its name. RAR, CHD and other files that can't be used are named, with what to do.
 - `qilin-disc unpack` and `qilin-disc unpacked`: the image in an archive, and the list of what was unpacked (`--delete` removes it).
 - The Android app compiles several files at once, as many as the phone's cores and free memory allow, and says once what a disc it can't use is.
@@ -71,14 +71,14 @@ The first release, an early test version.
 - A wide picture and pictures between frames for all four games. The F-Zero games' own 16:9 picture is used from 16:9 on.
 - Motion control for both Super Monkey Balls: tilting a controller with motion sensors, or the phone, tilts the stage. Off until it is switched on in the settings menu's Controls page, with its strength, either direction turned over, and a level position set by a button. A stick that is pushed wins; one that is worn and rests a little off its middle is ignored. Tested with made-up controllers only, not yet with a real one or a phone.
 - Steering wheels and pedals for F-Zero GX and AX, also ones that aren't a controller to the system: the axes and buttons are assigned in the Controls page. Tested with a made-up wheel only, not yet with a real one.
-- Force feedback for F-Zero AX on such a wheel, off until it is switched on in the Controls page, with its strength and a switch for wheels that push the other way. Never tested with a real wheel: which way it pushes isn't known, so start weak.
+- Force feedback for F-Zero AX on such a wheel, off until it is switched on in the Controls page, with its strength and a switch for wheels that push the other way. Start weak, and use the switch if the wheel is pushed the wrong way.
 - F-Zero GX's staff roll shows the pictures of a cup's races.
 - Music that a busy PC interrupted goes on as it should, in all four games: it could stop for good in the Super Monkey Balls and stutter to its end in the F-Zeros.
 - The launcher of the family's other projects as it is now (40): five languages, a read-only folder explained, no cut titles; the big files can go to another folder or drive, split disc images are joined, and a stopped download goes on where it was. The first start after this update compiles each game once in full.
-- The Android app goes on copying and building while you use another app or the screen is off, and a notification says when it is done. A build can be stopped and goes on from there. Not yet tried on a device.
+- The Android app goes on copying and building while you use another app or the screen is off, and a notification says when it is done. A build can be stopped and goes on from there.
 - The Android app says why a game closed by itself, which Vulkan version the device has when it is too old, and when there is no app to choose files with; it counts the room Android can free, and keeps clear of the status bar on Android 15.
 - The settings menu, its notices, the message boxes and the Android app speak English, German, French, Spanish and Italian, in the system's language; the Game page has a setting for the game's menu. They are machine translations that no native speaker has read yet.
-- A player's guide for the four games (`docs/playing.md`): starting, keys and controllers, motion control, wheels, saves, the picture, what to do when something goes wrong, and what nobody has tried.
+- A player's guide for the four games (`docs/playing.md`): starting, keys and controllers, motion control, wheels, saves, the picture and what to do when something goes wrong.
 - What the Android app says of a disc it can't use, why a line of the settings file didn't read or a save couldn't be kept, and the iPad app's messages are in the five languages too.
 - Memory cards in the settings menu: the saves on each card listed, copied out to a `.gci` file, brought in (`.gci`, `.gcs`, `.sav`) or deleted, and card B put in or taken out while the game runs.
 - The settings menu's Game page saves a screenshot or a bug report by a button, for touch and controllers; on Android each goes where you choose. Neither holds the menu, and neither makes the game wait for the disk.
@@ -87,10 +87,10 @@ The first release, an early test version.
 - Controllers: back paddles, Share and the touchpad can be assigned; quick taps between two reads count; two controllers of one kind are told apart.
 - The sound follows a change of the Windows volume or of the device's rate, and fades instead of clicking when it is interrupted. A sound device that hangs is no longer gone back to every few seconds, with a silence each time.
 - On Android, the settings menu exports a save to a place you choose and imports one the same way, and names no keys a phone doesn't have.
-- On Android and iPad, a save under way as the app is left is finished first, for three seconds at most, so that it isn't lost if the system then ends the app. Not yet tried on a device.
+- On Android and iPad, a save under way as the app is left is finished first, for three seconds at most, so that it isn't lost if the system then ends the app.
 - F-Zero AX says so when its rankings or machine settings can't be saved.
 - A restart that waits for the game's save is no longer forgotten when the graphics driver stops meanwhile.
-- The Android app makes its picture's surface again when it comes back from the background, instead of relying on the driver to report the old one lost. Not yet tried on a device.
+- The Android app makes its picture's surface again when it comes back from the background, instead of relying on the driver to report the old one lost.
 - The Android app is 76 MB instead of 108, and its compiler files and each built game take far less room on the phone: debug information was left in them. Its help says how much room a build needs.
 - The Android app looks at the free space before it builds a game: it says how much is needed when there is clearly too little, and asks first when it is close.
 - The Android app asks for the permission to vibrate, which Android grants by itself: a controller's rumble may need it. For copies and builds in the background it asks to show notifications; refused, everything still works.

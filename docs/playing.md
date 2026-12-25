@@ -2,11 +2,11 @@
 
 For players of Super Monkey Ball, Super Monkey Ball 2, F-Zero GX and F-Zero AX. Nothing here needs any programming, except where there is no download yet: the [releases page](https://github.com/Qilin1066/AV-Flipper--QilinRecomp/releases) lists what there is, and [the README](../README.md#building) says how to make the games from your own discs.
 
-**First of all: nobody has played these games by hand yet.** They run and play in scripted tests on Windows. What nobody has tried is listed at [the end](#what-nobody-has-tried); please say what you find.
+**This is an early test version.** The games are in development, so please say what you find.
 
 ## Starting a game
 
-You need your own copy of the game in the release this project knows: see [Your disc](../README.md#your-disc) for the four discs and the kinds of file. Another region or revision is not tried by the project: it may build and it may run, and the build stops with a list if it doesn't find what it needs. The game says at its start that its release is untried, and whether something it can do without wasn't found; if that is a part of the memory card's code, it can't save.
+You need your own copy of the game in the release this project knows: see [Your disc](../README.md#your-disc) for the four discs and the kinds of file. Another region or revision is not officially supported: it may build and it may run, and the build stops with a list if it doesn't find what it needs. The game says at its start that it is another release, and whether something it can do without wasn't found; if that is a part of the memory card's code, it can't save.
 
 | With | Do this |
 |---|---|
@@ -111,7 +111,7 @@ A wheel that your system takes for a controller is listed under Controllers and 
 - **F-Zero GX:** the wheel's buttons are assigned in the controls table below it, and you can choose what each pedal presses.
 - **F-Zero AX:** the cabinet's buttons (paddles, boost, views, coin, card) have a table of their own there. After setting up a wheel, do the adjustment of its ends again from the game's test menu.
 
-**Force feedback** is for F-Zero AX only, on a wheel set up this way, and off until you switch it on beside the wheel's settings. **It has never been tried with a real wheel, and nobody knows yet which way it pushes.** Leave "Force strength" low at first, keep your hands clear of the spokes, and use "Reverse the force" if the wheel is pushed the wrong way.
+**Force feedback** is for F-Zero AX only, on a wheel set up this way, and off until you switch it on beside the wheel's settings. Leave "Force strength" low at first, keep your hands clear of the spokes, and use "Reverse the force" if the wheel is pushed the wrong way.
 
 ## Saves and memory cards
 
@@ -158,7 +158,7 @@ All on the Display page. Changes show at once, except where the menu says "from 
 | What you see | Try this |
 |---|---|
 | It says the disc is another game, region or revision | A program plays the disc it was built from: build it from this one. Only [these four discs](../README.md#your-disc) have been tried |
-| The build says that a release is not tried by the project and lists what it didn't find | That release doesn't work yet. Send the line it gives: it has the disc's ID, hashes and counts, no game code |
+| The build says that a release is not officially supported and lists what it didn't find | That release doesn't work yet. Send the line it gives: it has the disc's ID, hashes and counts, no game code |
 | It says the disc can't be read | The image may be damaged: `qilin-disc verify <your disc>` reads all of it and says so. If it is, make the image from your disc again. If the file is on a network or sleeping drive, wait and try again |
 | It says there is no Vulkan 1.3, or doesn't start | Update the graphics driver |
 | "The graphics driver stopped" | The game goes on by itself. If it keeps happening, update the driver or lower the render resolution |

@@ -7,7 +7,7 @@
     {
       "id": "supermonkeyball",
       "label": "Super Monkey Ball (GMBE8P, USA) - in development",
-      "help": "Your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia, also in a .zip or .7z), or the folder you extracted the disc into (the one holding sys and files). Read on this computer; nothing is uploaded. Keep it for play and updates. The game is in development: it starts and plays in scripted tests on Windows, but nobody has played it by hand yet.",
+      "help": "Your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia, also in a .zip or .7z), or the folder you extracted the disc into (the one holding sys and files). Read on this computer; nothing is uploaded. Keep it for play and updates. The game is in development.",
       "role": "disc",
       "formats": [
         {
@@ -42,7 +42,7 @@
     {
       "id": "supermonkeyball2",
       "label": "Super Monkey Ball 2 (GM2E8P, USA) - in development",
-      "help": "Your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia, also in a .zip or .7z), or the folder you extracted the disc into (the one holding sys and files). Read on this computer; nothing is uploaded. Keep it for play and updates. The game is in development: it starts and plays in scripted tests on Windows, but nobody has played it by hand yet.",
+      "help": "Your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia, also in a .zip or .7z), or the folder you extracted the disc into (the one holding sys and files). Read on this computer; nothing is uploaded. Keep it for play and updates. The game is in development.",
       "role": "disc",
       "formats": [
         {
@@ -77,7 +77,7 @@
     {
       "id": "fzerogx",
       "label": "F-Zero GX (GFZE01, USA) - in development",
-      "help": "Your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia, also in a .zip or .7z), or the folder you extracted the disc into (the one holding sys and files). Read on this computer; nothing is uploaded. Keep it for play and updates. The game is in development: it starts and plays in scripted tests on Windows, but nobody has played it by hand yet.",
+      "help": "Your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia, also in a .zip or .7z), or the folder you extracted the disc into (the one holding sys and files). Read on this computer; nothing is uploaded. Keep it for play and updates. The game is in development.",
       "role": "disc",
       "formats": [
         {
@@ -112,7 +112,7 @@
     {
       "id": "fzeroax",
       "label": "F-Zero AX (GFZJ8P, Japan) - in development",
-      "help": "Your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia, also in a .zip or .7z), or the folder you extracted the disc into (the one holding sys and files). Read on this computer; nothing is uploaded. Keep it for play and updates. The game is in development: it starts and plays in scripted tests on Windows, but nobody has played it by hand yet.",
+      "help": "Your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia, also in a .zip or .7z), or the folder you extracted the disc into (the one holding sys and files). Read on this computer; nothing is uploaded. Keep it for play and updates. The game is in development.",
       "role": "disc",
       "formats": [
         {

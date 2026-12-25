@@ -22,7 +22,7 @@ release:
 
 @GAME_LIST@
 
-Another region or revision is not tried by the project: it may build and it
+Another region or revision is not officially supported: it may build and it
 may run, or the build stops and lists what it didn't find. The disc is an
 image (.iso, .gcm, .ciso, .gcz, .rvz or .wia, also in a .zip or .7z) or the
 folder it was extracted into, the one holding sys and files. This download
@@ -47,7 +47,7 @@ Playing
 4. The window lists the four games. Click a game's "Choose your
    disc" and pick its image or extracted folder, or drag any of them onto
    the window: it finds which game it is and sets that one up. It says so if
-   the disc is of another game, or a release not tried by the project.
+   the disc is of another game, or a release not officially supported.
 5. Wait for that game's first build: a few minutes. One game builds at a
    time. Your game files never leave your Mac.
 6. Click the game's Play. The window hides while the game runs.

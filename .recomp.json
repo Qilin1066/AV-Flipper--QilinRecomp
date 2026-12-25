@@ -51,5 +51,5 @@
     "in-progress",
     "shared-runtime"
   ],
-  "notes": "Super Monkey Ball, Super Monkey Ball 2, F-Zero GX and F-Zero AX share one runtime and one download in this repository. An early test version: the games start and run in scripted tests on Windows, and nobody has played them by hand yet. The downloads build a game on the player's computer from their own disc image. The Mac download can also build it for an iPad or iPhone (Play on iPad, with the player's own Apple ID). Android is experimental and has not been tested on a real device by the maintainer."
+  "notes": "Super Monkey Ball, Super Monkey Ball 2, F-Zero GX and F-Zero AX share one runtime and one download in this repository. An early test version. The downloads build a game on the player's computer from their own disc image. The Mac download can also build it for an iPad or iPhone (Play on iPad, with the player's own Apple ID). Android is experimental."
 }

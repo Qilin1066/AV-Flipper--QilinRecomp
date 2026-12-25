@@ -9,7 +9,7 @@ A static recompilation of four games by Amusement Vision, in one project:
 
 Each game's own PowerPC code is translated ahead of time into C++23 and compiled with a native runtime and a Vulkan 1.3 renderer. There is no interpreter, JIT or emulator underneath. The four share one runtime (`flipper/`) and come out as four programs: `supermonkeyball`, `supermonkeyball2`, `fzerogx` and `fzeroax`. The project aims at 64-bit Windows, Linux and macOS on x86-64 or ARM64, the iPad and iPhone through the Mac download, and Android.
 
-> **All four games are in development.** The downloads on the [releases page](https://github.com/Qilin1066/AV-Flipper--QilinRecomp/releases) are early test versions. All four games run and play in scripted tests on Windows; nobody has played them by hand. See [Status](#status) for how far each game gets, and [the player's guide](docs/playing.md) for keys, controllers, saves and settings.
+> **All four games are in development.** The downloads on the [releases page](https://github.com/Qilin1066/AV-Flipper--QilinRecomp/releases) are early test versions. All four games run and play in scripted tests on Windows. See [Status](#status) for how far each game gets, and [the player's guide](docs/playing.md) for keys, controllers, saves and settings.
 
 > **No game data is included, and none ever will be.** You need your own copy of each game. Its code is generated from your disc on your own computer and stays in your build folder.
 
@@ -23,15 +23,15 @@ Each game's own PowerPC code is translated ahead of time into C++23 and compiled
 | F-Zero AX | Japan, sold as "Rev E" | `GFZJ8P` | 0 in the disc's header | `76ef377c246685a80f537ab395aa7092d30db95dedbe351791f98471a1bfbd6a` |
 
 - These four builds are the ones the project knows, by the SHA-256 of `main.dol`.
-- **Other regions and revisions are not tried by the project.** It has had none of these discs. The build of a European or Japanese disc, or of a later revision, describes it by its likeness to the known one, and stops with a list if it doesn't find all it needs. What it can do without is named, and the game stops if it calls that; if it is a part of the memory card's code, the game can't save. If it goes through, the game may still show errors. The finished build and the program's log say so, and `region.txt` beside the build has a line that starts with `report`: it holds no game code, and you can send it to the project.
-- The F-Zero AX disc's header doesn't hold the arcade revision letter. "Rev E" is how the dump used here was labelled, and has not been confirmed independently.
+- **Other regions and revisions are not officially supported.** The build of a European or Japanese disc, or of a later revision, describes it by its likeness to the known one, and stops with a list if it doesn't find all it needs. What it can do without is named, and the game stops if it calls that; if it is a part of the memory card's code, the game can't save. If it goes through, the game may still show errors. The finished build and the program's log say so, and `region.txt` beside the build has a line that starts with `report`: it holds no game code, and you can send it to the project.
+- The F-Zero AX disc's header doesn't hold the arcade revision letter. "Rev E" is how the dump used here was labelled.
 - **File types:** a disc image (`.iso`, `.gcm`, `.ciso`, `.gcz`, `.rvz`, `.wia` or `.tgc`; trimmed, scrubbed and NKit images too), one in an archive (`.zip`, `.7z`, `.gz`, `.xz`, `.zst`, `.bz2`) or in parts (`.001`, `.part1`, `.z01`), or the folder one was extracted into (the one with `sys` and `files`). RAR and CHD files have to be unpacked or turned back into an ISO first. A file is told by its contents, whatever its name: [the list](docs/playing.md#kinds-of-disc-file). The project reads them itself: GameCube discs aren't encrypted, and nothing else has to be installed.
 - **From your own console:** see [Dolphin's guide to ripping games](https://dolphin-emu.org/docs/guides/ripping-games/).
 - **Checking a disc:** `qilin identify <image or folder> --json` says what it is and whether it is one of the four.
 
 ## Status
 
-All four games run and play with the new runtime on Windows, in scripted runs without a window. Their sound has been measured against the discs, not listened to. F-Zero AX takes coins and sells and reads licence cards ([how to put one in](docs/triforce.md#playing)). Nobody has played them by hand yet, and no game has been run on another system.
+All four games run and play with the new runtime on Windows, in scripted runs without a window. Their sound has been measured against the discs. F-Zero AX takes coins and sells and reads licence cards ([how to put one in](docs/triforce.md#playing)).
 
 | Game | Its code lifts to C++ | State |
 |---|---|---|

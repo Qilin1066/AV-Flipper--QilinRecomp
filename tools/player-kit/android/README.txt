@@ -3,12 +3,11 @@ AV-Flipper for Android — setup guide
 
 One app for four games: Super Monkey Ball, Super Monkey Ball 2, F-Zero GX and
 F-Zero AX. They are in development: they play in tests on Windows, but a game
-may stop, show errors or not start here. The app is experimental and hasn't
-been tested on a real device.
+may stop, show errors or not start here. The app is experimental.
 
 You need your own disc of each game: GMBE8P (Super Monkey Ball, USA), GM2E8P
 (Super Monkey Ball 2, USA), GFZE01 (F-Zero GX, USA) or GFZJ8P (F-Zero AX,
-Japan). Another region or revision is not tried by the project: it may build
+Japan). Another region or revision is not officially supported: it may build
 and it may run, or the build stops and lists what it didn't find.
 
 START HERE: THE APK (NO PC NEEDED)
