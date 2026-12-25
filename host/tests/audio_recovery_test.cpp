@@ -1,7 +1,7 @@
 // A failed audio driver must leave the game playable and permit a later retry.
+#include <SDL3/SDL.h>  // (first: its intrin.h declares __cpuid, which the cpuid.h of thread.hpp's headers makes a macro)
 #include "qilin/host/audio.hpp"
 #include "qilin/rt/thread.hpp"
-#include <SDL3/SDL.h>
 #include <cstdio>
 #include <string>
 
