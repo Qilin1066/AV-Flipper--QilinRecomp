@@ -4,6 +4,7 @@
 
 - Memory cards: a save another program (a virus scanner, a cloud folder) holds as the game starts is waited for, and if it stays held the game says which file it is. No second save is made beside it any more, and none is imported beside it.
 - Memory cards: where a card's folder has two copies of one save, the game uses the one written last, says so once, and the settings menu shows which copy is used and which isn't. While the newer copy can't be read, the older one isn't played in its place.
+- Memory cards: while another region's copy of a save is held by another program, your disc's own save is still seen.
 - A save put back from the save history is the one the game plays, also when the card has another copy of it.
 - Sound: on a device of a low rate (a Bluetooth headset while its microphone is in use, some old or simple devices), music and voices no longer have a harsh ringing over them. Tones such a device can't play came back as false ones; they are now taken out first. Every other device gets exactly the sound it did.
 - The download has the full licence texts of the Vulkan headers beside the page that names them.

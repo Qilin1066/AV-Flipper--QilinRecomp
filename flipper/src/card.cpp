@@ -364,12 +364,11 @@ void say_held(uint32_t slot, const fs::path& p) {
                     " can't be opened (a virus scanner or cloud program may have it). It is safe, but the game doesn't see it "
                     "now: close the game and start it again in a moment.");
 }
-// A file held just now that may be the save `f` would be made or taken as: nothing takes its place. `asked`: the
-// name says it is that save, not only that it could be.
-const fs::path* held_in_place(const std::vector<fs::path>& held, const Entry& f, bool asked) {
+// A file held just now that may be the save `f` would be made or taken as: nothing takes its place.
+const fs::path* held_in_place(const std::vector<fs::path>& held, const Entry& f) {
     const std::string name = host_name(f);
     for (const fs::path& p : held)
-        if (asked ? copies::names_save(p, name) : copies::may_be_save(p, name)) return &p;
+        if (copies::may_be_save(p, name)) return &p;
     return nullptr;
 }
 
@@ -498,8 +497,12 @@ void scan(uint32_t slot, std::chrono::milliseconds wait = kGameWaits) {
     order_copies(fresh);
     // A save whose other copy is held, and may be the newer, waits for it: an older one was taken instead.
     std::erase_if(fresh, [&](const Entry& f) {
-        const fs::path* held = held_in_place(k.held, f, true);
-        if (!held || copies::written_after(f.host, *held) > 0) return false;
+        // (One of the disc's own region is used whatever another region's holds: only a copy of itself can stand for it.)
+        const auto stands_for = [&](const fs::path& p) {
+            return own_region(f, slot) ? copies::named_here(p, host_name(f)) : copies::names_save(p, host_name(f));
+        };
+        const auto held = std::find_if(k.held.begin(), k.held.end(), stands_for);
+        if (held == k.held.end() || copies::written_after(f.host, *held) > 0) return false;
         rt::log("saves: %s is left out while %s can't be read: that may be the newer copy of the save", qilin::utf8_path(f.host).c_str(),
                 qilin::utf8_path(held->filename()).c_str());
         k.held.push_back(f.host);  // (nor is a new save made beside it)
@@ -720,7 +723,7 @@ bool put_on_card(uint32_t slot, const Save& save, bool replace, fs::path& writte
     const uint32_t blocks = blocks_of(save.entry);
     const std::optional<uint64_t> disk = g_disk_space(folder);
     replaced = false;
-    if (const fs::path* p = held_in_place(held, save.entry, false)) {
+    if (const fs::path* p = held_in_place(held, save.entry)) {
         error = qilin::utf8_path(p->filename()) + ", on the card already, can't be opened to see what it is (another program may have it open): try again in a moment";
         return false;
     }
@@ -1115,7 +1118,7 @@ Outcome do_create(Cpu& c, uint32_t slot, const std::string& name, uint32_t size,
     put32(f, kCommentAddr, 0xFFFFFFFFu);
     // A save the look at the card couldn't read may be this one, though the file can be read by now: a second,
     // "~2", was made beside it, and the next start took the older of the two.
-    if (const fs::path* held = held_in_place(k->held, f, false)) {
+    if (const fs::path* held = held_in_place(k->held, f)) {
         rt::log("saves: no new %s is made: %s couldn't be read when the card was looked at, and may be it", host_name(f).c_str(),
                 qilin::utf8_path(*held).c_str());
         tell_player("No new save is made: " + qilin::utf8_path(held->filename()) +

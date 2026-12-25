@@ -176,6 +176,17 @@ inline void run(const Card& card, const std::function<void(bool, const char*)>& 
             check(card.mount() == 0 && card.open() == 0 && card.first_byte() == 'b', "the newer is, while the older can't be");
         }
     }
+    {  // another region's save held: the disc's own, which the game uses whatever the other holds, is still seen
+        empty();
+        const fs::path other = card.folder / "GFZE8P-Held.sav.gci";
+        put(save, 'a', 48h);
+        put(other, 'b', 1h);
+        Held held(other);
+        if (held.ok()) {
+            check(card.game != "GFZE8P" && card.mount() == 0 && card.open() == 0 && card.first_byte() == 'a',
+                  "the disc's own save is seen while another region's, written later, is held");
+        }
+    }
     {  // a held file whose name doesn't say what it is, and one of another save
         empty();
         const fs::path elsewhere = card.folder / "from an emulator.gci", other = card.folder / (card.game + "-Other.gci");
