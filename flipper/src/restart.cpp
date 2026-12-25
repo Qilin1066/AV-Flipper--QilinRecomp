@@ -148,7 +148,8 @@ void restart_program() {
     std::wstring self(32768, L'\0');
     const DWORD length = GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size()));
     self.resize(length < 32768 ? length : 0);
-    if (self.size() >= MAX_PATH && !self.starts_with(LR"(\\)")) self = LR"(\\?\)" + self;
+    if (self.size() >= MAX_PATH && !self.starts_with(L"\\\\?\\"))
+        self = self.starts_with(L"\\\\") ? L"\\\\?\\UNC\\" + self.substr(2) : L"\\\\?\\" + self;  // (a network folder's own form)
     // With this program's output: the launcher keeps what the game writes in run.log, and all of it after
     // a reset, a last message too, was lost. Those handles alone are passed on.
     STARTUPINFOEXW si{};

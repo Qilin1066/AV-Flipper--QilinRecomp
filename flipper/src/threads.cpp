@@ -231,7 +231,9 @@ void switch_to(Thread* next, bool leaving = false) {
 // A thread an interrupt's handler cancelled while it ran (OSCancelThread) ends as it gets the CPU
 // back with the interrupt over, its exit value left as it was, as the OS's cancel leaves it.
 void end_if_cancelled(Thread* t) {
-    if (t->cancel_pending && !in_interrupt()) throw ThreadExit{rt::peek32(t->guest + kVal)};
+    if (!t->cancel_pending || in_interrupt()) return;
+    t->cancel_pending = false;  // (once: what its end runs isn't cancelled again)
+    throw ThreadExit{rt::peek32(t->guest + kVal)};
 }
 
 // The running thread can't go on (it waits, is suspended, or has exited): run

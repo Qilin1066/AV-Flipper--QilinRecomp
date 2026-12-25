@@ -6,6 +6,11 @@ Nothing has been released. All four games run and play in scripted tests on Wind
 
 ### Changed
 
+- Android: importing saves is all or nothing. If the phone runs full or a file can't be replaced half-way, the saves you had are put back, and a folder where a save belongs is left alone; Undo also takes away the files the import had added.
+- A frame no longer hangs now and then when the game changes a texture while it is being read.
+- Starting the game again (a reset, a change of settings) also works from a long path on a network folder.
+- Texture packs: Reload also finds newly added files with Dolphin's names (`tex1_...`).
+- Short timed waits of the game are no longer mistaken for idling. (It takes effect when the game is built again.)
 - Less work for the processor: compares and the small data areas' addresses are known when the game is built. Each game is built once more after this update.
 - Pictures between frames: a texture that turns about a point (a rotor, a fan) turns between frames too, no longer shrinking towards the middle; and a scene that stands still isn't drawn again for each of them.
 - The resolution, the window's size and the graphics card's memory: a scale the card has no memory for is refused and said, and the game goes on at the one before; the picture follows the window while it is being resized.
