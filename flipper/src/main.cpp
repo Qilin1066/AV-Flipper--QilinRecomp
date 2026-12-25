@@ -1192,7 +1192,7 @@ int main(int argc, char** argv) {
         // closed with the menu open lost them.
         if (menu && menu->is_open()) menu->close_now();
         dump_writer.finish();
-        if (menu) menu->finish_screenshots();
+        if (menu) menu->finish_pending_capture(), menu->finish_screenshots();
         if (display) display->rumble_off(), display->wheel_force_end();
         avf::before_exit();
         qilin::rt::flush_log();

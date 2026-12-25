@@ -401,6 +401,11 @@ struct Display::Impl {
                 return;
             }
     }
+    // Those gone without an event of their own (a sleep, a full event queue): their place and key are free again.
+    void close_disconnected_pads() {
+        for (size_t i = pads.size(); i-- > 0;)
+            if (!SDL_GamepadConnected(pads[i].pad)) close_pad(pads[i].id);
+    }
     void open_all_pads() {
         int n = 0;
         if (SDL_JoystickID* ids = SDL_GetGamepads(&n)) {
@@ -1281,7 +1286,7 @@ bool Display::poll() {
             list_controllers();  // say why it isn't used as one
         if (e.type == SDL_EVENT_JOYSTICK_REMOVED)
             if (const auto name = d.sticks.close(e.jdevice.which)) say("controllers: \"%s\" disconnected", name->c_str());
-        if (e.type == SDL_EVENT_GAMEPAD_ADDED) d.open_pad(e.gdevice.which);
+        if (e.type == SDL_EVENT_GAMEPAD_ADDED) d.close_disconnected_pads(), d.open_pad(e.gdevice.which);
         if (e.type == SDL_EVENT_GAMEPAD_REMOVED) d.close_pad(e.gdevice.which);
         if (e.type == SDL_EVENT_GAMEPAD_REMAPPED) d.remap_pad(e.gdevice.which);
         const bool local_key = (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) &&

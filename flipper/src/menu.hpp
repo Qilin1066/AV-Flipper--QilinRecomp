@@ -72,6 +72,8 @@ public:
     void finish_screenshots() { shot_writer_.finish(); }  // before the program ends
     // After each new picture the main loop presents: a capture takes it.
     void frame_shown();
+    // An F9 capture still waiting for its pictures is written with those it has (the game is being closed).
+    void finish_pending_capture();
     bool quit_requested() const { return quit_; }
     // Something the player should know (the settings file had mistakes, say): shown at the bottom for a while.
     void notify(const std::string& text, uint64_t ms = 20000);

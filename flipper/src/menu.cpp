@@ -582,6 +582,10 @@ bool Menu::handle(const void* event) {
     // Looking at the picture: any key or button brings the menu back.
     if (peek_ && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)) {
         peek_ = false;
+        // The controller's press only brought it back: ImGui reads the buttons itself, and took it for the menu's too.
+        ImGuiIO& io = ImGui::GetIO();
+        io.ConfigFlags = (io.ConfigFlags & ~ImGuiConfigFlags_NavEnableGamepad) | ImGuiConfigFlags_NoMouse;
+        wait_release_ = true;
         return true;
     }
     // Setting a control: the key pressed (pad inputs and clicks are read in tick).
@@ -827,6 +831,12 @@ void Menu::tick() {
 }
 
 bool Menu::frame_times_shown() const { return s_.performance_overlay; }
+
+void Menu::finish_pending_capture() {
+    if (!ok_ || !frames_wanted_) return;
+    if (!report_ || report_->asked == 0) take_capture_frame();
+    finish_capture();
+}
 
 void Menu::frame_shown() {
     if (!ok_ || !frames_wanted_) return;

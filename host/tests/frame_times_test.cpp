@@ -237,6 +237,11 @@ int main() {
         takes = true;
         rumble.update(420, 0, 0, send);
         check(sent == 8 && !rumble.on(), "rumble: a stop goes through while a refused start waits");
+        takes = false;
+        rumble.update(1000, 100, 100, send);
+        takes = true;
+        rumble.update(1020, 0, 0, send);
+        check(sent == 10 && !rumble.on(), "rumble: a stop is sent after a refused first start too");
     }
 
     if (failures) return EXIT_FAILURE;
