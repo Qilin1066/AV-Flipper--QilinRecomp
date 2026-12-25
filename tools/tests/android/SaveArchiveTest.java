@@ -66,9 +66,11 @@ public final class SaveArchiveTest {
               && !Files.exists(other.resolve("qilin/fzerogx/captures")), "logs, the pipeline cache and captures are never backed up");
         check(!Files.exists(other.resolve("qilin.restoring")) && !Files.exists(other.resolve("qilin.replaced")), "no staging folder left behind");
         // What was replaced can be had back, and that taken back in its turn.
-        check(SaveArchive.canUndo(other) && SaveArchive.undo(other) == 1 && read(other.resolve("qilin/fzerogx/card-a/save.gci")).equals("older")
-              && read(other.resolve("qilin/fzeroax/cabinet/card.bin")).equals("cards"), "undone, the replaced save is back and the added ones stay");
-        check(SaveArchive.undo(other) == 1 && read(other.resolve("qilin/fzerogx/card-a/save.gci")).equals("career"), "undone twice, the restored save is there again");
+        check(SaveArchive.canUndo(other) && SaveArchive.undo(other) == 3 && read(other.resolve("qilin/fzerogx/card-a/save.gci")).equals("older")
+              && !Files.exists(other.resolve("qilin/fzeroax/cabinet/card.bin")) && read(other.resolve("qilin/fzerogx/keep.txt")).equals("kept"),
+              "undone, the replaced save is back and the added files are gone");
+        check(SaveArchive.undo(other) == 3 && read(other.resolve("qilin/fzerogx/card-a/save.gci")).equals("career")
+              && read(other.resolve("qilin/fzeroax/cabinet/card.bin")).equals("cards"), "undone twice, the restored files are there again");
 
         // A file that can't be put in its place (a folder with something in it stands there): those before it go back.
         Path broken = Files.createTempDirectory("saves-broken");
@@ -94,7 +96,7 @@ public final class SaveArchiveTest {
               && !SaveArchive.leftOut("qilin/fzerogx/card-a/save.gci"), "a log or capture in a zip is skipped, not restored");
         check(SaveArchive.restore(new ByteArrayInputStream(zip("qilin/b/save.bin", "s", "qilin/b/b.log", "l")), other) == 1
               && !Files.exists(other.resolve("qilin/b/b.log")), "a zip with a log restores the rest");
-        check(!SaveArchive.canUndo(other), "a restore that replaced nothing has nothing to undo");
+        check(SaveArchive.undo(other) == 1 && !Files.exists(other.resolve("qilin/b/save.bin")), "a restore that only added files is undone too");
         if (failures != 0) throw new AssertionError(failures + " save archive checks failed");
     }
 }
