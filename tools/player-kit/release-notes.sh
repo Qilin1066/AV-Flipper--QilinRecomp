@@ -23,7 +23,7 @@ Another region or revision is not tried by the project: it may build and it may 
 | Windows | $PACKAGE-$version-windows-x64.zip |
 | Linux | $PACKAGE-$version-linux-x86_64.tar.gz, -linux-arm64.tar.gz |
 | Mac (and iPad through it) | $PACKAGE-$version-macos.dmg |
-| Android (experimental, ARM64) | $PACKAGE-$version-android.apk |
+| Android (experimental, ARM64) | $PACKAGE-$version-android.apk (added after the others; if it isn't on this page, this version has none) |
 
 On Windows: unzip it, open the folder and double-click Play $TITLE.
 

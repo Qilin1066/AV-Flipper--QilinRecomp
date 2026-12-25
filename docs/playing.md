@@ -1,6 +1,6 @@
 # Playing: a guide
 
-For players of Super Monkey Ball, Super Monkey Ball 2, F-Zero GX and F-Zero AX. Nothing here needs any programming, except that for now there is no download: see [the README](../README.md#building) for making the games from your own discs.
+For players of Super Monkey Ball, Super Monkey Ball 2, F-Zero GX and F-Zero AX. Nothing here needs any programming, except where there is no download yet: the [releases page](https://github.com/Qilin1066/AV-Flipper--QilinRecomp/releases) lists what there is, and [the README](../README.md#building) says how to make the games from your own discs.
 
 **First of all: nobody has played these games by hand yet.** They run and play in scripted tests on Windows. What nobody has tried is listed at [the end](#what-nobody-has-tried); please say what you find.
 

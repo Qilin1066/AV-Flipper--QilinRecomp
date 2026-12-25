@@ -105,7 +105,7 @@ The older probe ([docs/probe.md](docs/probe.md)): `-DAVF_PROBE=ON`, target `avf_
 | `flipper/src/triforce/`, [docs/triforce.md](docs/triforce.md) | F-Zero AX's arcade hardware |
 | `flipper/games/` | what is each game's own |
 | `tools/player-kit/games.sh` | the games' names and states in the downloads |
-| `.github/workflows/` | CI; the download builds run by hand and publish nothing |
+| `.github/workflows/` | CI, and the downloads: a tag `v<X.Y.Z>` publishes them ([docs/design.md](docs/design.md), "Releases") |
 
 ## What to do next
 
@@ -114,7 +114,7 @@ The older probe ([docs/probe.md](docs/probe.md)): `-DAVF_PROBE=ON`, target `avf_
 3. Watch for the renderer's one-time log lines (zfreeze, palettes over frame-buffer copies, copies used at another size): each names a feature a game needs that isn't written.
 4. Listen to the sound. Nobody has yet.
 5. When a game plays, change its state in `tools/player-kit/games.sh`, `recomplauncher.json`, `README.md` and here.
-6. Before any release: read the open points in [docs/provenance.md](docs/provenance.md) (the owner decided on 24 December 2026: no licence, all rights reserved), try the downloads on each system, and add the release jobs back ([docs/design.md](docs/design.md), "Releases").
+6. Before any release: read the open points in [docs/provenance.md](docs/provenance.md) (the owner decided on 24 December 2026: no licence, all rights reserved), try the downloads on each system, and give the repository the four secrets of the Android release key ([docs/design.md](docs/design.md), "Releases"): without them a release has no APK. The release jobs have never run.
 
 ## Not verified
 

@@ -1,17 +1,24 @@
 name: Android APK
 
 # The Android download: an APK that recompiles the player's own disc on the
-# phone (tools/player-kit/build-android-apk.sh). Started by hand, or by a push to an
-# android/ branch: it builds the APK and checks the on-device toolchain in an
-# emulator. It publishes nothing, and the APK is a test build: signed with the runner's own
-# throwaway key, so it installs but nothing updates it (docs/design.md, "Releases").
+# phone (tools/player-kit/build-android-apk.sh). A release tag (v<X.Y.Z>) builds it with the
+# release key, checks the on-device toolchain in an emulator, and adds it to the release's page,
+# which player-kit.yml makes. Started by hand, or by a push to an android/ branch, it builds and
+# checks a test APK only: signed with the runner's own throwaway key, so it installs but nothing
+# updates it (docs/design.md, "Releases").
+#
+# The release key is four secrets of the repository: QILIN_ANDROID_KEYSTORE (the keystore file in
+# Base64), QILIN_ANDROID_KEYSTORE_PASSWORD, QILIN_ANDROID_KEY_ALIAS and QILIN_ANDROID_KEY_PASSWORD.
+# Without them a tag gets no APK: this workflow stops at once and says so. The other downloads
+# don't wait for it.
 on:
   push:
+    tags: ['v*']
     branches: ['android/**']
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: read   # (the release job alone may write)
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -31,6 +38,30 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0   # the tags, for the version of an untagged build
+      - name: Version
+        run: |
+          version="$(tools/player-kit/version.sh)"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Release key
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          KEYSTORE_BASE64: ${{ secrets.QILIN_ANDROID_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.QILIN_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.QILIN_ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.QILIN_ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=
+          [ -n "$KEYSTORE_BASE64" ] || missing="$missing QILIN_ANDROID_KEYSTORE"
+          [ -n "$KEYSTORE_PASSWORD" ] || missing="$missing QILIN_ANDROID_KEYSTORE_PASSWORD"
+          [ -n "$KEY_ALIAS" ] || missing="$missing QILIN_ANDROID_KEY_ALIAS"
+          [ -n "$KEY_PASSWORD" ] || missing="$missing QILIN_ANDROID_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::No APK for this release: it can't be signed. Add these secrets to the repository, then rerun this workflow:$missing. The other downloads are released without it."
+            exit 1
+          fi
+          (umask 077; printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks")
+          { echo "QILIN_KEYSTORE=$RUNNER_TEMP/release.jks"; echo "QILIN_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "QILIN_KEY_ALIAS=$KEY_ALIAS"; echo "QILIN_KEY_PASSWORD=$KEY_PASSWORD"; } >> "$GITHUB_ENV"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -61,12 +92,11 @@ jobs:
           # The two Android builds need more room than the system disk has.
           sudo mkdir -p /mnt/build-android && sudo chown "$USER" /mnt/build-android
           echo "QILIN_ANDROID_BUILD=/mnt/build-android" >> "$GITHUB_ENV"
-      - name: Version
-        run: |
-          version="$(git describe --tags --always --match 'v*')"; version="${version#v}"
-          echo "VERSION=$version" >> "$GITHUB_ENV"
       - name: Build the APK
         run: tools/player-kit/build-android-apk.sh "$VERSION" apk
+      - name: Forget the release key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
@@ -100,3 +130,32 @@ jobs:
           disk-size: 8G
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: bash tools/player-kit/android-selftest.sh apk/*-android-selftest.apk
+
+  release:
+    needs: [apk, emulator]
+    if: startsWith(github.ref, 'refs/tags/v')
+    timeout-minutes: 60
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: apk
+      - name: Add the APK to the release's page
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          apk="apk/AV-Flipper--QilinRecomp-${GITHUB_REF_NAME#v}-android.apk"
+          [ -s "$apk" ] || { echo "::error::Missing or empty: $apk"; exit 1; }
+          # player-kit.yml makes the release, once its own downloads are checked.
+          for attempt in $(seq 1 80); do
+            if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+              exec gh release upload "$GITHUB_REF_NAME" --clobber "$apk"
+            fi
+            sleep 30
+          done
+          echo "::error::There is no release $GITHUB_REF_NAME to add the APK to: rerun this job once player-kit.yml has made it"
+          exit 1

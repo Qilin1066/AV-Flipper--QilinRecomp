@@ -1,8 +1,9 @@
 name: Downloads
 
-# Builds the player downloads (tools/player-kit) when started by hand, and keeps
-# them as artifacts to check. It publishes nothing: nothing is released yet, so
-# there is no release job and no tag starts it (docs/design.md, "Releases").
+# Builds the player downloads (tools/player-kit). A release tag (v<X.Y.Z>, the version
+# CMakeLists.txt gives) builds and checks them all and puts them on the release's page;
+# started by hand, it keeps them as artifacts to check (docs/design.md, "Releases").
+# The APK is android-apk.yml's, which adds it to the same page.
 #   AV-Flipper--QilinRecomp-X.Y.Z-windows-x64.zip      (package.sh: cross-compiled with llvm-mingw)
 #   AV-Flipper--QilinRecomp-X.Y.Z-linux-x86_64.tar.gz  (package-linux.sh: built with the zig it bundles)
 #   AV-Flipper--QilinRecomp-X.Y.Z-linux-arm64.tar.gz   (the same on ARM64: the Raspberry Pi's)
@@ -15,10 +16,16 @@ name: Downloads
 # data is used or included: players lift the code from their own disc with
 # the bundled tools (the launcher, tools/player-kit/launcher).
 on:
+  push:
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: read   # (the release job alone may write)
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   PACKAGE: AV-Flipper--QilinRecomp
@@ -78,7 +85,7 @@ jobs:
       - name: Package
         id: package
         run: |
-          version="$(git describe --tags --always --match 'v*')"; version="${version#v}"
+          version="$(tools/player-kit/version.sh)"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           tools/player-kit/package.sh "$version" "$PWD/$PACKAGE-$version-windows-x64.zip"
@@ -155,7 +162,7 @@ jobs:
         env:
           ARCH: ${{ matrix.target.arch }}
         run: |
-          version="$(git describe --tags --always --match 'v*')"; version="${version#v}"
+          version="$(tools/player-kit/version.sh)"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           tarball="$PACKAGE-$version-linux-$ARCH.tar.gz"
           echo "TARBALL=$tarball" >> "$GITHUB_ENV"
@@ -198,7 +205,7 @@ jobs:
           echo "MOLTENVK_SIMULATOR_LIB=$PWD/moltenvk-all/MoltenVK/MoltenVK/static/MoltenVK.xcframework/ios-arm64_x86_64-simulator/libMoltenVK.a" >> "$GITHUB_ENV"
       - name: Build the iOS kit (device and Simulator)
         run: |
-          version="$(git describe --tags --always --match 'v*')"; version="${version#v}"
+          version="$(tools/player-kit/version.sh)"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-path
@@ -256,3 +263,48 @@ jobs:
           [ $# = 1 ] && [ -f "$1" ] || { echo "expected one dmg, found: $*" >&2; exit 1; }
           clang++ --version
           tools/player-kit/check-macos.sh "$PWD/$1"
+
+  # A tag's downloads on the release's page. One whose jobs failed is left out and named: rerun its job, then this
+  # one, and it is added.
+  release:
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
+    needs: [windows, windows-check, linux, macos, macos-intel]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5   # release-notes.sh
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ env.PACKAGE }}-*
+          path: downloads
+          merge-multiple: true
+      - name: Put them on the release's page
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WINDOWS_RESULT: ${{ needs.windows.result == 'success' && needs.windows-check.result || needs.windows.result }}
+          LINUX_RESULT: ${{ needs.linux.result }}
+          MACOS_RESULT: ${{ needs.macos.result == 'success' && needs.macos-intel.result || needs.macos.result }}
+        run: |
+          version="$(tools/player-kit/version.sh)"
+          files=() missing=()
+          # Only a download whose jobs all passed (each is uploaded before its last check).
+          take() {
+            local result=$1 f; shift
+            for f in "$@"; do
+              if [ "$result" = success ] && [ -s "downloads/$f" ]; then files+=("downloads/$f"); else missing+=("$f ($result)"); fi
+            done
+          }
+          take "$WINDOWS_RESULT" "$PACKAGE-$version-windows-x64.zip"
+          take "$LINUX_RESULT" "$PACKAGE-$version-linux-x86_64.tar.gz" "$PACKAGE-$version-linux-arm64.tar.gz"
+          take "$MACOS_RESULT" "$PACKAGE-$version-macos.dmg" "$PACKAGE-$version-macos-universal.zip"
+          [ ${#files[@]} -gt 0 ] || { echo "::error::No download passed its checks: ${missing[*]}"; exit 1; }
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
+          else
+            tools/player-kit/release-notes.sh "$version" > "$RUNNER_TEMP/notes.md"
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --title "AV-Flipper $version" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+          [ ${#missing[@]} -eq 0 ] || { echo "::error::Not on the page (rerun the failed job, then this one): ${missing[*]}"; exit 1; }

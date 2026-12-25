@@ -168,4 +168,13 @@ Wider pictures, HUD placement and pictures between frames were written for Billy
 
 ## Releases
 
-There are none. `player-kit.yml`, `android-apk.yml` and `player-kit-android.yml` build the downloads when started by hand (the APK also on an `android/` branch), keep them as artifacts and have read-only access to the repository. Publishing on a tag, and signing the APK with a release key, are to be added when a game is playable. Until then the APK is signed with the throwaway debug key of the computer that built it: Android installs no unsigned app, and a build signed on another computer installs only after the first is uninstalled (its discs, games and saves go with it). Billy Hatcher QilinRecomp's workflows of the same names have the jobs that were left out.
+A tag `v<X.Y.Z>` makes a release, one for the four games. `X.Y.Z` must be the version in `CMakeLists.txt`: every job that packages asks `tools/player-kit/version.sh`, which stops where the two differ. Give the version its section in `CHANGELOG.md` first, and tag a commit whose CI is green: nothing in the workflows checks that.
+
+| Workflow | Puts on the release's page |
+|---|---|
+| `player-kit.yml` | makes the page (its text is `release-notes.sh`'s) with the Windows zip, the two Linux tarballs, the Mac dmg and the zip the launcher's updater takes. A download is added only when all its jobs passed, the Intel Mac's check too. One that failed is named, and the others are released without it: rerun its job, then `release` |
+| `android-apk.yml` | adds the APK, after its self-test in an emulator |
+
+**The APK needs a release key**, kept as four secrets of the repository: `QILIN_ANDROID_KEYSTORE` (the keystore in Base64), `QILIN_ANDROID_KEYSTORE_PASSWORD`, `QILIN_ANDROID_KEY_ALIAS` and `QILIN_ANDROID_KEY_PASSWORD`. Without all four a tag gets no APK: `android-apk.yml` stops in its first minute and names the missing ones, and the other downloads are released all the same. Once they are there, rerunning it for the tag adds the APK. The key can't be changed after the first release: Android refuses an update signed with another one, and removing the app removes its discs, games and saves. So it needs a copy kept somewhere safe.
+
+Started by hand, both workflows build the same files and keep them as artifacts, as does `player-kit-android.yml` with the kit for a phone's build on a PC. An APK made that way, or by a push to an `android/` branch, is signed with the throwaway debug key of the computer that built it: Android installs no unsigned app, and a build signed on another computer installs only after the first is uninstalled.
