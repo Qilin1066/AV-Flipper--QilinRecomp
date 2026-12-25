@@ -1520,7 +1520,11 @@ int main(int argc, char** argv) {
                 wait_control_release = true;
                 analog_waiting = false;
                 let_go_controls();
-                display->rumble_off();
+                if (menu->trying_rumble()) {
+                    for (unsigned p = 0; p < avf::kPlayers; ++p) display->rumble_pad(int(p), settings.players[p].rumble);
+                } else {
+                    display->rumble_off();
+                }
                 display->wheel_force_off();
                 display->present_again();
                 // A scripted menu's picture (AVF_MENU's shot), beside AVF_DUMP's.

@@ -169,6 +169,7 @@ struct Settings {
     bool low_latency = true;          // with vsync: at most one frame waiting for the display
     std::string gpu;                  // the graphics device's name (empty: the best one)
     unsigned menu_language = 0;       // the settings menu's own words: 0 the system's language, else 1 + its place in kLanguageNames
+    unsigned menu_size = 100;         // the settings menu, its notices and the frame times: 50-200 percent of their usual size
     bool performance_overlay = false; // frame rate, 1% and 0.1% lows and frame times in a corner (F3 switches it)
     bool match_refresh = true;        // fullscreen: a refresh that's a multiple of 60 Hz (PAL: 50) when the desktop's isn't
     bool variable_refresh = false;    // a G-Sync/FreeSync/VRR display: no mode switch, no locking to the refresh
@@ -211,6 +212,12 @@ Settings default_settings();
 // One player's controls back to the defaults: the pad's for
 // every player, the keyboard's for the first.
 void default_controls(Settings& s, unsigned player);
+// The picture's settings back to the defaults; the window, the display and its refresh, the graphics device,
+// the menu, pausing and dumping textures stay as they are.
+void default_picture(Settings& s);
+// Those that cost the graphics card most, set at once: `slow`, for one that can hardly keep up, and else for
+// one with time to spare. The picture's shape, the HUD and the window stay as they are.
+void preset_picture(Settings& s, bool slow);
 void set_original_display(Settings& s, bool original);
 // The picture as the display takes it.
 qilin::host::Picture picture_of(const Settings& s);

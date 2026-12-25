@@ -174,7 +174,7 @@ void usable_area(SDL_Window* window, ImVec2& pos, ImVec2& size) {
     if (x1 > x0 && y1 > y0) pos = ImVec2(x0, y0), size = ImVec2(x1 - x0, y1 - y0);
 }
 
-// The menu's scale: 1.25x, as the other recomps have it, times the display's own.
+// The menu's scale: 1.25x, as the other recomps have it, times the display's own (and the player's, Menu::follow_scale).
 float menu_scale(SDL_Window* window) {
     float dpi = SDL_GetWindowDisplayScale(window);
 #if defined(QILIN_IOS)
@@ -195,12 +195,6 @@ void scale_style(float dpi) {
     style.FontScaleDpi = dpi;
     ImGui::GetStyle() = style;
 }
-// Again when the window has moved to a display with another scale (the menu's own Display
-// choice, a drag), or its display's scale was changed: the menu was left at the first one's.
-void follow_scale(SDL_Window* window, float& dpi) {
-    if (const float now = menu_scale(window); now != dpi) dpi = now, scale_style(now);
-}
-
 // A binding as the menu shows it, a key as the keyboard's layout labels it: the settings keep SDL's
 // name for the key's place, a US keyboard's label for it (the same place on any layout), so the
 // key labelled A on a French keyboard is "Q" and Z on a German one "Y". The layout's label is
@@ -348,8 +342,8 @@ Menu::Menu(host::Display& display, Settings& settings, std::filesystem::path fol
     io.IniFilename = nullptr;  // the settings file is the only file
     io.LogFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
-    dpi_ = window ? menu_scale(window) : 1.0f;
-    scale_style(dpi_);
+    dpi_ = 0.0f;
+    follow_scale();
 
     sdl_backend_ = window && ImGui_ImplSDL3_InitForVulkan(window);
     // Every controller works the menu, not only the first one SDL lists
@@ -420,7 +414,7 @@ Menu::Menu(host::Display& display, Settings& settings, std::filesystem::path fol
 
 // One pass's ImGui frame: the window's input and size through SDL, or (scripted, offscreen) the picture's size at 60 a second.
 void Menu::new_frame() {
-    follow_scale(static_cast<SDL_Window*>(display_.sdl_window()), dpi_);
+    follow_scale();
     ImGui_ImplVulkan_NewFrame();
     if (sdl_backend_) {
         // SDL's ImGui backend shows the cursor again at every NewFrame: not while it is hidden for resting.
@@ -435,6 +429,37 @@ void Menu::new_frame() {
         io.DeltaTime = 1.0f / 60.0f;
     }
     ImGui::NewFrame();
+}
+
+// Again when the window has moved to a display with another scale (the menu's own Display
+// choice, a drag), or its display's scale was changed: the menu was left at the first one's.
+void Menu::follow_scale() {
+    if (dpi_ > 0.0f && ImGui::IsAnyItemActive()) return;  // (the size's own slider would run away from the mouse)
+    SDL_Window* window = static_cast<SDL_Window*>(display_.sdl_window());
+    const float now = (window ? menu_scale(window) : 1.0f) * float(std::clamp(s_.menu_size, 50u, 200u)) / 100.0f;
+    if (now != dpi_) dpi_ = now, scale_style(now);
+}
+
+bool Menu::trying_rumble() const { return SDL_GetTicks() < rumble_until_; }
+
+bool Menu::asked(const char* label, const char* question, const char* what, const char* yes) {
+    if (button(label)) ImGui::OpenPopup(question);
+    bool answer = false;
+    if (ImGui::BeginPopupModal(question, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove)) {
+        ImVec2 at, size;
+        usable_area(static_cast<SDL_Window*>(display_.sdl_window()), at, size);
+        ImGui::PushTextWrapPos(std::min(ImGui::GetFontSize() * 32.0f, size.x * 0.85f));
+        ImGui::TextUnformatted(what);
+        ImGui::PopTextWrapPos();
+        if (ImGui::Button("Leave it") || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+            ImGui::IsKeyPressed(ImGui::GetIO().ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceDown : ImGuiKey_GamepadFaceRight, false))
+            ImGui::CloseCurrentPopup();
+        ImGui::SetItemDefaultFocus();  // (a controller's first press changes nothing)
+        ImGui::SameLine();
+        if (ImGui::Button(yes)) answer = true, ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    return answer;
 }
 
 bool Menu::button(const char* label, bool small) {
@@ -1423,6 +1448,12 @@ void Menu::controls_page() {
     percent("Stick press threshold", s_.stick_threshold, 5, 95);
     ImGui::TextDisabled("How far a stick set for a button goes before it presses it.");
     percent("Rumble strength", s_.rumble_strength, 0, 100);
+    if (devices.size()) {
+        ImGui::BeginDisabled(s_.rumble_strength == 0);
+        if (button("Try the rumble")) rumble_until_ = SDL_GetTicks() + 600;
+        ImGui::EndDisabled();
+        explain("(every connected player whose Rumble is ticked)");
+    }
     display_.set_input_thresholds(s_.stick_threshold, s_.trigger_threshold);
 
     if (game().motion_steers && build::hand_described()) motion_section();
@@ -1526,7 +1557,7 @@ void Menu::controls_page() {
         ImGui::EndTable();
     }
     if (!note_.empty()) ImGui::TextUnformatted(note_.c_str());
-    if (ImGui::Button("Back to the defaults")) {
+    if (asked("Back to the defaults", "Controls back to the defaults?", "Every control of this player goes back to its default. What you set yourself is lost.", "Reset")) {
         // (Keys the first player's defaults name leave whoever had them: a key presses one control.)
         default_controls(s_, player_);
         // The reset button too: a default (Return is Start) left on it as well would reset the game at a press.
@@ -1569,6 +1600,14 @@ void Menu::display_page() {
         ImGui::TextWrapped("Resume the game to compare. Untick Original to use your display settings.");
         return;
     }
+    // Several settings at once, for who doesn't want to try each.
+    if (button("For a slow device")) preset_picture(s_, true);
+    beside("For a fast graphics card", button_width());
+    if (button("For a fast graphics card")) preset_picture(s_, false);
+    ImGui::TextDisabled("Slow: the console's resolution and frame rate, no smoothing. Fast: the window's resolution, 4x MSAA, 16x texture filtering and the display's frame rate.");
+    if (asked("Picture back to the defaults", "Picture back to the defaults?",
+              "Every picture setting on this page goes back to its default. The window, the display and the graphics device stay as they are.", "Reset"))
+        default_picture(s_);
 #if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)  // iPadOS and Android: the whole screen, always
     ImGui::SeparatorText("Window");
     bool full = display_.fullscreen();
@@ -1693,7 +1732,10 @@ void Menu::display_page() {
     } else {
         ImGui::Checkbox("Smooth (bilinear; off: sharp pixels)", &s_.smooth);
     }
-    ImGui::Checkbox("Vsync (off: the lowest latency, may tear)", &s_.vsync);
+    if (ImGui::Checkbox("Vsync (off: the lowest latency, may tear)", &s_.vsync) && display_.fullscreen()) {
+        display_.set_picture(picture_of(s_));
+        display_.set_fullscreen(true);  // (which mode full screen takes depends on it)
+    }
     // (Unlimited presents without waiting for the display whatever the box says: said, as ticking it
     // changed nothing to be seen.)
     if (s_.vsync && s_.frame_rate == FrameRate::unlimited && enhance::frame_rate_supported()) {
@@ -2245,6 +2287,8 @@ void Menu::game_page() {
             if (s_.menu_language != now) choose_menu_language(s_.menu_language);
         }
     }
+    int menu_size = int(s_.menu_size);
+    if (ImGui::SliderInt("Menu size", &menu_size, 50, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp)) s_.menu_size = unsigned(menu_size);
     int volume = int(s_.volume);
     if (ImGui::SliderInt("Volume", &volume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) s_.volume = unsigned(volume);
 #if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)  // (there the game is paused when another app is in front)

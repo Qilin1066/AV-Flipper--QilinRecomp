@@ -44,7 +44,7 @@ bool same(const avf::Settings& a, const avf::Settings& b) {
         a.variable_refresh != b.variable_refresh || a.volume != b.volume || a.mute_unfocused != b.mute_unfocused ||
         a.sound_output != b.sound_output || a.sound_device != b.sound_device || a.sound_latency_ms != b.sound_latency_ms || a.sound_exclusive != b.sound_exclusive || a.stick_deadzone != b.stick_deadzone ||
         a.stick_threshold != b.stick_threshold || a.trigger_threshold != b.trigger_threshold ||
-        a.rumble_strength != b.rumble_strength || a.menu_language != b.menu_language || a.language != b.language || a.sound != b.sound ||
+        a.rumble_strength != b.rumble_strength || a.menu_language != b.menu_language || a.menu_size != b.menu_size || a.language != b.language || a.sound != b.sound ||
         a.eu_rgb60 != b.eu_rgb60 || a.reset != b.reset ||
         a.texture_dump != b.texture_dump || a.texture_load != b.texture_load || a.motion != b.motion || a.motion_strength != b.motion_strength ||
         a.motion_invert_x != b.motion_invert_x || a.motion_invert_y != b.motion_invert_y || a.motion_set_level != b.motion_set_level ||
@@ -581,7 +581,7 @@ int main(int argc, char** argv) {
         s.fsr3 = avf::Fsr3::balanced, s.fsr3_frame_generation = true;
         s.scanlines = 80, s.mask = 0, s.scale = 5, s.anisotropy = 8, s.draw_distance = 16, s.msaa = 8, s.true_color = false, s.vsync = false;
         s.frame_rate = avf::FrameRate::unlimited, s.low_latency = false, s.gpu = "AMD Radeon RX 6600", s.performance_overlay = true;
-        s.match_refresh = false, s.variable_refresh = true, s.menu_language = 3;
+        s.match_refresh = false, s.variable_refresh = true, s.menu_language = 3, s.menu_size = 140;
         s.texture_dump = true, s.texture_load = false;
         s.volume = 65, s.mute_unfocused = true, s.sound_output = host::SoundOutput::device, s.sound_device = "Speakers (Realtek Audio) #2"; s.sound_latency_ms = 15, s.sound_exclusive = true;
         s.stick_deadzone = 5, s.stick_threshold = 20, s.trigger_threshold = 30, s.rumble_strength = 45;
@@ -611,6 +611,20 @@ int main(int argc, char** argv) {
         avf::Settings back;
         std::string e;
         check(avf::parse_settings(avf::settings_text(s), back, e) && same(back, s), "every setting reads back as written");
+        {
+            // The picture's defaults leave what isn't the picture's as it is.
+            avf::Settings p = s;
+            avf::default_picture(p);
+            check(p.fullscreen && p.monitor == s.monitor && p.gpu == s.gpu && p.window_w == s.window_w && p.menu_size == s.menu_size && p.volume == s.volume &&
+                      p.variable_refresh == s.variable_refresh && p.players[0].controller == s.players[0].controller &&
+                      p.scale == d.scale && p.msaa == d.msaa && p.look == d.look && p.aspect_w == d.aspect_w && p.frame_rate == d.frame_rate &&
+                      p.hud_placement == d.hud_placement && p.true_color == d.true_color,
+                  "the picture back to its defaults, and nothing else");
+            avf::set_original_display(p, true);
+            avf::preset_picture(p, true);
+            check(!p.enhanced_display && p.scale == 1 && p.msaa == 1 && p.frame_rate == avf::FrameRate::original && p.true_color && p.aspect_w == d.aspect_w,
+                  "the settings for a slow device, out of Original too");
+        }
         // ... every one: each key the file has is written otherwise for s than for the defaults (a key
         // added to the file and not to s above would read back unchecked).
         const auto keys = [](const std::string& text) {

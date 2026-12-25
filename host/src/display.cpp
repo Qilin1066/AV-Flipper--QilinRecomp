@@ -1121,6 +1121,10 @@ Display::Display(const Options& options) : impl_(std::make_unique<Impl>()) {
 #endif
         SDL_DestroyProperties(props);
         if (!d.window) die("can't open a window: %s", SDL_GetError());
+#if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
+        // Half the console's picture: in a window dragged down to a few pixels the settings menu couldn't be used.
+        SDL_SetWindowMinimumSize(d.window, 320, 240);
+#endif
         d.cursor_activity_at = SDL_GetTicks();
 #if defined(QILIN_IOS)
         static const char* const ext[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_EXT_METAL_SURFACE_EXTENSION_NAME};
@@ -1849,7 +1853,9 @@ static const SDL_DisplayMode* even_mode(SDL_DisplayID id, const Picture& p, std:
     SDL_DisplayMode** modes = SDL_GetFullscreenDisplayModes(id, &n);
     const SDL_DisplayMode* best = nullptr;
     for (int i = 0; modes && i < n; ++i)
-        if (modes[i]->w == desk->w && modes[i]->h == desk->h && even(*modes[i]) &&
+        if (modes[i]->w == desk->w && modes[i]->h == desk->h &&
+            modes[i]->pixel_density == desk->pixel_density &&  // (a Retina desktop's 1x mode of the same size has a quarter of the pixels)
+            even(*modes[i]) &&
             (!best || modes[i]->refresh_rate > best->refresh_rate))
             best = modes[i];
     char line[320];

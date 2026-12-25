@@ -80,6 +80,8 @@ public:
     bool take_controls_changed();
     // Whether Reload was pressed under texture packs since the last call (the load folder read again).
     bool take_reload_textures();
+    // Whether the Controls page's "Try it" has the controllers rumble just now.
+    bool trying_rumble() const;
     // The render resolution the game is drawn at now (the main loop changes it to follow the settings).
     void set_running_scale(unsigned scale) { running_scale_ = scale; }
     // Lines under the frame-time graph (where the time goes), from the main loop.
@@ -168,7 +170,8 @@ private:
     std::filesystem::path folder_;
     bool ok_ = false, opening_ = false, open_ = false, quit_ = false, close_asked_ = false;
     bool sdl_backend_ = false, vulkan_backend_ = false;
-    float dpi_ = 1.0f;  // the display's scale the menu is drawn at
+    float dpi_ = 1.0f;  // the scale the menu is drawn at: the display's, times Settings::menu_size
+    uint64_t rumble_until_ = 0;  // SDL ticks (ms), trying_rumble
     bool first_start_ = false;  // the program's first: the hint is shown
     bool focus_next_ = false;   // opened: the settings take ImGui's focus, for a controller or the keyboard
     qilin::MenuShortcut menu_shortcut_;  // Back + Start
@@ -242,6 +245,9 @@ private:
     std::string shot_;
     void run_script();
     void new_frame();
+    // A button that asks first (`question` the box's title, `what` in it): true once the answer is yes.
+    bool asked(const char* label, const char* question, const char* what, const char* yes);
+    void follow_scale();
     bool button(const char* label, bool small = false);  // ImGui's (Small)Button, or pressed by the script
 };
 

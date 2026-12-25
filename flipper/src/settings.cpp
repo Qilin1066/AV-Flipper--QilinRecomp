@@ -308,6 +308,29 @@ Settings default_settings() {
     return s;
 }
 
+void default_picture(Settings& s) {
+    const Settings d = default_settings();
+    s.enhanced_display.reset();
+    s.aspect_w = d.aspect_w, s.aspect_h = d.aspect_h;
+    s.hud = d.hud, s.hud_placement = d.hud_placement, s.hud_inset_x = d.hud_inset_x, s.hud_inset_y = d.hud_inset_y;
+    s.scaling = d.scaling, s.smooth = d.smooth, s.smaa = d.smaa, s.fsr = d.fsr, s.sharpness = d.sharpness;
+    s.fsr3 = d.fsr3, s.fsr3_frame_generation = d.fsr3_frame_generation;
+    s.look = d.look, s.scanlines = d.scanlines, s.mask = d.mask;
+    s.scale = d.scale, s.anisotropy = d.anisotropy, s.msaa = d.msaa, s.draw_distance = d.draw_distance, s.lod_bias = d.lod_bias;
+    s.true_color = d.true_color, s.vsync = d.vsync, s.low_latency = d.low_latency;
+    s.frame_rate = d.frame_rate, s.frame_rate_hz = d.frame_rate_hz, s.interpolation_delay = d.interpolation_delay;
+    s.texture_load = d.texture_load;
+}
+
+void preset_picture(Settings& s, bool slow) {
+    if (s.enhanced_display) set_original_display(s, false);
+    s.fsr3 = Fsr3::off, s.fsr3_frame_generation = false;
+    s.fsr = false, s.look = host::Look::plain, s.draw_distance = 1;
+    s.scale = slow ? 1 : 0;  // (0: as many pixels as the window shows)
+    s.anisotropy = slow ? 1 : 16, s.msaa = slow ? 1 : 4, s.smaa = false;
+    s.frame_rate = slow ? FrameRate::original : FrameRate::display;
+}
+
 void set_original_display(Settings& s, bool original) {
     if (original == bool(s.enhanced_display)) return;
     if (original) {
@@ -688,6 +711,8 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
                 for (unsigned i = 0; i < kLanguageNames.size(); ++i)
                     if (v == kLanguageNames[i]) s.menu_language = i + 1, known = true;
                 if (!known) return fail("menu_language is system, english, german, french, spanish or italian");
+            } else if (name == "menu_size") {
+                if (!number(s.menu_size, 50, 200, "%")) return false;
             } else if (name == "performance_overlay") {
                 if (!boolean(s.performance_overlay)) return false;
             } else if (name == "match_refresh") {
@@ -702,7 +727,7 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
                 return fail("[display] has no '" + name +
                             "' (fullscreen monitor window window_x window_y window_maximized pause_unfocused pause_asleep aspect hud hud_placement hud_inset_x hud_inset_y scaling smooth smaa fsr sharpness fsr3 "
                             "fsr3_frame_generation look scanlines mask "
-                            "render_resolution anisotropy msaa draw_distance texture_lod_bias true_color vsync low_latency frame_rate interpolation_delay gpu menu_language performance_overlay "
+                            "render_resolution anisotropy msaa draw_distance texture_lod_bias true_color vsync low_latency frame_rate interpolation_delay gpu menu_language menu_size performance_overlay "
                             "match_refresh variable_refresh texture_dump texture_load)");
             }
             return true;
@@ -1004,6 +1029,8 @@ std::string settings_text(const Settings& s) {
         "# The language of the settings menu and its messages: system (the system's own), english, german, french,\n"
         "# spanish or italian. (The game's is language, under [console].)\n"
         "menu_language = " + std::string(s.menu_language >= 1 && s.menu_language <= kLanguageNames.size() ? kLanguageNames[s.menu_language - 1] : "system") + "\n"
+        "# The settings menu's size and its notices', 50 to 200 percent of their usual one.\n"
+        "menu_size = " + std::to_string(s.menu_size) + "\n"
         "# Frame rate, 1% and 0.1% lows and recent frame times in a corner (F3 switches it).\n"
         "performance_overlay = " + b(s.performance_overlay) + "\n"
         "# Fullscreen on a display whose refresh isn't a multiple of 60 Hz (75, 144, 165 Hz): switch to the\n"

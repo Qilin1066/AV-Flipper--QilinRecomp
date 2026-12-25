@@ -60,6 +60,13 @@ std::vector<std::pair<SDL_AudioDeviceID, std::string>> named_devices() {
     }
     return out;
 }
+// SDL counts its subsystems' users without a lock: the settings menu lists the devices while one is opened
+// on a thread of its own, each starting and stopping SDL's audio.
+std::mutex g_audio_subsystem;
+bool start_audio() {
+    const std::lock_guard subsystem(g_audio_subsystem);
+    return SDL_InitSubSystem(SDL_INIT_AUDIO);
+}
 SDL_AudioDeviceID device_named(const std::string& wanted) {  // 0: not connected
     for (const auto& [id, name] : named_devices())
         if (name == wanted) return id;
@@ -75,6 +82,7 @@ void AudioOut::device_removed(uint32_t which) {
 
 std::vector<std::string> AudioOut::playback_devices() {
     std::vector<std::string> out;
+    const std::lock_guard subsystem(g_audio_subsystem);
     const bool started = SDL_InitSubSystem(SDL_INIT_AUDIO);
     if (started)
         for (auto& [id, name] : named_devices()) out.push_back(std::move(name));
@@ -87,7 +95,7 @@ AudioOut::AudioOut() : AudioOut(Options{}) {}
 AudioOut::AudioOut(const Options& options) : options_(options) {
     rate_ = 32000;
     (void)SDL_AddEventWatch(removal_watch, this);
-    audio_up_ = SDL_InitSubSystem(SDL_INIT_AUDIO);
+    audio_up_ = start_audio();
     if (!audio_up_) {
         note("audio can't start (%s): playing silently until it can be initialized", SDL_GetError());
         device_name_ = "none";
@@ -226,7 +234,10 @@ AudioOut::~AudioOut() {
     if (opener_.joinable()) opener_.join();
     SDL_RemoveEventWatch(removal_watch, this);
     close(true);
-    if (audio_up_) SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    if (audio_up_) {
+        const std::lock_guard subsystem(g_audio_subsystem);
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    }
 }
 
 // The stream and its device gone (exclusive: its thread stopped first, which owns the stream).
@@ -314,7 +325,7 @@ std::string AudioOut::keep_playing() {
     silent_ = 0;
     lost_.store(false, std::memory_order_release);  // (the old stream is gone: nothing more of it)
     if (!audio_up_) {
-        audio_up_ = SDL_InitSubSystem(SDL_INIT_AUDIO);
+        audio_up_ = start_audio();
         if (!audio_up_) return std::string();
     }
     // A stream SDL failed on, or no device before: the settings' device if it's there (open's
