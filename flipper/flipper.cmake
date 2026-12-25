@@ -234,6 +234,11 @@ if(BUILD_TESTING)
     add_test(NAME qilin_audio_test COMMAND qilin_audio_test)
     set_tests_properties(qilin_audio_test PROPERTIES TIMEOUT 120 ENVIRONMENT SDL_AUDIO_DRIVER=dummy)
     # The bridge over a gap's edges and the silence fed through one (audio.hpp's AudioTransitions); no device.
+    add_executable(qilin_card_choice_test host/tests/card_choice_test.cpp)
+    target_include_directories(qilin_card_choice_test PRIVATE host/include)
+    target_link_libraries(qilin_card_choice_test PRIVATE qilin_warnings)
+    add_test(NAME qilin_card_choice_test COMMAND qilin_card_choice_test)
+
     add_executable(qilin_audio_transition_test host/tests/audio_transition_test.cpp)
     target_include_directories(qilin_audio_transition_test PRIVATE host/include)
     target_link_libraries(qilin_audio_transition_test PRIVATE qilin_warnings)
@@ -247,7 +252,7 @@ if(BUILD_TESTING)
         add_test(NAME qilin_paths_profile_test COMMAND qilin_paths_test --profile)
     endif()
     add_executable(flipper_render_test flipper/tests/render_test.cpp ${avf_src}/recorder.cpp ${avf_src}/latency.cpp
-                   ${avf_src}/texture.cpp ${avf_src}/renderer.cpp ${avf_src}/priority.cpp ${avf_src}/gpu.cpp
+                   ${avf_src}/texture.cpp ${avf_src}/pack_names.cpp ${avf_src}/renderer.cpp ${avf_src}/priority.cpp ${avf_src}/gpu.cpp
                    ${avf_src}/interp.cpp ${avf_src}/mtxtag.cpp ${avf_src}/hud.cpp ${avf_fsr3_sources})
     target_include_directories(flipper_render_test PRIVATE ${avf_src})
     target_link_libraries(flipper_render_test PRIVATE qilin_dol qilin_host qilin_rt qilin_warnings)
@@ -478,6 +483,11 @@ if(BUILD_TESTING)
     add_test(NAME flipper_guest_clock_test COMMAND flipper_guest_clock_test)
     set_tests_properties(flipper_guest_clock_test PROPERTIES TIMEOUT 30)
 
+    add_executable(flipper_pack_names_test flipper/tests/pack_names_test.cpp ${avf_src}/pack_names.cpp)
+    target_include_directories(flipper_pack_names_test PRIVATE ${avf_src} host/include runtime/include)
+    target_link_libraries(flipper_pack_names_test PRIVATE qilin_warnings)
+    add_test(NAME flipper_pack_names_test COMMAND flipper_pack_names_test)
+
     # One copy of the game to a data folder (paths.hpp's lock).
     add_executable(flipper_folder_lock_test flipper/tests/folder_lock_test.cpp)
     target_link_libraries(flipper_folder_lock_test PRIVATE qilin_host qilin_warnings)
@@ -506,7 +516,7 @@ if(BUILD_TESTING)
     endif()
     # The widened picture without the game: the setter's wrapper, which frames are wide, the HUD's placing.
     add_executable(flipper_enhance_test flipper/tests/enhance_test.cpp ${avf_src}/enhance.cpp ${avf_src}/hud.cpp
-                   ${avf_src}/recorder.cpp ${avf_src}/latency.cpp ${avf_src}/texture.cpp ${avf_src}/priority.cpp)
+                   ${avf_src}/recorder.cpp ${avf_src}/latency.cpp ${avf_src}/texture.cpp ${avf_src}/pack_names.cpp ${avf_src}/priority.cpp)
     target_include_directories(flipper_enhance_test PRIVATE ${avf_src} host/include)
     target_link_libraries(flipper_enhance_test PRIVATE qilin_dol qilin_rt qilin_host qilin_warnings)  # (texture.cpp's packs: PNG files)
     add_test(NAME flipper_enhance_test COMMAND flipper_enhance_test)

@@ -1042,7 +1042,7 @@ std::string settings_text(const Settings& s) {
         "# Texture packs. texture_dump: save each texture the game draws, once, as a PNG file in textures/dump\n"
         "# in this folder (named <hash>_<format>_<width>x<height>.png). texture_load: draw each PNG file so\n"
         "# named in textures/load (or a folder inside it) in that texture's place, at any size. An empty\n"
-        "# textures/load costs nothing.\n"
+        "# textures/load costs nothing. Packs with Dolphin's file names (tex1_...) are taken too.\n"
         "texture_dump = " + b(s.texture_dump) + "\n"
         "texture_load = " + b(s.texture_load) + "\n"
         "\n"

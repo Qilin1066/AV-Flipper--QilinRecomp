@@ -133,6 +133,7 @@ struct Gpu {
     // the plainest GPU the renderer draws with (the presents' own two stay).
     // Every device here that could draw (the settings menu offers them).
     std::vector<std::string> usable;
+    std::string not_preferred;  // why the settings' device (prefer) isn't the one chosen; empty: it is, or none was asked for
     // For the log: the driver ("NVIDIA 566.36, Vulkan 1.3.289, loader 1.4.304"), and every Vulkan layer
     // the loader offers, "<name> (<what it says it is>)". Another program's implicit layer (an overlay,
     // a recorder) comes into the game without being asked for, and one that misbehaves can stop it.

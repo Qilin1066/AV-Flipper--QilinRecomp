@@ -1908,6 +1908,7 @@ void Menu::display_page() {
         ImGui::EndCombo();
     }
     ImGui::TextDisabled("In use: %s. A change takes effect the next time the game starts.", display_.device_name().c_str());
+    if (!display_.gpu().not_preferred.empty()) ImGui::TextWrapped("The device chosen in the settings can't be used: %s", display_.gpu().not_preferred.c_str());
 
 #if !defined(QILIN_ANDROID)  // (their folders are the app's own there: no other app can put a file in them, or take one out)
     ImGui::SeparatorText("Texture packs");
@@ -1916,7 +1917,7 @@ void Menu::display_page() {
     ImGui::BeginDisabled(!s_.texture_load);
     if (ImGui::Button("Reload texture pack")) reload_textures_ = true;
     ImGui::EndDisabled();
-    ImGui::TextDisabled("PNG files in textures/load in the data folder (or folders in it), drawn in place of the textures they are named after.");
+    ImGui::TextDisabled("PNG files in textures/load in the data folder (or folders in it), drawn in place of the textures they are named after. Packs with Dolphin's file names (tex1_...) work too.");
     ImGui::Checkbox("Dump textures", &s_.texture_dump);
     ImGui::TextDisabled("Each texture the game draws saved once to textures/dump, named <hash>_<format>_<width>x<height>.png.");
     ImGui::TextDisabled("Both take effect when the menu closes (loading switched on reads the folder again; Reload reads it again for "

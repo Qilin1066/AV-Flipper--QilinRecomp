@@ -1,6 +1,8 @@
 // Vulkan 1.3 device setup (vulkan.hpp).
 #include "qilin/host/vulkan.hpp"
 
+#include "qilin/host/card_choice.hpp"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -8,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <thread>
 
 #if defined(QILIN_IOS)
@@ -361,14 +364,16 @@ void pick_device(Gpu& g, std::span<const VkPhysicalDevice> refused, const std::s
     check(detail::enumerate(devices, [&](uint32_t* n, VkPhysicalDevice* out) { return vkEnumeratePhysicalDevices(g.instance, n, out); }),
           "vkEnumeratePhysicalDevices");
     std::string rejected = refusals, preferred_why;  // (why the settings' device can't be used, if it's here)
-    int best_score = -1;
+    struct Candidate {
+        VkPhysicalDevice device;
+        uint32_t family;
+        VkPhysicalDeviceProperties properties;
+    };
+    std::vector<Card> cards;
+    std::vector<Candidate> candidates;
     for (VkPhysicalDevice pd : devices) {
         VkPhysicalDeviceProperties p;
         vkGetPhysicalDeviceProperties(pd, &p);
-        if (std::find(refused.begin(), refused.end(), pd) != refused.end()) {  // (in `rejected` already)
-            if (g_preferred == p.deviceName) preferred_why = "its driver doesn't start";
-            continue;
-        }
         auto reject = [&](const char* why) {
             rejected += std::string("\n  ") + p.deviceName + ": " + why;
             if (!g_preferred.empty() && g_preferred == p.deviceName) preferred_why = why;
@@ -397,7 +402,9 @@ void pick_device(Gpu& g, std::span<const VkPhysicalDevice> refused, const std::s
         vkGetPhysicalDeviceQueueFamilyProperties(pd, &qn, qs.data());
         int family = -1;
         for (uint32_t i = 0; i < qn && family < 0; ++i) {
-            if (!(qs[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) continue;
+            // (Both: FSR 3 computes on the same queue. A device that draws has a family with both.)
+            constexpr VkQueueFlags both = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
+            if ((qs[i].queueFlags & both) != both) continue;
             VkBool32 present = VK_TRUE;
             // (A failed question leaves the answer unknown: taken as "presents" from its first value,
             // a device that couldn't show the window was chosen, and the game stopped at its
@@ -409,24 +416,35 @@ void pick_device(Gpu& g, std::span<const VkPhysicalDevice> refused, const std::s
             reject("no queue that draws and presents");
             continue;
         }
-        g.usable.push_back(p.deviceName);
-        const int score = !g_preferred.empty() && g_preferred == p.deviceName           ? 10
-                          : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU   ? 3
-                          : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2
-                          // (A software renderer last: one listed before a virtual machine's GPU was chosen.)
-                          : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ? 0
-                                                                        : 1;
-        if (score > best_score) {
-            best_score = score;
-            g.physical = pd;
-            g.family = static_cast<uint32_t>(family);
-            g.properties = p;
-        }
+        Card card;
+        card.name = p.deviceName;
+        VkPhysicalDeviceIDProperties id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+        VkPhysicalDeviceProperties2 with_id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &id};
+        vkGetPhysicalDeviceProperties2(pd, &with_id);
+        std::copy(std::begin(id.deviceUUID), std::end(id.deviceUUID), card.id.begin());
+        card.software = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+        card.score = std::find(refused.begin(), refused.end(), pd) != refused.end() ? 0  // (its driver doesn't start: in `rejected` already)
+                     : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU         ? 4
+                     : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU       ? 3
+                     // (A software renderer last: one listed before a virtual machine's GPU was chosen.)
+                     : card.software ? 1
+                                     : 2;
+        cards.push_back(std::move(card));
+        candidates.push_back({pd, static_cast<uint32_t>(family), p});
     }
-    if (!g.physical)
+    // Two cards of one make are told apart ("X", "X (2)"): only the first could be chosen.
+    label_cards(cards);
+    for (const Card& c : cards) {
+        if (c.score > 0 && std::find(g.usable.begin(), g.usable.end(), c.label) == g.usable.end()) g.usable.push_back(c.label);
+        if (c.score == 0 && c.label == g_preferred) preferred_why = "its driver doesn't start";
+    }
+    const int chosen = choose_card(cards, g_preferred);
+    if (chosen < 0)
         die("no GPU here has what the renderer needs (Vulkan 1.3 with dynamic rendering and synchronization2)%s",
             rejected.empty() ? ": no Vulkan devices at all" : rejected.c_str());
-    g.name = g.properties.deviceName;
+    g.physical = candidates[size_t(chosen)].device, g.family = candidates[size_t(chosen)].family;
+    g.properties = candidates[size_t(chosen)].properties;
+    g.name = cards[size_t(chosen)].label;
     {
         // The driver as its maker numbers it, the Vulkan it gives, and the loader's.
         VkPhysicalDeviceDriverProperties dp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
@@ -442,10 +460,8 @@ void pick_device(Gpu& g, std::span<const VkPhysicalDevice> refused, const std::s
     // A device that is here but can't draw the game (too old a driver, a missing feature) is named
     // with why: it was said not to be here, and the player looked for a missing GPU.
     if (!g_preferred.empty() && g.name != g_preferred) {
-        if (!preferred_why.empty())
-            note("the settings' graphics device \"%s\" can't draw the game (%s): using %s", g_preferred.c_str(), preferred_why.c_str(), g.name.c_str());
-        else
-            note("the settings' graphics device \"%s\" isn't here: using %s", g_preferred.c_str(), g.name.c_str());
+        g.not_preferred = g_preferred + ": " + (preferred_why.empty() ? "it isn't here" : preferred_why);
+        note("the settings' graphics device can't be used (%s): using %s", g.not_preferred.c_str(), g.name.c_str());
     }
     if (g.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU)
         note("%s is a software renderer: the processor draws everything, slowly. The graphics card's own Vulkan 1.3 driver is missing", g.name.c_str());
