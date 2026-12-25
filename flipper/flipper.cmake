@@ -100,7 +100,7 @@ file(WRITE ${ipl_font_dir}/ipl_font.cpp.in
 configure_file(${ipl_font_dir}/ipl_font.cpp.in ${ipl_font_dir}/ipl_font.cpp COPYONLY)
 set(avf_runtime_sources
     save_history.cpp latency.cpp main.cpp boot.cpp os.cpp dvd.cpp vi.cpp threads.cpp gpu.cpp video.cpp pad.cpp
-    card.cpp exi.cpp ar.cpp later.cpp hw.cpp dsp.cpp recorder.cpp texture.cpp renderer.cpp
+    card.cpp exi.cpp ar.cpp later.cpp hw.cpp dsp.cpp recorder.cpp texture.cpp pack_names.cpp renderer.cpp
     interp.cpp mtxtag.cpp settings.cpp restart.cpp profile.cpp menu.cpp priority.cpp dsp_trace.cpp input.cpp
     enhance.cpp hud.cpp rel_module.cpp music_ring.cpp)
 # AMD FSR 3 (FidelityFX SDK v2.4.0, MIT; third_party/fsr3): the renderer's upscaler, frame generation and motion vectors.
@@ -316,6 +316,7 @@ if(BUILD_TESTING)
     # The display's own test: a device, an offscreen picture (letterboxed, whole multiples, the CRT,
     # SMAA, FSR, a capture), read back. Skips (exit 77) where there's no Vulkan 1.3 device.
     add_executable(qilin_vktest host/tests/vktest.cpp)
+    target_include_directories(qilin_vktest PRIVATE runtime/include)  # (qilin/rt/file.hpp, by controller_history.hpp)
     target_link_libraries(qilin_vktest PRIVATE qilin_host SDL3::SDL3-static qilin_warnings)
     add_test(NAME qilin_vktest COMMAND qilin_vktest)
     set_tests_properties(qilin_vktest PROPERTIES SKIP_RETURN_CODE 77)
