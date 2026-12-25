@@ -13,6 +13,9 @@
     <string name="use_touch">Use touch controls</string>
     <string name="touch_size">Size of the touch controls: %1$d%%</string>
     <string name="touch_opacity">Strength of the touch controls: %1$d%%</string>
+    <string name="remove_game">Remove a game…</string>
+    <string name="remove_game_text">Its disc copy and its build are taken off this device (about %1$d MB). Its saves are kept.</string>
+    <string name="remove">Remove</string>
     <string name="help">Controls &amp; setup help</string>
     <string name="help_title">Controls and setup</string>
     <string name="help_builder">Disc images (ISO, GCM, CISO, GCZ, RVZ or WIA, also in a ZIP or 7z): Super Monkey Ball (USA, GMBE8P), Super Monkey Ball 2 (USA, GM2E8P), F-Zero GX (USA, GFZE01) and F-Zero AX (Japan, GFZJ8P). The app copies the image you choose, so it needs that much free space and about 1 GB more for the build, and keeps it for its game with that game\'s build, settings and saves. Then tap the game\'s Build button. The build goes on while you use another app or the screen is off, and a notification says when it is done; stopped halfway, it goes on from there.\n\nThe games are in development: they play in tests on Windows, and no real phone has been tried yet.</string>
@@ -82,6 +85,10 @@
     <string name="p_restored">Saves restored</string>
     <string name="p_restored_text">The saves and settings in the file are back.</string>
     <string name="p_undone_text">The saves and settings the last restore replaced are back.</string>
+    <string name="p_removing">Removing the game…</string>
+    <string name="p_removed">The game is removed</string>
+    <string name="p_removed_text">Its saves are kept. Add its disc again to play on.</string>
+    <string name="p_could_not_remove">Could not remove the game</string>
     <string name="p_could_not_back_up">Could not back up the saves</string>
     <string name="p_could_not_restore">Could not restore the saves</string>
     <string name="p_not_saves">This isn\'t a saves file of this app.</string>
@@ -241,6 +248,10 @@
         <item>@string/p_restored</item>
         <item>@string/p_restored_text</item>
         <item>@string/p_undone_text</item>
+        <item>@string/p_removing</item>
+        <item>@string/p_removed</item>
+        <item>@string/p_removed_text</item>
+        <item>@string/p_could_not_remove</item>
         <item>@string/p_could_not_back_up</item>
         <item>@string/p_could_not_restore</item>
         <item>@string/p_not_saves</item>

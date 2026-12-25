@@ -47,7 +47,7 @@ public final class LauncherActivity extends Activity {
         Row(String game, TextView state, Button play) { this.game = game; this.state = state; this.play = play; }
     }
     private final List<Row> rows = new ArrayList<>();
-    private Button choose, log, stop, backup, restore;
+    private Button choose, log, stop, remove, backup, restore;
     // A disc image being copied in, by this process (the copy's thread outlives the activity when
     // the player goes back and opens the app again meanwhile).
     private static final java.util.concurrent.atomic.AtomicBoolean importing = new java.util.concurrent.atomic.AtomicBoolean();
@@ -209,6 +209,8 @@ public final class LauncherActivity extends Activity {
             });
             rows.add(new Row(game, line, play));
         }
+        remove = new Button(this); remove.setText(R.string.remove_game); remove.setAllCaps(false); view.addView(remove);
+        remove.setOnClickListener(v -> chooseGameToRemove());
         android.content.SharedPreferences preferences = getSharedPreferences("controls", MODE_PRIVATE);
         CheckBox touch = new CheckBox(this); touch.setText(R.string.use_touch);
         touch.setChecked(preferences.getBoolean("touch", touchDefault(this))); view.addView(touch);
@@ -354,6 +356,8 @@ public final class LauncherActivity extends Activity {
             row.play.setVisibility(has ? android.view.View.VISIBLE : android.view.View.GONE);
             row.play.setEnabled(!busy && supported);
         }
+        remove.setVisibility(added > 0 ? android.view.View.VISIBLE : android.view.View.GONE);
+        remove.setEnabled(!busy);
         choose.setText(added == 0 ? R.string.choose_disc : installed ? R.string.add_disc : R.string.change_disc);
         status.setText(busy ? Words.say(this, busyStatus)
             : !supported ? Words.say(this, VulkanSupport.status(vulkan)) : getString(added == 0 ? R.string.get_started : R.string.your_games));
@@ -483,6 +487,38 @@ public final class LauncherActivity extends Activity {
                 finished(out ? "Could not back up the saves" : "Could not restore the saves", said(e));
             }
         }, "saves").start();
+    }
+    private void chooseGameToRemove() {
+        if (busy) return;
+        List<String> present = new ArrayList<>();
+        for (Row row : rows) if (discFile(this, row.game).isFile()) present.add(row.game);
+        if (present.isEmpty()) return;
+        if (present.size() == 1) { confirmRemove(present.get(0)); return; }
+        String[] titles = new String[present.size()];
+        for (int i = 0; i < titles.length; ++i) titles[i] = DeviceRecipe.title(this, present.get(i));
+        new AlertDialog.Builder(this).setTitle(R.string.remove_game)
+            .setItems(titles, (d, which) -> confirmRemove(present.get(which))).setNegativeButton(android.R.string.cancel, null).show();
+    }
+    private void confirmRemove(String game) {
+        if (isFinishing() || isDestroyed()) return;
+        long mb = (discFile(this, game).length() + (DeviceBuild.installed(this) ? DeviceBuild.library(this, game).length() : 0)) >> 20;
+        new AlertDialog.Builder(this).setTitle(DeviceRecipe.title(this, game)).setMessage(getString(R.string.remove_game_text, mb))
+            .setPositiveButton(R.string.remove, (d, which) -> removeGame(game)).setNegativeButton(android.R.string.cancel, null).show();
+    }
+    private void removeGame(String game) {
+        if (busy) return;
+        start("Removing the game…");
+        Context app = getApplicationContext();
+        new Thread(() -> {
+            try {
+                // (A game still closing holds its disc open.)
+                if (!DeviceBuild.endGameProcess(app)) throw new java.io.IOException("The last game is still closing. Try again in a moment.");
+                DeviceBuild.removeGame(app, game);
+                finished("The game is removed", "Its saves are kept. Add its disc again to play on.");
+            } catch (Exception e) {
+                finished("Could not remove the game", said(e));
+            }
+        }, "game-remove").start();
     }
     private void undoRestore() {
         if (busy) return;

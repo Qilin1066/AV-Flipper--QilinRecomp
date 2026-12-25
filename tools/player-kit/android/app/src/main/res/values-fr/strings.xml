@@ -10,6 +10,9 @@
     <string name="use_touch">Utiliser les commandes tactiles</string>
     <string name="touch_size">Taille des commandes tactiles : %1$d %%</string>
     <string name="touch_opacity">Opacité des commandes tactiles : %1$d %%</string>
+    <string name="remove_game">Supprimer un jeu…</string>
+    <string name="remove_game_text">La copie du disque et sa compilation sont retirées de cet appareil (environ %1$d Mo). Les sauvegardes sont conservées.</string>
+    <string name="remove">Supprimer</string>
     <string name="help">Aide : commandes et installation</string>
     <string name="help_title">Commandes et installation</string>
     <string name="help_builder">Images disque (ISO, GCM, CISO, GCZ, RVZ ou WIA, même dans un ZIP ou un 7z) : Super Monkey Ball (États-Unis, GMBE8P), Super Monkey Ball 2 (États-Unis, GM2E8P), F-Zero GX (États-Unis, GFZE01) et F-Zero AX (Japon, GFZJ8P). L\'application copie l\'image choisie : il faut donc autant de place libre, et environ 1 Go de plus pour la construction. Elle la garde pour son jeu, avec le jeu construit, ses réglages et ses sauvegardes. Touchez ensuite \"Construire\" sous le jeu. La construction continue pendant que vous utilisez une autre application ou que l\'écran est éteint, et une notification dit quand elle est finie ; arrêtée en route, elle reprend où elle en était.\n\nLes jeux sont en développement : ils tournent dans des tests sous Windows, et aucun vrai téléphone n\'a encore été essayé.</string>
@@ -78,6 +81,10 @@
     <string name="p_restored">Parties restaurées</string>
     <string name="p_restored_text">Les parties et les réglages du fichier sont de retour.</string>
     <string name="p_undone_text">Les parties et les réglages remplacés par la dernière restauration sont de retour.</string>
+    <string name="p_removing">Suppression du jeu…</string>
+    <string name="p_removed">Le jeu est supprimé</string>
+    <string name="p_removed_text">Ses sauvegardes sont conservées. Ajoutez de nouveau le disque pour continuer.</string>
+    <string name="p_could_not_remove">Impossible de supprimer le jeu</string>
     <string name="p_could_not_back_up">Les parties n\'ont pas pu être sauvegardées</string>
     <string name="p_could_not_restore">Les parties n\'ont pas pu être restaurées</string>
     <string name="p_not_saves">Ce n\'est pas un fichier de parties de cette application.</string>

@@ -489,6 +489,18 @@ final class DeviceBuild {
         });
     }
 
+    // A game off this device to free its room: the copy of its disc image and its build. Its saves,
+    // settings and licence cards (files/qilin) are kept.
+    static void removeGame(Context context, String game) throws IOException, InterruptedException {
+        withBuildLock(root(context), () -> {
+            Path work = work(context, game);
+            Files.deleteIfExists(work.resolve("complete"));  // (first: what is left is never taken for ready)
+            Files.deleteIfExists(LauncherActivity.discFile(context, game).toPath());
+            Files.deleteIfExists(library(context, game).toPath());
+            clearJob(work.resolve("objects"));
+        });
+    }
+
     private static void buildLocked(Context context, String game, Consumer<String> progress)
             throws IOException, InterruptedException {
         Path root = root(context), kit = root.resolve("kit");

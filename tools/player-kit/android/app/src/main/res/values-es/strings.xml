@@ -10,6 +10,9 @@
     <string name="use_touch">Usar los controles táctiles</string>
     <string name="touch_size">Tamaño de los controles táctiles: %1$d%%</string>
     <string name="touch_opacity">Opacidad de los controles táctiles: %1$d%%</string>
+    <string name="remove_game">Quitar un juego…</string>
+    <string name="remove_game_text">La copia del disco y lo compilado se quitan de este dispositivo (unos %1$d MB). Las partidas se conservan.</string>
+    <string name="remove">Quitar</string>
     <string name="help">Ayuda: controles y preparación</string>
     <string name="help_title">Controles y preparación</string>
     <string name="help_builder">Imágenes de disco (ISO, GCM, CISO, GCZ, RVZ o WIA, también en un ZIP o 7z): Super Monkey Ball (EE. UU., GMBE8P), Super Monkey Ball 2 (EE. UU., GM2E8P), F-Zero GX (EE. UU., GFZE01) y F-Zero AX (Japón, GFZJ8P). La aplicación copia la imagen elegida, así que necesita ese espacio libre y alrededor de 1 GB más para crear el juego, y la conserva para su juego junto con el juego creado, los ajustes y las partidas. Luego toca \"Crear\" en el juego. La creación sigue mientras usas otra aplicación o con la pantalla apagada, y una notificación avisa cuando termina; si se detiene a medias, continúa desde ahí.\n\nLos juegos están en desarrollo: funcionan en pruebas en Windows y aún no se ha probado ningún teléfono real.</string>
@@ -78,6 +81,10 @@
     <string name="p_restored">Partidas restauradas</string>
     <string name="p_restored_text">Las partidas y los ajustes del archivo están de vuelta.</string>
     <string name="p_undone_text">Las partidas y los ajustes que sustituyó la última restauración están de vuelta.</string>
+    <string name="p_removing">Quitando el juego…</string>
+    <string name="p_removed">El juego se ha quitado</string>
+    <string name="p_removed_text">Sus partidas se conservan. Añade de nuevo el disco para seguir jugando.</string>
+    <string name="p_could_not_remove">No se pudo quitar el juego</string>
     <string name="p_could_not_back_up">No se han podido copiar las partidas</string>
     <string name="p_could_not_restore">No se han podido restaurar las partidas</string>
     <string name="p_not_saves">Este no es un archivo de partidas de esta aplicación.</string>

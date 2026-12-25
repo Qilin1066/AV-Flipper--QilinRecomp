@@ -84,7 +84,8 @@ settings menu, which pauses the game and has Quit the game. Its Game page
 saves a screenshot or a bug report and asks where to put it. Controls &
 setup help has the details. The touch controls step aside while you use a
 controller and come back at the next touch; the app's start screen has their
-size and strength, and a switch to leave them out.
+size and strength, and a switch to leave them out. "Remove a game..." frees
+the room of a game's disc copy and build and keeps its saves.
 The app and the settings menu speak English, German, French, Spanish or
 Italian, as the phone does (machine translations no native speaker has read).
 F-Zero AX by touch: Z puts in a coin, Start starts, R accelerates, L brakes,

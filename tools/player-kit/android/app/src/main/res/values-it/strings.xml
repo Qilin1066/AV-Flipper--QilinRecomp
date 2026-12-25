@@ -10,6 +10,9 @@
     <string name="use_touch">Usa i comandi touch</string>
     <string name="touch_size">Dimensione dei comandi touch: %1$d%%</string>
     <string name="touch_opacity">Opacità dei comandi touch: %1$d%%</string>
+    <string name="remove_game">Rimuovi un gioco…</string>
+    <string name="remove_game_text">La copia del disco e la compilazione vengono tolte da questo dispositivo (circa %1$d MB). I salvataggi restano.</string>
+    <string name="remove">Rimuovi</string>
     <string name="help">Aiuto: comandi e preparazione</string>
     <string name="help_title">Comandi e preparazione</string>
     <string name="help_builder">Immagini del disco (ISO, GCM, CISO, GCZ, RVZ o WIA, anche in uno ZIP o 7z): Super Monkey Ball (USA, GMBE8P), Super Monkey Ball 2 (USA, GM2E8P), F-Zero GX (USA, GFZE01) e F-Zero AX (Giappone, GFZJ8P). L\'app copia l\'immagine scelta, quindi serve altrettanto spazio libero e circa 1 GB in più per la costruzione, e la tiene per il suo gioco insieme al gioco costruito, alle impostazioni e ai salvataggi. Poi tocca \"Costruisci\" sotto il gioco. La costruzione continua mentre usi un\'altra app o con lo schermo spento, e una notifica dice quando è finita; fermata a metà, riprende da lì.\n\nI giochi sono in sviluppo: funzionano nelle prove su Windows, e non è stato ancora provato alcun telefono reale.</string>
@@ -78,6 +81,10 @@
     <string name="p_restored">Partite ripristinate</string>
     <string name="p_restored_text">Le partite e le impostazioni del file sono tornate.</string>
     <string name="p_undone_text">Le partite e le impostazioni sostituite dall\'ultimo ripristino sono tornate.</string>
+    <string name="p_removing">Rimozione del gioco…</string>
+    <string name="p_removed">Il gioco è stato rimosso</string>
+    <string name="p_removed_text">I suoi salvataggi restano. Aggiungi di nuovo il disco per continuare.</string>
+    <string name="p_could_not_remove">Impossibile rimuovere il gioco</string>
     <string name="p_could_not_back_up">Impossibile copiare le partite</string>
     <string name="p_could_not_restore">Impossibile ripristinare le partite</string>
     <string name="p_not_saves">Questo non è un file di partite di questa app.</string>

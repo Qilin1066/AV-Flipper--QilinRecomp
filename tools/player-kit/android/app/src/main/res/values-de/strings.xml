@@ -10,6 +10,9 @@
     <string name="use_touch">Touch-Steuerung verwenden</string>
     <string name="touch_size">Größe der Touch-Steuerung: %1$d%%</string>
     <string name="touch_opacity">Deckkraft der Touch-Steuerung: %1$d%%</string>
+    <string name="remove_game">Spiel entfernen…</string>
+    <string name="remove_game_text">Die Kopie der Disc und das Erstellte werden von diesem Gerät entfernt (etwa %1$d MB). Die Spielstände bleiben.</string>
+    <string name="remove">Entfernen</string>
     <string name="help">Hilfe zu Steuerung und Einrichtung</string>
     <string name="help_title">Steuerung und Einrichtung</string>
     <string name="help_builder">Disc-Images (ISO, GCM, CISO, GCZ, RVZ oder WIA, auch in einer ZIP oder 7z): Super Monkey Ball (USA, GMBE8P), Super Monkey Ball 2 (USA, GM2E8P), F-Zero GX (USA, GFZE01) und F-Zero AX (Japan, GFZJ8P). Die App kopiert das ausgewählte Image, braucht also so viel freien Platz und etwa 1 GB mehr zum Erstellen, und behält es für sein Spiel, zusammen mit dem erstellten Spiel, den Einstellungen und den Spielständen. Dann beim Spiel auf \"Erstellen\" tippen. Das Erstellen läuft auch weiter, während eine andere App offen oder der Bildschirm aus ist, und eine Benachrichtigung sagt, wann es fertig ist; mittendrin abgebrochen, geht es dort weiter.\n\nDie Spiele sind in Entwicklung: In Tests unter Windows laufen sie, auf einem echten Handy wurde noch keines ausprobiert.</string>
@@ -78,6 +81,10 @@
     <string name="p_restored">Spielstände zurückgeholt</string>
     <string name="p_restored_text">Die Spielstände und Einstellungen aus der Datei sind wieder da.</string>
     <string name="p_undone_text">Die Spielstände und Einstellungen, die beim letzten Zurückholen ersetzt wurden, sind wieder da.</string>
+    <string name="p_removing">Spiel wird entfernt…</string>
+    <string name="p_removed">Das Spiel ist entfernt</string>
+    <string name="p_removed_text">Die Spielstände bleiben. Zum Weiterspielen die Disc wieder hinzufügen.</string>
+    <string name="p_could_not_remove">Das Spiel konnte nicht entfernt werden</string>
     <string name="p_could_not_back_up">Die Spielstände konnten nicht gesichert werden</string>
     <string name="p_could_not_restore">Die Spielstände konnten nicht zurückgeholt werden</string>
     <string name="p_not_saves">Das ist keine Datei mit Spielständen dieser App.</string>
