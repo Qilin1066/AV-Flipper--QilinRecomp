@@ -791,6 +791,7 @@ int main(int argc, char** argv) {
         qilin::host::Display::Options o;
         o.title = avf::game().window_title;
         o.headless = offscreen;
+        if (!offscreen) o.controller_history = data / "controller-paths";
         if (!offscreen && settings.window_w && settings.window_h) o.width = settings.window_w, o.height = settings.window_h;  // as last left
         if (offscreen) o.width = kOffscreenW, o.height = kOffscreenH;  // what AVF_DUMP saves: the picture as shown (4:3, the game's frame filling it), 960 lines
         o.x = settings.window_x == avf::kWindowCentered ? o.kCentered : settings.window_x;
@@ -967,9 +968,12 @@ int main(int argc, char** argv) {
                 if (lacks(Then::stops)) untried += "\nSome of its library code wasn't found: the game stops if it needs that. The log names what is missing.";
                 menu->notify(untried, 20'000);
             }
-            if (!settings_problems.empty()) {
+            std::vector<std::string> also = settings_problems;
+            if (!again && display->gpu().properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU)
+                also.push_back("The processor draws the game, slowly: the graphics card's Vulkan 1.3 driver is missing. Install the driver from the card's maker.");
+            if (!also.empty()) {
                 std::string text = untried;
-                for (const std::string& line : settings_problems) text += (text.empty() ? "" : "\n") + line;
+                for (const std::string& line : also) text += (text.empty() ? "" : "\n") + line;
                 menu->notify(text);
             }
         }
@@ -1461,7 +1465,7 @@ int main(int argc, char** argv) {
                 remember_window_size();
             }
         }
-        if (sleep_watch.look(std::chrono::steady_clock::now(), std::chrono::system_clock::now()) && settings.pause_asleep && menu && menu->ok() &&
+        if (sleep_watch.woke(avf::slept_ms()) && settings.pause_asleep && menu && menu->ok() &&
             !menu->is_active() && !quit_by && g_pictures_shown.load(std::memory_order_relaxed)) {
             rt::log("the computer slept: the settings menu opens (pause_asleep)");
             menu->request_toggle();

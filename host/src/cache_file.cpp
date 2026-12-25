@@ -1,5 +1,7 @@
 #include "qilin/host/cache_file.hpp"
 
+#include "qilin/rt/file.hpp"
+
 #include <array>
 #include <atomic>
 #include <cerrno>
@@ -31,13 +33,7 @@ namespace qilin::host::cache_file {
 
 namespace {
 #if !defined(_WIN32)
-bool sync_descriptor(int fd) {
-    int result;
-    do {
-        result = fsync(fd);
-    } while (result == -1 && errno == EINTR);
-    return result == 0;
-}
+using rt::sync_descriptor;  // (as the saves: on a Mac or an iPad fsync alone leaves the drive's own cache unwritten)
 #endif
 
 bool valid_path(const std::filesystem::path& path) {

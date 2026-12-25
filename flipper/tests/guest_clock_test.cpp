@@ -173,17 +173,14 @@ int main() {
               "a submillisecond read during freeze publication observes the same paused time");
     }
     {
-        // A computer that slept (sleep_watch.hpp): Windows' steady clock went on meanwhile, the others'
-        // stood still while the calendar's moved on. A slow pass, or the calendar set back, is none.
-        using std::chrono::seconds;
+        // A computer that slept (sleep_watch.hpp): what its two clocks differ by has grown.
         avf::SleepWatch w;
-        const std::chrono::steady_clock::time_point t{seconds(1000)};
-        const std::chrono::system_clock::time_point day{seconds(1'000'000)};
-        check(!w.look(t, day), "the first look tells nothing");
-        check(!w.look(t + seconds(5), day + seconds(5)), "a pass of five seconds is no sleep");
-        check(w.look(t + seconds(65), day + seconds(65)), "a minute missing from both clocks is one");
-        check(w.look(t + seconds(66), day + seconds(3666)), "so is an hour only the calendar has");
-        check(!w.look(t + seconds(67), day + seconds(67)), "the calendar set back isn't");
+        check(!w.woke(5000), "the first look tells nothing");
+        check(!w.woke(5016), "the clocks' own ticks are no sleep");
+        check(w.woke(65000) && !w.woke(65010), "a minute more between them is one, told once");
+        check(!w.woke(-1) && !w.woke(200000), "a clock that can't be read tells nothing");
+        const int64_t a = avf::slept_ms(), b = avf::slept_ms();
+        check(b - a < 1000, "the system's clocks agree from one look to the next");
     }
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;

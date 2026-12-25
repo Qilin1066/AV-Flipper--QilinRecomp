@@ -421,6 +421,11 @@ float depth_of(bool has_projection, const float projection[6]) {
     const float scene = g_scene_depth.load(std::memory_order_relaxed);
     return scene > 0.0f && far_z > 0.0f ? scene : far_z;
 }
+// A cut the camera's place and turn don't show: its field of view more than a quarter wider or narrower in
+// a tick, or its depth range more than twice or half as deep (another shot from the same place, another
+// area's far plane). A boost or a camera's own zoom moves them a few percent a tick. Blended across such a
+// cut, the pictures between grew or shrank the whole scene through a tick.
+constexpr float kCutZoom = 1.25f, kCutDepth = 2.0f;
 
 // Each sprite's middle, by its load; empty where the game has said of none.
 void Blender::middles(const gx::Frame& f, std::vector<Middle>& out) {
@@ -504,6 +509,17 @@ void Blender::pair_views(const gx::Frame& prev, const gx::Frame& cur) {
     }
 }
 
+bool projection_jump(const gx::View& a, const gx::View& b) {
+    if (!a.has_projection || !b.has_projection) return false;
+    const auto apart = [](float x, float y, float most) {
+        const float r = x != 0 && y != 0 ? std::fabs(y / x) : 1.0f;
+        return std::isfinite(r) && (r > most || r * most < 1.0f);
+    };
+    if (apart(a.projection[0], b.projection[0], kCutZoom) || apart(a.projection[2], b.projection[2], kCutZoom)) return true;
+    if (g_scene_depth.load(std::memory_order_relaxed) > 0.0f) return false;  // (a game whose far plane says nothing of its scenes)
+    return apart(depth_of(true, a.projection), depth_of(true, b.projection), kCutDepth);
+}
+
 bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
     ++pairs_;
     counts_ = {};
@@ -569,7 +585,7 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
         const bool rigid = pa.rigid && pb.rigid && std::fabs(pa.s[0] - 1) < 1e-2f && std::fabs(pb.s[0] - 1) < 1e-2f && (pa.s[2] > 0) == (pb.s[2] > 0);
         vp.mirror = pb.s[2] > 0 ? 1.0f : -1.0f;
         const bool cut = !rigid || dot < kCutTurn || (step > kCutStep * far_z && before >= 0 && step > 6.0f * before) ||
-                         (before < 0 && far_z > 0 && step > kCutStep * far_z);
+                         (before < 0 && far_z > 0 && step > kCutStep * far_z) || projection_jump(a, b);
         if (g_probe) {
             g_probe->far_sum += far_z, g_probe->far_max = std::max(g_probe->far_max, far_z), g_probe->step_max = std::max(g_probe->step_max, step);
             ++g_probe->view_step[far_z > 0 ? Probe::bucket(step / far_z) : 0];

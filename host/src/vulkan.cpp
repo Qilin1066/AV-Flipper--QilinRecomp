@@ -447,6 +447,8 @@ void pick_device(Gpu& g, std::span<const VkPhysicalDevice> refused, const std::s
         else
             note("the settings' graphics device \"%s\" isn't here: using %s", g_preferred.c_str(), g.name.c_str());
     }
+    if (g.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU)
+        note("%s is a software renderer: the processor draws everything, slowly. The graphics card's own Vulkan 1.3 driver is missing", g.name.c_str());
     vkGetPhysicalDeviceMemoryProperties(g.physical, &g.memory);
 }
 

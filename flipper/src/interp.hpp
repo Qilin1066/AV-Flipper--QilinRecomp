@@ -347,6 +347,9 @@ private:
     Counts counts_;
 };
 
+// Whether a view's field of view or depth range jumps from one frame to the next, which is a cut (pair).
+bool projection_jump(const gx::View& a, const gx::View& b);
+
 // The maths, for the tests: motion_of and motion_at in one.
 void blend_matrix(const float a[12], const float b[12], float t, float out[12]);
 

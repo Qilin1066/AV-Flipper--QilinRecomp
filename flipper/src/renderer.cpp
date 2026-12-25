@@ -2604,6 +2604,23 @@ struct Renderer::Impl {
         const bool own = save(own_cache, own_cache_path);
         return {keys_written, save(pipeline_cache, cache_path) && own};
     }
+    // Where this graphics card's cache is: <name>.bin, or <name>-<maker>-<card>.bin where that file holds
+    // another card's. It stays for that one: a laptop's two cards, or one chosen in the menu, threw each
+    // other's away, and the stutter of a first start came back. Another driver's of this card is written over.
+    std::filesystem::path cache_file(const char* name) const {
+        const std::filesystem::path usual = host::user_folder() / (std::string(name) + ".bin");
+        char head[64];  // the seal's 32 bytes, if any, and the driver's header: its length, its version, the maker, the card
+        size_t have = 0;
+        if (FILE* f = rt::open_file(usual, "rb")) have = std::fread(head, 1, sizeof head, f), std::fclose(f);
+        const size_t at = std::string_view(head, have).starts_with("QILSEAL1") ? 32 : 0;
+        uint32_t header[4];
+        if (have < at + sizeof header) return usual;
+        std::memcpy(header, head + at, sizeof header);
+        if (header[1] != VK_PIPELINE_CACHE_HEADER_VERSION_ONE || (header[2] == gpu.properties.vendorID && header[3] == gpu.properties.deviceID)) return usual;
+        char own[64];
+        std::snprintf(own, sizeof own, "%s-%04x-%04x.bin", name, static_cast<unsigned>(gpu.properties.vendorID), static_cast<unsigned>(gpu.properties.deviceID));
+        return host::user_folder() / own;
+    }
     // A pipeline cache as `path` has it (none there, or another device's or driver's: empty).
     VkPipelineCache load_cache(const std::filesystem::path& path) {
         std::vector<char> data;
@@ -2637,8 +2654,8 @@ struct Renderer::Impl {
         if (const char* u = std::getenv("AVF_UBERSHADER"); u && *u && *u != '0') specialize = Specialize::kOff;
         if (const char* s = std::getenv("AVF_SPECIALIZE_SYNC"); s && *s && *s != '0') specialize = Specialize::kSync;
         if (specialize != Specialize::kOff) {
-            cache_path = host::user_folder() / "pipelines.bin";
-            own_cache_path = host::user_folder() / "pipelines-own.bin";
+            cache_path = cache_file("pipelines");
+            own_cache_path = cache_file("pipelines-own");
         }
         pipeline_cache = load_cache(cache_path);
         own_cache = load_cache(own_cache_path);
@@ -3949,7 +3966,10 @@ struct Renderer::Impl {
         wanted_scale = 0;
         // Across: enough whole columns for the widened picture (16:9 on the game's 4:3 is 1.33 times: 2 at 1x, 3 at 2x).
         const unsigned to_x = columns(to);
-        if (to == scale && to_x == xscale && wanted_samples == samples) return;
+        if (to == scale && to_x == xscale && wanted_samples == samples) {
+            refused = {};  // (one refused before is tried again when it is asked for again)
+            return;
+        }
         if (refused == Refused{to, to_x, wanted_samples}) return;
         vkDeviceWaitIdle(gpu.device);
         poll_readbacks();  // (made at the old scale: finished with it)

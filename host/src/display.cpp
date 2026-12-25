@@ -7,6 +7,8 @@
 // flight at a time (the fence is waited for before the next is recorded), so
 // the one descriptor set is rewritten for each.
 #include "qilin/host/display.hpp"
+#include "qilin/host/controller_history.hpp"
+#include "qilin/host/window_watch.hpp"
 #include "qilin/host/linux_pads.hpp"
 #include "qilin/host/analog.hpp"
 #include "qilin/host/rumble.hpp"
@@ -264,6 +266,8 @@ struct Display::Impl {
     Image target;     // headless: what's presented
     uint64_t waited_ns = 0;  // Display::waited_ns
     bool need_rebuild = false;
+    ShowWatch watch;                             // pictures that don't reach the window, for the log
+    const char* rebuild_why = "it was asked for";  // why the swapchain is made again, for the log
     bool fullscreen_changed = false;  // (take_fullscreen_changed)
     std::function<uint32_t(uint32_t, uint32_t)> pad_filter;
     // set_live_resize's step, and whether it is running (never re-entered: it presents, and a
@@ -337,7 +341,10 @@ struct Display::Impl {
     unsigned stick_threshold = 50, trigger_threshold = 50, rumble_strength = 100;
     std::array<std::string, kPlayerPlaces> selected;
     std::vector<std::string> joined;   // in the order each first had a button pressed
-    std::map<std::string, std::string> last_paths;  // a controller's key: its SDL path when last opened
+    // A controller's key: its SDL path when last opened, as controller_path_fingerprint has it. Those chosen
+    // for a player are kept from one run to the next (Options::controller_history).
+    ControllerPaths last_paths;
+    bool history_failed = false;  // (said once)
     bool log_input = false;    // AVF_INPUT_LOG: every change of the buttons
     uint32_t logged = 0;
 
@@ -354,8 +361,9 @@ struct Display::Impl {
         std::vector<std::string> open;
         for (const Pad& existing : pads) open.push_back(existing.key);
         const char* path = SDL_GetGamepadPath(pad);
-        key = controller_key(key, path, open, last_paths);
-        if (path && *path) last_paths[key] = path;
+        const std::string token = path && *path ? controller_path_fingerprint(path) : std::string();
+        key = controller_key(key, token.c_str(), open, last_paths);
+        if (!token.empty()) last_paths[key] = token;
         Pad entry;
         entry.pad = pad; entry.id = id; entry.key = key;
         entry.faces = pad_faces(pad);
@@ -363,6 +371,19 @@ struct Display::Impl {
         pads.push_back(std::move(entry));
         const char* name = SDL_GetGamepadName(pad);
         say("controllers: \"%s\" connected (press a button to check it)", name ? name : "a controller");
+        remember_chosen_controllers();
+    }
+    // Which of two alike a player chose: the next start finds them in any order.
+    void remember_chosen_controllers() {
+        if (options.controller_history.empty()) return;
+        for (const Pad& pad : pads) {
+            if (std::find(selected.begin(), selected.end(), pad.key) == selected.end()) continue;
+            const auto at = last_paths.find(pad.key);
+            if (at != last_paths.end() && !remember_controller_path(options.controller_history, pad.key, at->second) && !history_failed) {
+                say("controllers: can't write to the folder controller-paths: two alike may change places at the next start");
+                history_failed = true;
+            }
+        }
     }
     // A new mapping can bring other labels.
     void remap_pad(SDL_JoystickID id) {
@@ -576,6 +597,11 @@ struct Display::Impl {
         while (presented.size() < n) check(vkCreateFence(gpu.device, &fi, nullptr, &presented.emplace_back()), "vkCreateFence");
     }
 
+    // A picture that didn't reach the window, for the log.
+    bool not_shown(const char* why) {
+        if (const std::string said = watch.missed(std::chrono::steady_clock::now(), why); !said.empty()) say("display: %s", said.c_str());
+        return false;
+    }
     // Whether an answer means that the window's surface is gone. A swapchain that can't be made for an
     // Android native surface that is going away is refused with either of two others.
     static bool surface_gone(VkResult r) {
@@ -688,6 +714,7 @@ struct Display::Impl {
         // The surface's own size, or where it leaves that to the swapchain (Wayland), the window's
         // within the sizes the surface takes (none still none: minimised).
         const auto within = [](int v, uint32_t least, uint32_t most) { return v <= 0 ? 0u : std::clamp(static_cast<uint32_t>(v), least, most); };
+        const VkExtent2D had = swapchain ? extent : VkExtent2D{};
         extent = caps.currentExtent.width != 0xFFFFFFFFu
                      ? caps.currentExtent
                      : VkExtent2D{within(w, caps.minImageExtent.width, caps.maxImageExtent.width),
@@ -795,6 +822,9 @@ struct Display::Impl {
         make_pipelines(swap_format);
         need_rebuild = false;
         waitable_id = 0;  // ids belong to a swapchain
+        if (had.width == extent.width && had.height == extent.height)
+            if (const std::string said = watch.made_again(std::chrono::steady_clock::now(), rebuild_why); !said.empty()) say("display: %s", said.c_str());
+        rebuild_why = "it was asked for";
     }
 
     // The picture's place in a target this size: see Scaling.
@@ -940,13 +970,85 @@ bool use_controller_db(const char* folder) {
 std::string controller_key(const std::string& family, const char* path, const std::vector<std::string>& open,
                            const std::map<std::string, std::string>& last_paths) {
     const auto unused = [&](const std::string& key) { return std::find(open.begin(), open.end(), key) == open.end(); };
+    const auto key_family = [](std::string_view key) -> std::string_view {
+        const auto split = key.rfind(':');
+        if (split == key.npos) return {};
+        const auto index = key.substr(split + 1);
+        if (index.empty() || index.find_first_not_of("0123456789") != index.npos) return {};
+        return key.substr(0, split);
+    };
+    const auto model_end = family.find(':');
+    const auto model = std::string_view(family).substr(0, model_end == family.npos ? 0 : model_end + 1);
+    const auto identity = std::string_view(family).substr(model.size());
+    const auto anonymous = [&](std::string_view identifier) {
+        return identifier.starts_with("n:") || (model == "wii:" && identifier.starts_with("p:"));
+    };
+    const bool known_serial = identity.starts_with("s:");
+    const std::string* remembered = nullptr;
+    unsigned remembered_count = 0;
+    for (const auto& [key, last] : last_paths) {
+        if (key_family(key) == family) {
+            remembered = &key;
+            ++remembered_count;
+        }
+    }
+    if (path && *path) {
+        const auto same_path = [path](std::string_view last) {
+#if defined(_WIN32)
+            // SDL's Windows HID paths can vary in ASCII case. Preserve case on POSIX.
+            const std::string_view current(path);
+            const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+            return std::equal(last.begin(), last.end(), current.begin(), current.end(),
+                              [&](char a, char b) { return lower(a) == lower(b); });
+#else
+            return last == path;
+#endif
+        };
+        const auto other_serial = [&](const auto& entry) {
+            const auto saved = key_family(entry.first);
+            return saved != family && saved.starts_with(model) && saved.substr(model.size()).starts_with("s:") &&
+                   same_path(entry.second);
+        };
+        const bool allow_compatible = !model.empty() &&
+            (!known_serial || !std::any_of(last_paths.begin(), last_paths.end(), other_serial));
+        const std::string* match = nullptr;
+        unsigned best_rank = 0;
+        unsigned matches = 0;
+        for (const auto& [key, last] : last_paths) {
+            const auto saved = key_family(key);
+            if (saved.empty() || !same_path(last)) continue;
+            unsigned rank = 0;
+            if (saved == family) {
+                rank = last == path ? 3 : 2;
+            } else if (allow_compatible && saved.starts_with(model) &&
+                       (anonymous(identity) || anonymous(saved.substr(model.size())))) {
+                rank = 1;
+            }
+            if (rank == 0 || rank < best_rank) continue;
+            if (rank > best_rank) {
+                best_rank = rank;
+                matches = 0;
+            }
+            match = &key;
+            ++matches;
+        }
+        // Equal matches cannot identify a device. An occupied match also
+        // cannot be reassigned to a different controller on the same path.
+        if (matches == 1 && unused(*match)) return *match;
+    }
+
+    // The only remembered controller of its family keeps its key on a new port or Bluetooth path, even
+    // if its saved slot number is not zero: a player's chosen controller still matches. With a serial that
+    // is the same device; without one it is, unless a twin arrives first while the remembered one is away,
+    // and then the two keep their own numbers (and paths) from the next time on.
+    if (remembered_count == 1 && unused(*remembered)) return *remembered;
+
+    // Unknown paths among several remembered twins, and duplicate serials, get an unreserved key.
+    const bool reserve_paths = anonymous(identity) || remembered_count > 1;
     const std::string numbered = family + ":";
-    if (path && *path)
-        for (const auto& [key, last] : last_paths)
-            if (last == path && key.starts_with(numbered) && unused(key)) return key;
     for (unsigned index = 0;; ++index) {
         std::string key = numbered + std::to_string(index);
-        if (unused(key)) return key;
+        if (unused(key) && (!reserve_paths || !last_paths.contains(key))) return key;
     }
 }
 
@@ -972,6 +1074,7 @@ Display::Display(const Options& options) : impl_(std::make_unique<Impl>()) {
                 "rules that allow it", name.c_str());
 #endif
         d.sticks.open_all();
+        d.last_paths = load_controller_paths(options.controller_history);
         d.open_all_pads();  // those already connected (not only the ones SDL announces later)
         const SDL_DisplayID on = display_named(options.monitor);
         SDL_PropertiesID props = SDL_CreateProperties();
@@ -1370,6 +1473,7 @@ void Display::set_player_controllers(const std::array<std::string, kPlayerPlaces
     if (impl_->selected == identities) return;
     rumble_off();
     impl_->selected = identities;
+    impl_->remember_chosen_controllers();
 }
 void Display::reset_player_order() { rumble_off(); impl_->joined.clear(); for (auto& pad : impl_->pads) pad.pressed = false; }
 bool Display::pad_connected(int place) const { return impl_->pad_at(place) != nullptr; }
@@ -1450,13 +1554,14 @@ bool Display::Impl::show(VkImage src, VkImageView view, uint32_t sw, uint32_t sh
     VkExtent2D dst_size;
     uint32_t index = 0;
     if (d.window) {
-        if (d.background) return false;  // iPadOS: nothing drawn in the background
+        if (d.background) return d.watch.idle(), false;  // iPadOS: nothing drawn in the background
         // Minimised: nothing can be shown, and the swapchain is made again once the window is
         // restored (its event asks for that). Asking for one meanwhile waited for the GPU to go idle
         // and asked the surface for its size and lists, every picture (60 a second) while minimised.
 #if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
         if (SDL_GetWindowFlags(d.window) & SDL_WINDOW_MINIMIZED) {
             d.need_rebuild = true;
+            d.watch.idle();
             d.wait_hidden();
             return false;
         }
@@ -1465,6 +1570,8 @@ bool Display::Impl::show(VkImage src, VkImageView view, uint32_t sw, uint32_t sh
             !d.swapchain)
             d.build_swapchain();
         if (d.extent.width == 0 || d.extent.height == 0 || !d.swapchain) {  // minimised, or no height (build_swapchain stops at either)
+            if (d.surface && (d.extent.width == 0 || d.extent.height == 0)) d.watch.idle();
+            else (void)d.not_shown(d.surface ? "the driver gives no images for the window" : "the system gives no surface for the window");
             d.wait_hidden();
             return false;
         }
@@ -1473,10 +1580,10 @@ bool Display::Impl::show(VkImage src, VkImageView view, uint32_t sw, uint32_t sh
             // Bounded: a display that stops refreshing (asleep, covered) only costs 50 ms.
             const VkResult w = vkWaitForPresentKHR(d.gpu.device, d.swapchain, d.waitable_id, 50'000'000);
             if (w == VK_ERROR_OUT_OF_DATE_KHR) {
-                d.need_rebuild = true;
-                return false;
+                d.need_rebuild = true, d.rebuild_why = result_name(w);
+                return d.not_shown("the window's images are out of date as soon as they are made");
             }
-            if (surface_gone(w)) return d.recreate_surface(), false;
+            if (surface_gone(w)) return d.recreate_surface(), d.not_shown("the window's surface is lost");
             if (w != VK_TIMEOUT && w != VK_SUBOPTIMAL_KHR) check(w, "vkWaitForPresentKHR");
         }
         // Bounded too: a compositor that stops releasing images (a covered window on some
@@ -1488,12 +1595,15 @@ bool Display::Impl::show(VkImage src, VkImageView view, uint32_t sw, uint32_t sh
             vkAcquireNextImageKHR(d.gpu.device, d.swapchain, d.acquire_stuck ? 0 : 250'000'000, d.acquired, VK_NULL_HANDLE, &index);
         const bool was_stuck = std::exchange(d.acquire_stuck, r == VK_TIMEOUT || r == VK_NOT_READY);
         if (r == VK_ERROR_OUT_OF_DATE_KHR) {
-            d.need_rebuild = true;
-            return false;
+            d.need_rebuild = true, d.rebuild_why = result_name(r);
+            return d.not_shown("the window's images are out of date as soon as they are made");
         }
-        if (surface_gone(r)) return d.recreate_surface(), false;
+        if (surface_gone(r)) return d.recreate_surface(), d.not_shown("the window's surface is lost");
         if (d.acquire_stuck) {  // (the semaphore wasn't signalled: nothing to undo)
             if (was_stuck) d.wait_hidden();
+            (void)d.not_shown("the display hands no image back to draw in (asleep, or the window covered?)");
+            // (The images are made again now and then meanwhile: a display that never handed one back left the window empty for good.)
+            if (d.watch.remake(std::chrono::steady_clock::now())) d.need_rebuild = true, d.rebuild_why = "no image came back";
             return false;
         }
         if (r != VK_SUBOPTIMAL_KHR) check(r, "vkAcquireNextImageKHR");
@@ -1563,12 +1673,15 @@ bool Display::Impl::show(VkImage src, VkImageView view, uint32_t sw, uint32_t sh
             pi.pNext = &fenced;
         }
         const VkResult r = vkQueuePresentKHR(d.gpu.queue, &pi);
+        if (r != VK_SUCCESS) d.rebuild_why = result_name(r);
         if (r == VK_ERROR_OUT_OF_DATE_KHR) d.need_rebuild = true;
         else if (r == VK_SUBOPTIMAL_KHR) d.need_rebuild = d.suboptimal_rebuilds++ < 3;  // (see suboptimal_rebuilds)
         else if (surface_gone(r)) d.recreate_surface();
         else check(r, "vkQueuePresentKHR");
-        if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) return false;
+        if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)
+            return d.not_shown(r == VK_ERROR_OUT_OF_DATE_KHR ? "the window's images are out of date as soon as they are made" : "the window's surface is lost");
         d.waitable_id = id, d.surfaces_lost = 0;
+        if (const std::string said = d.watch.shown(std::chrono::steady_clock::now()); !said.empty()) say("display: %s", said.c_str());
     }
     return true;
 }

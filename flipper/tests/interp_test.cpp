@@ -279,6 +279,33 @@ void turned_copies() {
         check(d.counts().paired == 2 && std::fabs(moved[0].posmtx[0][0] - 1.0f) < 1e-5f && std::fabs(moved[0].posmtx[0][3] - 1.35f) < 1e-5f, "and when both move");
     }
 }
+// A cut the camera's place doesn't show: the field of view or the depth range jumping in a tick.
+void projection_cuts() {
+    gx::Frame prev, cur;
+    number(prev, 40), number(cur, 41);
+    add_view(prev), add_view(cur);
+    add_model(prev, 0, 0), add_model(cur, 0, 0.01f);
+    interp::Blender b;
+    check(b.pair(prev, cur) && b.counts().cuts == 0, "a camera standing still, its projection the same: blended");
+    const gx::View still = cur.views[0];
+    gx::View zoom = still, boost = still, deeper = still, wider = still, none = still;
+    zoom.projection[0] *= 1.5f, zoom.projection[2] *= 1.5f;
+    wider.projection[0] /= 1.4f, wider.projection[2] /= 1.4f;
+    boost.projection[0] *= 1.05f, boost.projection[2] *= 1.05f;
+    deeper.projection[5] *= 3.0f;
+    none.projection[0] *= 1.5f, none.has_projection = false;
+    check(interp::projection_jump(still, zoom) && interp::projection_jump(still, wider), "a zoom cut either way is a cut");
+    check(!interp::projection_jump(still, boost), "a camera's own few percent a tick is not");
+    check(interp::projection_jump(still, deeper), "another area's far plane is a cut");
+    interp::set_scene_depth(100.0f);
+    check(!interp::projection_jump(still, deeper) && interp::projection_jump(still, zoom), "but not in a game whose far plane says nothing of its scenes");
+    interp::set_scene_depth(0.0f);
+    check(!interp::projection_jump(still, none), "without a projection nothing is said");
+    cur.views[0] = zoom;
+    check(!b.pair(prev, cur) && b.counts().cuts == 1, "paired across a zoom cut: the view isn't blended");
+    cur.views[0] = boost;
+    check(b.pair(prev, cur) && b.counts().cuts == 0, "paired through a boost: it is");
+}
 // Balls: a turn, however far, never keeps one's place from being blended or gives it another's.
 void rolling_balls() {
     for (const float degrees : {115.0f, 170.0f}) {
@@ -577,6 +604,7 @@ int main() {
     scene_depth();
     turned_copies();
     rolling_balls();
+    projection_cuts();
     sprites();
     four_views();
     spinning_wheel();

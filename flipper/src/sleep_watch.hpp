@@ -1,27 +1,56 @@
-// Whether the computer slept (or this program was held) between two looks, taken once a pass of the
-// main loop. Windows' steady clock counts on through a sleep, Linux's and macOS' stands still: there the
-// calendar's clock tells, having moved on by more than the steady one. (The calendar set forward by hand
-// looks the same: the game is paused once for nothing.)
+// Whether the computer slept (its lid closed, the power button), from two of the system's clocks, one that
+// goes on while it sleeps and one that doesn't: looked at once a pass of the main loop. A held program, a
+// window being dragged, an open dialog or a calendar set by hand move both alike, or neither.
 #pragma once
 
-#include <chrono>
+#include <cstdint>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <time.h>
+#endif
 
 namespace avf {
 
+// Milliseconds the computer has slept since it was started, near enough; -1: not known.
+inline int64_t slept_ms() {
+#if defined(_WIN32)
+    ULONGLONG awake = 0;  // (in 100 ns)
+    if (!QueryUnbiasedInterruptTime(&awake)) return -1;
+    return static_cast<int64_t>(GetTickCount64()) - static_cast<int64_t>(awake / 10000);
+#else
+#if defined(__APPLE__)
+    constexpr clockid_t all = CLOCK_MONOTONIC_RAW, awake = CLOCK_UPTIME_RAW;
+#elif defined(CLOCK_BOOTTIME)
+    constexpr clockid_t all = CLOCK_BOOTTIME, awake = CLOCK_MONOTONIC;
+#else
+    constexpr clockid_t all = CLOCK_MONOTONIC, awake = CLOCK_MONOTONIC;
+#endif
+    timespec a{}, b{};
+    if (clock_gettime(awake, &b) != 0 || clock_gettime(all, &a) != 0) return -1;
+    return (static_cast<int64_t>(a.tv_sec) - static_cast<int64_t>(b.tv_sec)) * 1000 + (static_cast<int64_t>(a.tv_nsec) - static_cast<int64_t>(b.tv_nsec)) / 1000000;
+#endif
+}
+
 class SleepWatch {
 public:
-    static constexpr std::chrono::seconds kGap{10};
-
-    bool look(std::chrono::steady_clock::time_point steady, std::chrono::system_clock::time_point calendar) {
-        const bool slept = looked_ && (steady - steady_ > kGap || (calendar - calendar_) - (steady - steady_) > kGap);
-        looked_ = true, steady_ = steady, calendar_ = calendar;
-        return slept;
+    static constexpr int64_t kLeastMs = 2000;  // (the two clocks tick up to 16 ms apart on Windows)
+    // `slept`: slept_ms() now. True once after a sleep of kLeastMs or more since the last call.
+    bool woke(int64_t slept) {
+        const int64_t before = before_;
+        before_ = slept;
+        return before >= 0 && slept >= 0 && slept - before >= kLeastMs;
     }
 
 private:
-    bool looked_ = false;
-    std::chrono::steady_clock::time_point steady_{};
-    std::chrono::system_clock::time_point calendar_{};
+    int64_t before_ = -1;
 };
 
 }  // namespace avf

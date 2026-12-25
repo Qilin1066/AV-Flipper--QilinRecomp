@@ -2,6 +2,7 @@
 // 2:1 aspect must land letterboxed, with black bars above and below.
 // Exit 77 (skipped) where there's no Vulkan 1.3 device.
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -15,6 +16,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "qilin/host/controller_history.hpp"
 #include "qilin/host/display.hpp"
 #include "qilin/host/vulkan.hpp"
 
@@ -88,16 +90,52 @@ int controller_key_test() {
     const auto expect = [&](const std::string& got, const char* want, const char* what) {
         if (got != want) std::printf("vktest: controller keys: %s is %s, not %s\n", what, got.c_str(), want), ++failures;
     };
+    {
+        const std::map<std::string, std::string> known{{"model:n:previous:2", "HID#A"}};
+        expect(controller_key("model:n:new", "HID#A", {}, known), "model:n:previous:2", "a renamed controller");
+        expect(controller_key("model:s:serial", "HID#A", {}, known), "model:n:previous:2", "a serial that appeared");
+        expect(controller_key("model:n:previous", "HID#B", {}, known), "model:n:previous:2", "the only one remembered, on a new port");
+        expect(controller_key("model:n:previous", nullptr, {}, known), "model:n:previous:2", "the only one remembered, without a path");
+        expect(controller_key("model:n:previous", "HID#B", {"model:n:previous:2"}, known), "model:n:previous:0",
+               "a twin of the only one remembered, while it is connected");
+#if defined(_WIN32)
+        expect(controller_key("model:n:previous", "hid#a", {}, known), "model:n:previous:2", "different case in a Windows HID path");
+#endif
+    }
     expect(plug("pad", "usb1"), "pad:0", "the first");
     expect(plug("pad", "usb2"), "pad:1", "the second");
     open.clear();
     expect(plug("pad", "usb2"), "pad:1", "the second, back first");
     expect(plug("pad", "usb1"), "pad:0", "the first, back second");
     open.clear();
-    expect(plug("pad", nullptr), "pad:0", "one without a path");
-    expect(plug("pad", "usb1"), "pad:1", "the first, its number in use");
+    expect(plug("pad", nullptr), "pad:2", "one without a path");
+    expect(plug("pad", "usb3"), "pad:3", "one with an unfamiliar path");
+    expect(plug("pad", "usb1"), "pad:0", "the first, with its number still available");
     expect(plug("other", "usb2"), "other:0", "another kind at the second's port");
     expect(plug("pa", "usb2"), "pa:0", "a kind whose name begins the other's");
+    return failures;
+}
+
+// Which of two alike a player chose, kept from one run to the next.
+int controller_history_test() {
+    namespace host = qilin::host;
+    std::error_code ec;
+    const std::filesystem::path folder = std::filesystem::temp_directory_path(ec) / ("avf-controller-paths-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const std::string one = host::controller_path_fingerprint("usb1"), two = host::controller_path_fingerprint("usb2");
+    int failures = 0;
+    const auto expect = [&](bool ok, const char* what) {
+        if (!ok) std::printf("vktest: the controllers' paths: %s\n", what), ++failures;
+    };
+    expect(host::load_controller_paths(folder).empty(), "a folder that isn't there holds none");
+    expect(host::remember_controller_path(folder, "ab:n:70:0", one) && host::remember_controller_path(folder, "ab:n:70:1", two), "two are written");
+    expect(!host::remember_controller_path(folder, "a key/with a slash", one), "nothing else is");
+    const host::ControllerPaths kept = host::load_controller_paths(folder);
+    expect(kept.size() == 2 && host::controller_key("ab:n:70", two.c_str(), {}, kept) == "ab:n:70:1" &&
+               host::controller_key("ab:n:70", one.c_str(), {"ab:n:70:1"}, kept) == "ab:n:70:0",
+           "the next run finds each, the second plugged in first");
+    if (std::FILE* f = qilin::rt::open_file(folder / "0000000000000000.txt", "wb")) std::fputs("not one\n", f), std::fclose(f);
+    expect(host::load_controller_paths(folder).size() == 2, "a file that is none of ours is passed over");
+    std::filesystem::remove_all(folder, ec);
     return failures;
 }
 
@@ -285,7 +323,7 @@ int refused_image_test(const qilin::host::Gpu& gpu) {
     return 1;
 }
 int main() {
-    if (const int failures = controller_db_test() + layers_test() + save_failures_test() + controller_key_test() + surface_format_test() + present_mode_test() +
+    if (const int failures = controller_db_test() + layers_test() + save_failures_test() + controller_key_test() + controller_history_test() + surface_format_test() + present_mode_test() +
                              enumeration_test() + pipeline_cache_bytes_test() + result_name_test())
         return failures;
     if (!vulkan_13_device()) {
