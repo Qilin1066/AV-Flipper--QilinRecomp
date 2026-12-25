@@ -196,7 +196,8 @@ add_library(qilin_ref STATIC recomp/tests/difftest/ref.cpp recomp/src/module_loa
 target_include_directories(qilin_ref PUBLIC recomp/tests/difftest)
 target_link_libraries(qilin_ref PUBLIC qilin_core qilin_rt PRIVATE qilin_warnings)
 
-add_library(qilin_rt STATIC runtime/src/memory.cpp runtime/src/system.cpp runtime/src/report.cpp runtime/src/file.cpp)
+add_library(qilin_rt STATIC runtime/src/memory.cpp runtime/src/system.cpp runtime/src/report.cpp runtime/src/file.cpp
+            runtime/src/writes.cpp)
 target_include_directories(qilin_rt PUBLIC runtime/include)
 target_link_libraries(qilin_rt PRIVATE qilin_warnings)
 if(ANDROID)
@@ -365,6 +366,12 @@ if(BUILD_TESTING)
     add_executable(qilin_cache_file_test host/tests/cache_file_test.cpp host/src/cache_file.cpp)
     target_include_directories(qilin_cache_file_test PRIVATE host/include)
     target_link_libraries(qilin_cache_file_test PRIVATE qilin_warnings)
+    # Signing out of Windows: this program's own hidden window (host/src/session_end.cpp).
+    add_executable(qilin_session_end_test host/tests/session_end_test.cpp host/src/session_end.cpp)
+    target_include_directories(qilin_session_end_test PRIVATE host/include)
+    target_link_libraries(qilin_session_end_test PRIVATE qilin_warnings Threads::Threads)
+    add_test(NAME qilin_session_end_test COMMAND qilin_session_end_test)
+    set_tests_properties(qilin_session_end_test PROPERTIES TIMEOUT 60)
     # A download tried again, its SHA-256 checked, and a clear stop after the last try (local files only).
     add_test(NAME qilin_download_test COMMAND ${CMAKE_COMMAND} "-DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/download-test"
              -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/download_test.cmake")
@@ -418,6 +425,10 @@ if(BUILD_TESTING)
         add_test(NAME qilin_crash_report_test_overflow COMMAND qilin_crash_report_test overflow)
         set_tests_properties(qilin_crash_report_test_overflow PROPERTIES TIMEOUT 30
             PASS_REGULAR_EXPRESSION "crashed: (a stack overflow|a segmentation fault|a bus error)[^\n]*\n  .not on a guest thread: on the test's thread")
+        # A save another thread is writing is waited for, after the report.
+        add_test(NAME qilin_crash_report_test_saving COMMAND qilin_crash_report_test saving)
+        set_tests_properties(qilin_crash_report_test_saving PROPERTIES TIMEOUT 30
+            PASS_REGULAR_EXPRESSION "crashed: .*the save is written")
         # abort() (a failed check, a pure virtual call): reported too, on Windows as well.
         add_test(NAME qilin_crash_report_test_abort COMMAND qilin_crash_report_test abort)
         set_tests_properties(qilin_crash_report_test_abort PROPERTIES TIMEOUT 30

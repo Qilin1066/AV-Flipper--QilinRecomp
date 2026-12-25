@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 
 #if defined(QILIN_IOS)
 #include "qilin/host/ios.hpp"
@@ -111,6 +112,26 @@ void check(VkResult r, const char* what) {
                            ? ": out of memory (a lower render resolution in the settings menu needs less)"
                            : "";
     die("Vulkan: %s failed with %s (%d)%s", what, result_name(r), static_cast<int>(r), hint);
+}
+
+void queue_submit(const Gpu& gpu, const VkSubmitInfo2& info, VkFence fence, const std::function<void()>& make_room) {
+    constexpr int kTries = 60;  // 50 ms apart
+    const auto no_memory = [](VkResult r) { return r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY; };
+    VkResult r = vkQueueSubmit2(gpu.queue, 1, &info, fence);
+    for (int k = 0; no_memory(r) && k < kTries; ++k) {
+        if (!k) {
+            static std::atomic<bool> said{false};
+            if (!said.exchange(true))
+                note("Vulkan: %s has no memory for a frame's work just now: trying again for %d seconds (said once). Other programs may be "
+                     "using the graphics card's memory", gpu.name.c_str(), kTries / 20);
+            check(vkDeviceWaitIdle(gpu.device), "vkDeviceWaitIdle before a submission is tried again");
+            if (make_room) make_room();
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        r = vkQueueSubmit2(gpu.queue, 1, &info, fence);
+    }
+    check(r, "vkQueueSubmit2");
 }
 
 void wait_fences(const Gpu& gpu, uint32_t count, const VkFence* fences, const char* what) {

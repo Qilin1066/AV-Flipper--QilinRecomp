@@ -16,7 +16,8 @@
     <string name="save_log">Salva il registro dei problemi</string>
     <string name="back_up_saves">Salva una copia delle partite</string>
     <string name="restore_saves">Ripristina le partite</string>
-    <string name="restore_saves_text">Le partite e le impostazioni nel file sostituiscono quelle di questo telefono; le partite che non sono nel file restano. Salva prima una copia se vuoi tenere quelle di qui.</string>
+    <string name="restore_saves_text">Le partite e le impostazioni nel file sostituiscono quelle di questo telefono; le partite che non sono nel file restano. Quelle sostituite restano fino al prossimo ripristino e si possono rimettere da qui.</string>
+    <string name="undo_restore">Annulla l\'ultimo</string>
     <string name="choose_file">Scegli il file</string>
     <string name="ok">OK</string>
     <string name="state_building">In costruzione</string>
@@ -74,6 +75,7 @@
     <string name="p_backed_up_2">«Ripristina le partite» lo legge, anche su un altro telefono.</string>
     <string name="p_restored">Partite ripristinate</string>
     <string name="p_restored_text">Le partite e le impostazioni del file sono tornate.</string>
+    <string name="p_undone_text">Le partite e le impostazioni sostituite dall\'ultimo ripristino sono tornate.</string>
     <string name="p_could_not_back_up">Impossibile copiare le partite</string>
     <string name="p_could_not_restore">Impossibile ripristinare le partite</string>
     <string name="p_not_saves">Questo non è un file di partite di questa app.</string>

@@ -1,6 +1,7 @@
 #include "qilin/rt/file.hpp"
 #include "qilin/rt/options.hpp"
 #include "qilin/rt/system.hpp"
+#include "qilin/rt/writes.hpp"
 
 #include <atomic>
 #include <cerrno>
@@ -39,14 +40,23 @@ void rename_file(const std::filesystem::path& from, const std::filesystem::path&
     // A replacement fails for a moment with ACCESS_DENIED or SHARING_VIOLATION while the file it
     // replaces is held: by a virus scanner or the search indexer reading the save just written, a
     // sync client, or another program's rename to the same name. Tried again for up to a second, as
-    // cache_file's, not for a folder or a read-only file in its place, which no wait undoes. (One such
-    // moment failed the save.)
+    // cache_file's, not for a folder in its place, which no wait undoes. (One such moment failed the
+    // save.) A read-only file there (copied from a disc or an archive, a sync client's) is made
+    // writable once, as this program's own to replace; it is read-only again if it stays after all.
+    DWORD read_only = INVALID_FILE_ATTRIBUTES;
     for (int tries = 0;; ++tries) {
         if (MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return;
         const DWORD error = GetLastError();
         const DWORD attributes = GetFileAttributesW(to.c_str());
+        if (error == ERROR_ACCESS_DENIED && read_only == INVALID_FILE_ATTRIBUTES && attributes != INVALID_FILE_ATTRIBUTES &&
+            (attributes & FILE_ATTRIBUTE_READONLY) && !(attributes & FILE_ATTRIBUTE_DIRECTORY) &&
+            SetFileAttributesW(to.c_str(), attributes & ~static_cast<DWORD>(FILE_ATTRIBUTE_READONLY))) {
+            read_only = attributes;
+            continue;
+        }
         if (tries == 100 || (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION) ||
             (attributes != INVALID_FILE_ATTRIBUTES && (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY)))) {
+            if (read_only != INVALID_FILE_ATTRIBUTES) SetFileAttributesW(to.c_str(), read_only);
             ec.assign(static_cast<int>(error), std::system_category());
             return;
         }
@@ -162,6 +172,8 @@ bool write_file_atomically(const std::filesystem::path& path, std::string_view b
         return !ec;
     };
     if (path.empty()) return finish(std::make_error_code(std::errc::invalid_argument));
+    write_posted();
+    const WriteRunning running;  // (a crash on another thread waits for it)
     static std::atomic<unsigned> serial{0};
 #if defined(_WIN32)
     const auto pid = _getpid();

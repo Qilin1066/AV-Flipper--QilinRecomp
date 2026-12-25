@@ -1,6 +1,6 @@
 # Development handoff
 
-State on 23 December 2026, branch `main`. Read this, then [docs/design.md](docs/design.md). `README.md` is for players; this page is for whoever continues the work.
+State on 23 December 2026, branch `main`. Read this, then [docs/design.md](docs/design.md) and [docs/shared-lessons.md](docs/shared-lessons.md) (how faults are found and improvements judged in all 18 sister ports). `README.md` is for players; this page is for whoever continues the work.
 
 ## Where things stand
 

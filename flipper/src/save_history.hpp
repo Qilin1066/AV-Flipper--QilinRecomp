@@ -18,6 +18,8 @@ bool move_save_history(const std::filesystem::path& folder, const std::filesyste
 std::vector<SaveBackup> save_backups(const std::filesystem::path& folder);
 // A restore is applied on the next start, before any guest file is opened; apply_save_restore also
 // removes backup copies a crash cut short (<name>.bak.tmp untouched for ten minutes).
+// It is taken up under another name (restore-save.applying.txt) before the save is touched, which also
+// keeps how far it came: one cut short is finished at the next start, and none is carried out twice.
 bool request_save_restore(const std::filesystem::path& folder, const std::filesystem::path& backup, std::string& error);
 bool apply_save_restore(const std::filesystem::path& folder, std::string& error);
 }  // namespace avf

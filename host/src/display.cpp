@@ -284,6 +284,9 @@ struct Display::Impl {
     static constexpr unsigned kSurfacesLost = 5;  // past these, tried ten times a second for kSurfaceGoneFor
     static constexpr auto kSurfaceGoneFor = std::chrono::seconds(30);
     std::chrono::steady_clock::time_point surface_tried{}, losing_since{};
+    // A swapchain the driver refused for now (build_swapchain): since when, and when last.
+    static constexpr auto kRefusedFor = std::chrono::seconds(10);
+    std::chrono::steady_clock::time_point refused_since{}, refused_last{};
 #if defined(QILIN_ANDROID)
     // The app was in the background: its surface is the native one's the system has taken away since, which
     // not every driver answers with VK_ERROR_SURFACE_LOST_KHR. Made again before the next picture.
@@ -746,6 +749,26 @@ struct Display::Impl {
         VkSwapchainKHR next;
         const VkResult made = vkCreateSwapchainKHR(gpu.device, &sci, nullptr, &next);
         if (surface_gone(made)) return recreate_surface();  // (the old swapchain is retired: it goes there)
+        if (made == VK_ERROR_INITIALIZATION_FAILED || made == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR || made == VK_ERROR_OUT_OF_DEVICE_MEMORY ||
+            made == VK_ERROR_OUT_OF_HOST_MEMORY) {
+            // Some drivers refuse one while the screen changes mode or another program holds it full
+            // screen; a larger window's images may find no memory for a moment. The old one is retired all
+            // the same: it goes, this picture isn't shown, and the next asks again, for ten seconds.
+            const auto now = std::chrono::steady_clock::now();
+            if (now - refused_last > std::chrono::seconds(2)) {
+                refused_since = now;
+                say("the driver has no swapchain for the window just now (%s): trying again", result_name(made));
+            }
+            refused_last = now;
+            if (now - refused_since > kRefusedFor) check(made, "vkCreateSwapchainKHR");
+            wait_all_presented();
+            destroy_views();
+            if (swapchain) vkDestroySwapchainKHR(gpu.device, swapchain, nullptr);
+            swapchain = VK_NULL_HANDLE;
+            waitable_id = 0;
+            need_rebuild = true;
+            return;
+        }
         check(made, "vkCreateSwapchainKHR");
         wait_all_presented();  // (the old swapchain's presents, and the semaphores they wait on)
         destroy_views();
@@ -1519,7 +1542,7 @@ bool Display::Impl::show(VkImage src, VkImageView view, uint32_t sw, uint32_t sh
         si.signalSemaphoreInfoCount = 1;
         si.pSignalSemaphoreInfos = &signal;
     }
-    check(vkQueueSubmit2(d.gpu.queue, 1, &si, d.done), "vkQueueSubmit2");
+    queue_submit(d.gpu, si, d.done);
     if (d.window) {
         VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
         pi.waitSemaphoreCount = 1;
@@ -1632,7 +1655,7 @@ static std::vector<uint8_t> read_image(const Gpu& gpu, VkCommandBuffer cmd, VkFe
     VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
     si.commandBufferInfoCount = 1;
     si.pCommandBufferInfos = &cbi;
-    check(vkQueueSubmit2(gpu.queue, 1, &si, done), "vkQueueSubmit2");
+    queue_submit(gpu, si, done);
     wait_fences(gpu, 1, &done, "a picture to be read back");
     const auto* p = static_cast<const uint8_t*>(out.mapped);
     std::vector<uint8_t> pixels(p, p + out.size);
@@ -1676,7 +1699,7 @@ std::vector<uint8_t> Display::capture(uint32_t& width, uint32_t& height) {
     VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
     si.commandBufferInfoCount = 1;
     si.pCommandBufferInfos = &cbi;
-    check(vkQueueSubmit2(d.gpu.queue, 1, &si, d.done), "vkQueueSubmit2");
+    queue_submit(d.gpu, si, d.done);
     wait_fences(d.gpu, 1, &d.done, "the window's last picture");
     return read_image(d.gpu, d.cmd, d.done, d.shot);
 }

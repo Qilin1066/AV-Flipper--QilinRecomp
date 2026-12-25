@@ -226,6 +226,12 @@ std::mutex g_pe_lock;
 
 void hand_over();
 void hold_for_gpu();
+// The interrupts whose event has come and which are enabled: as the event comes, and as the enable bit is
+// written with one waiting (lost before: a game that enables it late waited for good).
+void raise_pending_pe_interrupts() {
+    if (g_token_pending && (g_pe[kPeCtrl] & 1) && !g_token_raised) g_token_raised = true, raise_interrupt(18);     // __OS_INTERRUPT_PI_PE_TOKEN
+    if (g_finish_pending && (g_pe[kPeCtrl] & 2) && !g_finish_raised) g_finish_raised = true, raise_interrupt(19);  // __OS_INTERRUPT_PI_PE_FINISH
+}
 void poll_pe() {
     hand_over();  // what the guest has written reaches the GPU before the guest can wait on it
     hold_for_gpu();
@@ -243,14 +249,11 @@ void poll_pe() {
         // last token, not one each that all read it and call the game's callback again.
         if (e.finish) {
             g_finish_pending = true;
-            if ((g_pe[kPeCtrl] & 2) && !g_finish_raised) g_finish_raised = true, raise_interrupt(19);  // __OS_INTERRUPT_PI_PE_FINISH
         } else {
             g_token = e.token;
-            if (e.interrupt) {
-                g_token_pending = true;
-                if ((g_pe[kPeCtrl] & 1) && !g_token_raised) g_token_raised = true, raise_interrupt(18);  // __OS_INTERRUPT_PI_PE_TOKEN
-            }
+            if (e.interrupt) g_token_pending = true;
         }
+        raise_pending_pe_interrupts();
     }
 }
 uint64_t pe_deadline() {
@@ -314,7 +317,9 @@ void on_bp(Cpu& c, uint32_t reg, uint32_t value) {
         gx::record_copy(regs(), value);
         break;
     case 0x63:                                                      // TMEM preload
-        if (value & 0x7FFF) rt::fatal(reported(c), "GX preloads TMEM (BP 63 = %06X): not handled", value);
+        // (Textures are read from memory, never from TMEM's preloaded regions: the preload is left out, and
+        // a texture drawn from there may look wrong. It stopped the game.)
+        if (static bool said = false; (value & 0x7FFF) && !said) said = true, rt::log("gpu: GX preloads TMEM (BP 63 = %06X): not modelled, left out", value);
         break;
     case 0x65: gx::record_tlut_load(regs(), value); break;          // palette load
     default: break;
@@ -330,7 +335,10 @@ void call_display_list(Cpu& c, uint32_t address, uint32_t size) {
     // caller's pointer) reaches the same memory.
     const uint32_t physical = address & 0x03FFFFE0u;
     size &= ~31u;
-    if (!gx::in_memory(physical, size)) rt::fatal(reported(c), "GX display list at %08X (%u bytes) is outside MEM1", address, size);
+    if (!gx::in_memory(physical, size)) {  // (left out, not the game stopped for it)
+        if (static bool said = false; !said) said = true, rt::log("gpu: a display list at %08X (%u bytes) is outside the memory: left out", address, size);
+        return;
+    }
     ++g_stats.display_lists;
     size_t used = 0;
     g_dl_address = physical;
@@ -799,7 +807,11 @@ void decode(Cpu& c, const uint8_t* data, size_t size, size_t& used, bool in_disp
         }
         case kCall:  // CALL_DL: address, size
             if (left < 9) return stop();
-            if (in_display_list) rt::fatal(reported(c), "GX display list calls another display list");
+            if (in_display_list) {  // (the command processor doesn't nest them: the call is passed over, not the game stopped)
+                if (static bool said = false; !said) said = true, rt::log("gpu: a display list calls another (at %08X): the call is passed over", unsigned(be32(p + 1)));
+                n = 9;
+                break;
+            }
             if (g_dff_recording) {
                 char line[96];
                 g_dl_call_at = g_dff->bytes.size();
@@ -1301,6 +1313,7 @@ void write_reg(Cpu& c, uint32_t a, uint32_t v, unsigned size) {
             if (v & 4) g_token_pending = g_token_raised = false;
             if (v & 8) g_finish_pending = g_finish_raised = false;
             g_pe[i] = static_cast<uint16_t>(v & 3);
+            raise_pending_pe_interrupts();
             return;
         }
         g_pe[i] = static_cast<uint16_t>(v);

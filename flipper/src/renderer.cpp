@@ -1811,9 +1811,8 @@ struct Renderer::Impl {
         if (ticket) si.signalSemaphoreInfoCount = 1, si.pSignalSemaphoreInfos = &signal;
         const held::Wait wait("the main thread", "the driver to take a frame (vkQueueSubmit2)");
         const latency::Timed mark(latency::Part::kSubmit);
-        VkResult r = vkQueueSubmit2(gpu.queue, 1, &si, fence);
-        if (lose_device) [[unlikely]] lose_device = false, r = VK_ERROR_DEVICE_LOST;  // (Renderer::lose_device)
-        check(r, "vkQueueSubmit2");
+        host::queue_submit(gpu, si, fence, [this] { give_back_spares(); });
+        if (lose_device) [[unlikely]] lose_device = false, check(VK_ERROR_DEVICE_LOST, "vkQueueSubmit2");  // (Renderer::lose_device)
     }
 
     VkPipeline make_pipeline(VkShaderModule vs, VkShaderModule fs, VkPipelineLayout layout, bool vertices, VkPrimitiveTopology topology,

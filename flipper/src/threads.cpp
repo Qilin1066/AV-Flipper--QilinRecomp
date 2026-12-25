@@ -102,6 +102,7 @@ struct Thread {
     uint32_t entry = 0;
     bool started = false, go = false;
     bool cancelled = false;  // under g_lock: wake a parked host so it can unwind
+    bool cancel_pending = false;  // cancelled by an interrupt's handler while it ran: it ends when the interrupt is over
     std::condition_variable cv;
     std::vector<uint32_t> mutexes;  // held, for OSExitThread's unlock
     uint64_t ran_ns = 0;            // the time it has had the guest CPU, less idle waits (log_threads)
@@ -227,6 +228,12 @@ void switch_to(Thread* next, bool leaving = false) {
     set_interrupts_enabled(me->enabled);
 }
 
+// A thread an interrupt's handler cancelled while it ran (OSCancelThread) ends as it gets the CPU
+// back with the interrupt over, its exit value left as it was, as the OS's cancel leaves it.
+void end_if_cancelled(Thread* t) {
+    if (t->cancel_pending && !in_interrupt()) throw ThreadExit{rt::peek32(t->guest + kVal)};
+}
+
 // The running thread can't go on (it waits, is suspended, or has exited): run
 // another, or, with none ready, act as the OS's idle loop until an interrupt
 // readies one. Returns when this thread runs again (never if `leaving`).
@@ -238,9 +245,11 @@ void block(Cpu& c, bool leaving = false) {
                 unready(me);
                 me->state = kRunning;
                 store(me);
+                end_if_cancelled(me);
                 return;
             }
             switch_to(next, leaving);
+            if (!leaving) end_if_cancelled(me);
             return;
         }
         if (deliver_interrupts_idle(c)) continue;
@@ -520,7 +529,26 @@ void OSCancelThread(Cpu& c) {
     // One that has ended: nothing, as the OS's switch on the state does. (A detached one left the
     // active list as it ended; unlinking it again would cut the list where its neighbours changed.)
     if (t->state == kMoribund) return;
-    if (t == g_current) throw ThreadExit{rt::peek32(t->guest + kVal)};
+    if (t == g_current) {
+        // (As OSExitThread: the main thread has no host thread of its own to end, and nothing would
+        // catch the exception.)
+        if (t->guest == default_thread()) rt::fatal(&c, "the main thread called OSCancelThread on itself");
+        if (in_interrupt()) {
+            // An interrupt's handler (an alarm's) cancels the thread it interrupted. That thread's stack
+            // is under the handler's: unwound from here, it would take the interrupt's own end with it,
+            // and none would be delivered again. It ends when the interrupt is over, as the OS's
+            // reschedule there leaves it; asleep or suspended in the idle loop, it wakes to end.
+            t->cancel_pending = true;
+            if (t->state != kRunning) {
+                if (t->state == kReady) unready(t);
+                leave_queue(t);
+                t->suspend = 0;
+                make_ready(t);
+            }
+            return;
+        }
+        throw ThreadExit{rt::peek32(t->guest + kVal)};
+    }
     if (t->state == kReady) unready(t);
     leave_queue(t);
     // Unlock and wake without switching until cancellation is fully recorded.
@@ -630,7 +658,12 @@ void OSInitMutex(Cpu& c) {
     const uint32_t m = cached_object_address(c.r[3], kMutexSize);
     std::memset(rt::guest_ptr(m), 0, kMutexSize);
     g_waiters.erase(m);
-    g_owned.erase(m);
+    // One made again while a thread held it is that thread's no more: left on its list, the thread's
+    // end took the mutex from whoever had it by then.
+    if (g_owned.erase(m)) {
+        for (auto& [address, t] : g_threads) std::erase(t->mutexes, m);
+        recompute_priorities();
+    }
 }
 void lock_mutex(Cpu& c, uint32_t m) {
     Thread* me = g_current;
@@ -957,7 +990,9 @@ void run_on_host_thread(void (*fn)(void*), void* arg) {
 }
 
 void preempt(Cpu& c) {
-    if (!g_current || g_scheduler_off > 0) return;
+    if (!g_current) return;
+    end_if_cancelled(g_current);  // (the interrupt's work is over here)
+    if (g_scheduler_off > 0) return;
     if (g_current->state != kRunning) {  // it slept or suspended itself while the scheduler was off
         block(c);
         return;

@@ -84,6 +84,7 @@
 #include "qilin/host/motion.hpp"
 #include "qilin/host/pacing.hpp"
 #include "qilin/host/pad.hpp"
+#include "qilin/host/session_end.hpp"
 #include "qilin/host/wheel_force.hpp"
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_cpuinfo.h>
@@ -175,6 +176,9 @@ void catch_quit_signal(int number) {
     struct sigaction action {};
     action.sa_handler = on_quit_signal;
     sigemptyset(&action.sa_mask);
+    struct sigaction before {};
+    // (nohup's, or a shell's for a program in the background: left ignored)
+    if (sigaction(number, nullptr, &before) == 0 && before.sa_handler == SIG_IGN) return;
     sigaction(number, &action, nullptr);
 }
 #endif
@@ -993,6 +997,8 @@ int main(int argc, char** argv) {
     // The host's other ways of asking the program to end (g_host_quit): from now, the main loop takes them.
 #if defined(_WIN32)
     SetConsoleCtrlHandler(on_console_event, TRUE);
+    // Signing out and shutting down come to a program with windows as a message instead.
+    if (!headless) qilin::host::watch_session_end([] { g_host_quit_soon.store(true), g_host_quit.fetch_add(1); });
 #elif !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
     // With a window SDL makes SIGINT and SIGTERM its quit event, the window's close; without one, here.
     if (headless || offscreen) catch_quit_signal(SIGINT), catch_quit_signal(SIGTERM);
@@ -1388,7 +1394,7 @@ int main(int argc, char** argv) {
             // (Asked again: no more waiting for the game's own time.)
             if (quit_by) quit_by = std::min(*quit_by, std::chrono::steady_clock::now());
             host_quits = asked;
-            if (!quit_by) leave(g_host_quit_soon ? "the console window closed, or the session is ending" : "asked to end (Ctrl+C or a signal)");
+            if (!quit_by) leave(g_host_quit_soon ? "the console window closed, or Windows is signing out or shutting down" : "asked to end (Ctrl+C or a signal)");
         }
         if (quit_by) leave("");  // (gone once the save is)
 #if defined(QILIN_IOS) || defined(QILIN_ANDROID)

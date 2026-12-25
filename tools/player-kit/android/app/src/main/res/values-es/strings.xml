@@ -16,7 +16,8 @@
     <string name="save_log">Guardar el registro de problemas</string>
     <string name="back_up_saves">Hacer copia de las partidas</string>
     <string name="restore_saves">Restaurar las partidas</string>
-    <string name="restore_saves_text">Las partidas y los ajustes del archivo sustituyen a los de este teléfono; las partidas que no están en el archivo se quedan. Haz antes una copia si quieres conservar las de aquí.</string>
+    <string name="restore_saves_text">Las partidas y los ajustes del archivo sustituyen a los de este teléfono; las partidas que no están en el archivo se quedan. Las sustituidas se guardan hasta la próxima restauración y se pueden recuperar aquí.</string>
+    <string name="undo_restore">Deshacer la última</string>
     <string name="choose_file">Elegir el archivo</string>
     <string name="ok">Aceptar</string>
     <string name="state_building">Creando</string>
@@ -74,6 +75,7 @@
     <string name="p_backed_up_2">«Restaurar las partidas» lo lee, también en otro teléfono.</string>
     <string name="p_restored">Partidas restauradas</string>
     <string name="p_restored_text">Las partidas y los ajustes del archivo están de vuelta.</string>
+    <string name="p_undone_text">Las partidas y los ajustes que sustituyó la última restauración están de vuelta.</string>
     <string name="p_could_not_back_up">No se han podido copiar las partidas</string>
     <string name="p_could_not_restore">No se han podido restaurar las partidas</string>
     <string name="p_not_saves">Este no es un archivo de partidas de esta aplicación.</string>

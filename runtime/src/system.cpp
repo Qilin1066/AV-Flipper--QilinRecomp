@@ -2,6 +2,7 @@
 // Runtime code: no std::format (macOS 10.15, see CMakeLists.txt).
 #include "qilin/rt/system.hpp"
 #include "qilin/rt/report.hpp"
+#include "qilin/rt/writes.hpp"
 #include "guest_clock.hpp"
 
 #include <algorithm>
@@ -618,6 +619,7 @@ void report_crash(const char* what) {
     if (!g_log_path.empty()) emit("  this is in the log: %s\n", g_log_path.c_str());
     flush_all();
     run_on_end();
+    settle_writes();  // (a save another thread is writing isn't lost with the program)
 }
 
 void on_fatal(void (*show)(const char* message)) { g_show_fatal.store(show, std::memory_order_release); }
@@ -661,6 +663,7 @@ void fatal(Cpu* c, const char* format, ...) {
     if (!g_log_path.empty()) emit("  this is in the log: %s\n", g_log_path.c_str());
     std::fflush(nullptr);
     run_on_end();
+    settle_writes();
     if (show) show(text);
     else show_stop(text);
     std::_Exit(70);  // EX_SOFTWARE; other guest threads may be parked: no static destructors

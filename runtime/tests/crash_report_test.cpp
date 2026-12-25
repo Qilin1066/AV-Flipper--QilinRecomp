@@ -26,6 +26,7 @@
 #include "qilin/rt/report.hpp"
 #include "qilin/rt/system.hpp"
 #include "qilin/rt/thread.hpp"
+#include "qilin/rt/writes.hpp"
 
 #if !defined(_WIN32)
 #include <unistd.h>
@@ -78,7 +79,7 @@ int deeper(int n) {
 int main(int argc, char** argv) {
     namespace rt = qilin::rt;
     if (argc != 2) {
-        std::fprintf(stderr, "usage: qilin_crash_report_test overflow|fault|together|trap|library|abort|exception|memory|log|held|gone|threads\n");
+        std::fprintf(stderr, "usage: qilin_crash_report_test overflow|fault|saving|together|trap|library|abort|exception|memory|log|held|gone|threads\n");
         return 2;
     }
     if (std::strcmp(argv[1], "log") == 0) {
@@ -130,6 +131,20 @@ int main(int argc, char** argv) {
         std::printf("%s 3000 lines logged in %d ms with stderr's reader %s\n", ms < 2000 ? "ok" : "FAIL", int(ms), gone ? "gone" : "taking nothing");
         std::fflush(stdout);
         std::_Exit(ms < 2000 ? 0 : 1);  // (the console's thread may be waiting in its write)
+    }
+    if (std::strcmp(argv[1], "saving") == 0) {  // writes.hpp: a crash waits for the file another thread writes
+        qilin::rt::install_crash_handler();
+        std::atomic<bool> writing{false};
+        qilin::rt::write_posted();
+        std::thread([&] {
+            const qilin::rt::WriteRunning running;
+            writing = true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            std::fprintf(stderr, "the save is written\n");
+            std::fflush(stderr);
+        }).detach();
+        while (!writing) std::this_thread::yield();
+        std::abort();
     }
     if (std::strcmp(argv[1], "threads") == 0) {  // thread.hpp: the system refusing threads
         std::atomic<int> ran{0};

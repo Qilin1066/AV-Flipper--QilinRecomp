@@ -16,7 +16,8 @@
     <string name="save_log">Enregistrer le journal de dépannage</string>
     <string name="back_up_saves">Sauvegarder les parties</string>
     <string name="restore_saves">Restaurer les parties</string>
-    <string name="restore_saves_text">Les parties et les réglages du fichier remplacent ceux de ce téléphone ; les parties absentes du fichier restent. Sauvegardez d\'abord celles d\'ici pour les garder.</string>
+    <string name="restore_saves_text">Les parties et les réglages du fichier remplacent ceux de ce téléphone ; les parties absentes du fichier restent. Celles remplacées sont gardées jusqu\'à la prochaine restauration et peuvent être remises ici.</string>
+    <string name="undo_restore">Annuler la dernière</string>
     <string name="choose_file">Choisir le fichier</string>
     <string name="ok">OK</string>
     <string name="state_building">Construction</string>
@@ -74,6 +75,7 @@
     <string name="p_backed_up_2">« Restaurer les parties » le lit, aussi sur un autre téléphone.</string>
     <string name="p_restored">Parties restaurées</string>
     <string name="p_restored_text">Les parties et les réglages du fichier sont de retour.</string>
+    <string name="p_undone_text">Les parties et les réglages remplacés par la dernière restauration sont de retour.</string>
     <string name="p_could_not_back_up">Les parties n\'ont pas pu être sauvegardées</string>
     <string name="p_could_not_restore">Les parties n\'ont pas pu être restaurées</string>
     <string name="p_not_saves">Ce n\'est pas un fichier de parties de cette application.</string>

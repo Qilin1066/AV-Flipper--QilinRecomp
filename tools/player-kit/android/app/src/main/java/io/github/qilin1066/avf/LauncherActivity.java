@@ -208,10 +208,14 @@ public final class LauncherActivity extends Activity {
         backup.setOnClickListener(v -> pick(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip")
             .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, "AV-Flipper-saves.zip"), EXPORT_SAVES));
         restore = new Button(this); restore.setText(R.string.restore_saves); restore.setAllCaps(false); view.addView(restore);
-        restore.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(R.string.restore_saves).setMessage(R.string.restore_saves_text)
-            .setPositiveButton(R.string.choose_file, (dialog, which) -> pick(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                .setType("*/*").addCategory(Intent.CATEGORY_OPENABLE), IMPORT_SAVES))
-            .setNegativeButton(android.R.string.cancel, null).show());
+        restore.setOnClickListener(v -> {
+            AlertDialog.Builder ask = new AlertDialog.Builder(this).setTitle(R.string.restore_saves).setMessage(R.string.restore_saves_text)
+                .setPositiveButton(R.string.choose_file, (dialog, which) -> pick(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .setType("*/*").addCategory(Intent.CATEGORY_OPENABLE), IMPORT_SAVES))
+                .setNegativeButton(android.R.string.cancel, null);
+            if (SaveArchive.canUndo(getFilesDir().toPath())) ask.setNeutralButton(R.string.undo_restore, (dialog, which) -> undoRestore());
+            ask.show();
+        });
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.addView(view); setContentView(scroll);
         // From Android 15 the screen reaches under the system's bars: the title was under the clock, and the last
@@ -451,6 +455,20 @@ public final class LauncherActivity extends Activity {
                 }
             } catch (Exception e) {
                 finished(out ? "Could not back up the saves" : "Could not restore the saves", said(e));
+            }
+        }, "saves").start();
+    }
+    private void undoRestore() {
+        if (busy) return;
+        start("Restoring the saves…");
+        Context app = getApplicationContext();
+        new Thread(() -> {
+            try {
+                if (!DeviceBuild.endGameProcess(app)) throw new java.io.IOException("The last game is still closing. Try again in a moment.");
+                SaveArchive.undo(app.getFilesDir().toPath());
+                finished("Saves restored", "The saves and settings the last restore replaced are back.");
+            } catch (Exception e) {
+                finished("Could not restore the saves", said(e));
             }
         }, "saves").start();
     }

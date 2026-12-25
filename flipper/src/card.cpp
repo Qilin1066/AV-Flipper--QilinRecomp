@@ -57,6 +57,7 @@
 #include "qilin/host/paths.hpp"
 #include "qilin/path.hpp"
 #include "qilin/rt/file.hpp"
+#include "qilin/rt/writes.hpp"
 #include "qilin/rt/options.hpp"
 
 namespace avf {
@@ -212,6 +213,8 @@ bool remove_file(const fs::path& file, std::error_code& ec) {
 // `image` becomes the file at `target`: complete, or not at all.
 bool replace_file(const fs::path& target, const std::vector<uint8_t>& image) {
     const held::Wait wait("the game's thread", "a memory card file being written");
+    rt::write_posted();
+    const rt::WriteRunning running;  // (a crash on another thread waits for it)
     fs::path temporary = target;
     temporary += kTempSuffix;
     std::error_code ec;

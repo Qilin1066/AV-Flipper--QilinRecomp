@@ -1,8 +1,8 @@
+#include <SDL3/SDL.h>  // (first: MinGW's intrin.h, which it brings, can't follow the <cpuid.h> of qilin/rt/cpu.hpp)
+
 #include "qilin/host/audio.hpp"
 #include "qilin/host/vulkan.hpp"
 #include "qilin/rt/thread.hpp"
-
-#include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <cmath>

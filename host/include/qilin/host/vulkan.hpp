@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <mutex>
@@ -165,6 +166,12 @@ struct Gpu {
 // where the window stood still for good. A software renderer, which may take that long, is only said.
 // A device lost ends the wait at once, as check does.
 void wait_fences(const Gpu& gpu, uint32_t count, const VkFence* fences, const char* what);
+
+// One submission to gpu.queue, as vkQueueSubmit2. On Windows a submission is where a card another program
+// has filled says so (out of memory): nothing of it has run then, and it may go through once the frames
+// before are done, or in a moment. So those are waited for, `make_room` gives back what it can, and it is
+// tried again for three seconds before the game ends. The caller must be the one thread using the queue.
+void queue_submit(const Gpu& gpu, const VkSubmitInfo2& info, VkFence fence, const std::function<void()>& make_room = {});
 
 // Saving the pipeline cache and its keys: a save that fails is tried again later, but once
 // kTries in a row have failed (a read-only or full folder) not again this session.

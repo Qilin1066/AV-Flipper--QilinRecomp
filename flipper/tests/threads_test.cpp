@@ -223,7 +223,7 @@ constexpr uint32_t kFnHigh = 0x80004000u, kFnLowWaker = 0x80004010u, kFnCounter 
                    kFnLowSender = 0x80004180u, kFnMutexTaker = 0x80004190u, kFnHolder = 0x800041A0u, kFnWanter = 0x800041B0u,
                    kFnMiddle = 0x800041C0u, kFnChain = 0x800041D0u, kFnChainWaiter = 0x800041E0u, kFnOwner = 0x800041F0u,
                    kFnPeriodic = 0x80004200u, kFnSemaphoreWaiter = 0x80004210u, kFnSleeper = 0x80004220u,
-                   kFnFullSender = 0x80004230u;
+                   kFnFullSender = 0x80004230u, kFnCancelInterrupted = 0x80004240u, kFnCancelledByAlarm = 0x80004250u;
 
 // A lifted loop as qilin lift emits it: each time round its back edge tests
 // the poll flag and, when it's set, calls the poll hook (a safe point).
@@ -383,6 +383,19 @@ void fn_full_sender(Cpu& c) {  // sends to a queue that is full
     os(c, kSendMessage, kQueue, 5, 1);
     note("sent");
 }
+void fn_cancel_interrupted(Cpu& c) {  // an alarm handler that cancels the thread it interrupted (its context)
+    note("alarm-cancels");
+    os(c, kCancelThread, c.r[4]);
+    note("handler-done");
+}
+void fn_cancelled_by_alarm(Cpu& c) {  // loops until an alarm's handler cancels it
+    note("looping");
+    os(c, kCreateAlarm, kAlarm2);
+    c.r[3] = kAlarm2, c.r[5] = 0, c.r[6] = static_cast<uint32_t>(avf::kTimerHz / 500), c.r[7] = kFnCancelInterrupted;
+    rt::call(c, kSetAlarm);
+    lifted_loop(c, 5000);
+    note("FAIL a thread cancelled by an interrupt ran on");
+}
 int g_dvd_inits = 0;
 void fn_dvd_init(Cpu&) { ++g_dvd_inits; }
 
@@ -429,6 +442,8 @@ const rt::FunctionEntry kFunctions[] = {  // sorted at start-up
     {kFnSemaphoreWaiter, fn_semaphore_waiter},
     {kFnSleeper, fn_sleeper},
     {kFnFullSender, fn_full_sender},
+    {kFnCancelInterrupted, fn_cancel_interrupted},
+    {kFnCancelledByAlarm, fn_cancelled_by_alarm},
     {kDVDInit, fn_dvd_init},  // OSInit calls these four: other libraries', or lifted
     {kInitAudioSystem, fn_nothing},
     {kEXIInit, fn_nothing},
@@ -903,6 +918,34 @@ void test_mutex(Cpu& c) {
     expect("a thread that ends lets go of its mutexes", {"owner", "held", "owner 0", "owner", "value 5 owner 0 terminated 1"});
 }
 
+// A mutex made again while a thread holds it: that thread's end leaves the new holder its mutex.
+void test_mutex_made_again(Cpu& c) {
+    os(c, kInitMutex, kMutex);
+    create(c, kThreadA, kFnOwner, 0, kStackA, 8);
+    os(c, kResumeThread, kThreadA);  // takes it, and stays
+    os(c, kInitMutex, kMutex);
+    os(c, kLockMutex, kMutex);
+    os(c, kCancelThread, kThreadA);
+    note(rt::peek32(kMutex + 8) == os(c, kGetCurrentThread) ? "main's" : "taken away");
+    os(c, kUnlockMutex, kMutex);
+    expect("a mutex made again isn't the old holder's", {"owner", "main's"});
+}
+
+// An alarm's handler cancels the thread it interrupted: the thread ends once the interrupt is over
+// (its exit value untouched), and interrupts go on being delivered after it.
+void test_cancel_from_interrupt(Cpu& c) {
+    create(c, kThreadA, kFnCancelledByAlarm, 0, kStackA, 8);
+    os(c, kResumeThread, kThreadA);  // above main: it runs at once, until the alarm's handler cancels it
+    const uint32_t value = join(c, kThreadA);
+    note(value == 0xFFFFFFFFu ? "joined -1" : "joined " + std::to_string(value));
+    os(c, kCreateAlarm, kAlarm);
+    c.r[3] = kAlarm, c.r[5] = 0, c.r[6] = static_cast<uint32_t>(avf::kTimerHz / 1000), c.r[7] = kFnWhichAlarm;
+    rt::call(c, kSetAlarm);
+    lifted_loop_until(c, "alarm A");
+    expect("a thread cancelled by an interrupt's handler ends when the interrupt is over; interrupts go on",
+           {"looping", "alarm-cancels", "handler-done", "joined -1", "alarm A"});
+}
+
 // Priorities lent through a chain of mutexes, and taken back as the waiters go; the owner's own
 // priority changed meanwhile.
 void test_lent_priority(Cpu& c) {
@@ -1254,6 +1297,8 @@ int main(int argc, char** argv) {
     test_message_queue(c);
     test_queues_made_again(c);
     test_mutex(c);
+    test_mutex_made_again(c);
+    test_cancel_from_interrupt(c);
     test_lent_priority(c);
     test_semaphore(c);
     test_other_alarms(c);

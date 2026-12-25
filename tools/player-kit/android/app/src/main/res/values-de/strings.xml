@@ -16,7 +16,8 @@
     <string name="save_log">Fehlerprotokoll speichern</string>
     <string name="back_up_saves">Spielstände sichern</string>
     <string name="restore_saves">Spielstände zurückholen</string>
-    <string name="restore_saves_text">Die Spielstände und Einstellungen in der Datei ersetzen die auf diesem Telefon; Spielstände, die nicht in der Datei sind, bleiben. Vorher sichern, wenn die hiesigen erhalten bleiben sollen.</string>
+    <string name="restore_saves_text">Die Spielstände und Einstellungen in der Datei ersetzen die auf diesem Telefon; Spielstände, die nicht in der Datei sind, bleiben. Die ersetzten bleiben bis zum nächsten Zurückholen erhalten und lassen sich hier wiederherstellen.</string>
+    <string name="undo_restore">Letztes Mal rückgängig</string>
     <string name="choose_file">Datei auswählen</string>
     <string name="ok">OK</string>
     <string name="state_building">Wird erstellt</string>
@@ -74,6 +75,7 @@
     <string name="p_backed_up_2">„Spielstände zurückholen“ liest sie, auch auf einem anderen Telefon.</string>
     <string name="p_restored">Spielstände zurückgeholt</string>
     <string name="p_restored_text">Die Spielstände und Einstellungen aus der Datei sind wieder da.</string>
+    <string name="p_undone_text">Die Spielstände und Einstellungen, die beim letzten Zurückholen ersetzt wurden, sind wieder da.</string>
     <string name="p_could_not_back_up">Die Spielstände konnten nicht gesichert werden</string>
     <string name="p_could_not_restore">Die Spielstände konnten nicht zurückgeholt werden</string>
     <string name="p_not_saves">Das ist keine Datei mit Spielständen dieser App.</string>

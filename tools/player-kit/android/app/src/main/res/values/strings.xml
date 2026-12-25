@@ -19,7 +19,8 @@
     <string name="save_log">Save troubleshooting log</string>
     <string name="back_up_saves">Back up saves</string>
     <string name="restore_saves">Restore saves</string>
-    <string name="restore_saves_text">The saves and settings in the file replace those on this phone; saves that aren\'t in the file stay. Back up first if you want to keep the ones here.</string>
+    <string name="restore_saves_text">The saves and settings in the file replace those on this phone; saves that aren\'t in the file stay. Those replaced are kept until the next restore, and can be put back here.</string>
+    <string name="undo_restore">Undo the last one</string>
     <string name="choose_file">Choose the file</string>
     <string name="ok">OK</string>
     <string name="state_building">Building</string>
@@ -78,6 +79,7 @@
     <string name="p_backed_up_2">Restore saves reads it, also on another phone.</string>
     <string name="p_restored">Saves restored</string>
     <string name="p_restored_text">The saves and settings in the file are back.</string>
+    <string name="p_undone_text">The saves and settings the last restore replaced are back.</string>
     <string name="p_could_not_back_up">Could not back up the saves</string>
     <string name="p_could_not_restore">Could not restore the saves</string>
     <string name="p_not_saves">This isn\'t a saves file of this app.</string>
@@ -236,6 +238,7 @@
         <item>@string/p_backed_up_2</item>
         <item>@string/p_restored</item>
         <item>@string/p_restored_text</item>
+        <item>@string/p_undone_text</item>
         <item>@string/p_could_not_back_up</item>
         <item>@string/p_could_not_restore</item>
         <item>@string/p_not_saves</item>

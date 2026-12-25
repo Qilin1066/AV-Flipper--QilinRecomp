@@ -317,6 +317,54 @@ int main() {
         check(!fs::exists(stale) && fs::exists(recent / "save") && fs::exists(other / "save") && read(file) == "the save",
               "an old staging folder is removed; a recent one, another folder and the save stay");
     }
+    {
+        // A start cut short in the middle of a restore, at each place it can be: what is done isn't
+        // done again over a save played since, and what isn't is finished.
+        const auto put = [](const fs::path& path, const std::string& text) { std::ofstream(path, std::ios::binary) << text; };
+        for (const char* place : {"renamed", "staged", "played on", "unprepared", "stage gone"}) {
+            const std::string where = place;
+            const fs::path root = folder / ("interrupted " + where), file = root / "card-a" / "GMBE8P-save.gci";
+            const fs::path applying = root / "restore-save.applying.txt";
+            fs::path stage = file;
+            stage += ".stage0";
+            fs::create_directories(file.parent_path());
+            put(file, "older");
+            check(avf::backup_save(root, file, error), "a copy to restore");
+            const fs::path backup = avf::save_backups(root)[0].file;
+            const std::string line = backup.lexically_relative(root / "save-backups").generic_string();
+            put(file, "the present save");
+            const std::string before = std::to_string(fs::file_size(file)) + "/" +
+                                       std::to_string(static_cast<long long>(fs::last_write_time(file).time_since_epoch().count()));
+            if (where == "unprepared") {
+                put(applying, line + "\n");
+            } else {
+                put(applying, line + "\nstage 0 " + before + "\n");
+                if (where != "stage gone") fs::create_directories(stage);
+                if (where == "staged" || where == "played on") put(stage / "save", "older");
+                if (where == "played on" || where == "renamed") put(file, "played since then");
+                if (where != "stage gone") fs::last_write_time(stage, fs::file_time_type::clock::now() - std::chrono::hours(1));
+            }
+            const std::string now = read(file);
+            const bool finished = where == "renamed" || where == "staged";
+            check(avf::apply_save_restore(root, error) == finished, ("a restore cut short is told right: " + where + " " + error).c_str());
+            check(read(file) == (where == "staged" ? "older" : now), "and the save is the right one");
+            check(!fs::exists(applying) && !fs::exists(stage), "nothing of it is left to be done again");
+            put(file, "played on further");
+            check(avf::apply_save_restore(root, error) && read(file) == "played on further", "the start after it leaves the save alone");
+        }
+    }
+    {
+        // A request left over by a start that couldn't remove it gives way to the next choice.
+        const fs::path root = folder / "next choice", file = root / "card-a" / "GMBE8P-save.gci";
+        fs::create_directories(file.parent_path());
+        std::ofstream(file, std::ios::binary) << "one";
+        check(avf::backup_save(root, file, error), "a copy to restore");
+        std::ofstream(root / "restore-save.applying.txt", std::ios::binary) << "left over";
+        std::ofstream(file, std::ios::binary) << "two";
+        check(avf::request_save_restore(root, avf::save_backups(root)[0].file, error) && !fs::exists(root / "restore-save.applying.txt") &&
+                  avf::apply_save_restore(root, error) && read(file) == "one",
+              "a new choice replaces what a start left over");
+    }
     fs::remove_all(folder);
     return failures ? 1 : 0;
 }
