@@ -14,7 +14,7 @@ public final class TouchLayoutTest {
         return found;
     }
     public static void main(String[] args) {
-        TouchLayout l=new TouchLayout(1920,1080,3,40,0,0,24);
+        TouchLayout l=new TouchLayout(1920,1080,3,40,0,0,24,1);
         l.mode(true,false);
         TouchLayout.Button a=button(l,TouchLayout.A), b=button(l,TouchLayout.B), x=button(l,TouchLayout.X), y=button(l,TouchLayout.Y);
         TouchLayout.Button z=button(l,TouchLayout.Z), lt=button(l,TouchLayout.L), rt=button(l,TouchLayout.R), start=button(l,TouchLayout.START);
@@ -58,7 +58,7 @@ public final class TouchLayoutTest {
 
         for (int[] size : new int[][] {{1280,720,2},{1920,1080,3},{2560,1600,2},{800,480,1},{2400,1080,3}}) {
             float left=32, top=16, right=24, bottom=16;
-            l=new TouchLayout(size[0],size[1],size[2],left,top,right,bottom);
+            l=new TouchLayout(size[0],size[1],size[2],left,top,right,bottom,1);
             for (TouchLayout.Button o : l.buttons) {
                 check(o.x-o.radius >= left && o.x+o.radius <= size[0]-right && o.y-o.radius >= top && o.y+o.radius <= size[1]-bottom,
                       "buttons stay in the safe area");
@@ -72,6 +72,12 @@ public final class TouchLayoutTest {
             l.down(1,l.stick.x,l.stick.y); l.move(1,l.stick.x+l.stick.radius,l.stick.y-l.stick.radius);
             check(l.stickX > 0 && l.stickY > 0 && Math.hypot(l.stickX,l.stickY) <= 101, "a diagonal keeps the stick's circular range");
         }
+        // The player's own size: smaller and larger, and never larger than the screen holds.
+        float usual=new TouchLayout(2560,1440,2,0,0,0,0,1).scale;
+        check(new TouchLayout(2560,1440,2,0,0,0,0,.5f).scale == usual*.5f, "half the size");
+        check(new TouchLayout(2560,1440,2,0,0,0,0,1.25f).scale == usual*1.25f, "a quarter larger");
+        check(new TouchLayout(800,480,1,0,0,0,0,1.5f).scale <= 1, "no larger than the screen holds");
+        check(!new TouchLayout(800,480,1,0,0,0,0,1).holding(), "no finger, nothing held");
         System.out.println("Touch layout: " + checks + " checks passed");
     }
 }

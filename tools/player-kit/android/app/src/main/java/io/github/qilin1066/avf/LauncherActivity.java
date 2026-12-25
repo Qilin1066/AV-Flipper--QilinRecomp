@@ -124,6 +124,25 @@ public final class LauncherActivity extends Activity {
     }
     // The game's reset (or a save restore) ends the game's process after writing this file
     // (flipper/src/restart.cpp): the launcher opens the game again when it is in front again.
+    // Touch controls are on by default where there is a touchscreen: on a TV box they only covered the picture.
+    private static boolean touchDefault(Context c) { return c.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN); }
+    // A slider for a percentage of the touch controls' looks (100: as they come), with its value in words.
+    private void percent(LinearLayout view, android.content.SharedPreferences preferences, String key, int words, int least, int most) {
+        TextView said = new TextView(this); view.addView(said);
+        android.widget.SeekBar bar = new android.widget.SeekBar(this); view.addView(bar);
+        int now = Math.max(least, Math.min(most, preferences.getInt(key, 100)));
+        said.setText(getString(words, now));
+        bar.setContentDescription(getString(words, now));
+        bar.setMax((most - least) / 5); bar.setProgress((now - least) / 5);
+        bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar b, int step, boolean byPlayer) {
+                said.setText(getString(words, least + step * 5)); b.setContentDescription(said.getText());
+                if (byPlayer) preferences.edit().putInt(key, least + step * 5).apply();
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar b) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar b) {}
+        });
+    }
     static File restartMarker(Context c) { return new File(c.getFilesDir(), "restart-game"); }
     // Each game's own copy of its disc image (whatever its format: it is read by its contents).
     private static File discs(Context c) {
@@ -192,8 +211,10 @@ public final class LauncherActivity extends Activity {
         }
         android.content.SharedPreferences preferences = getSharedPreferences("controls", MODE_PRIVATE);
         CheckBox touch = new CheckBox(this); touch.setText(R.string.use_touch);
-        touch.setChecked(preferences.getBoolean("touch", true)); view.addView(touch);
+        touch.setChecked(preferences.getBoolean("touch", touchDefault(this))); view.addView(touch);
         touch.setOnCheckedChangeListener((button, checked) -> preferences.edit().putBoolean("touch", checked).apply());
+        percent(view, preferences, "touchSize", R.string.touch_size, 50, 150);
+        percent(view, preferences, "touchOpacity", R.string.touch_opacity, 20, 100);
         Button help = new Button(this); help.setText(R.string.help); help.setAllCaps(false); view.addView(help);
         help.setOnClickListener(v -> message(getString(R.string.help_title),
             getString(DeviceBuild.installed(this) ? R.string.help_builder : R.string.help_personal) + "\n\n" + getString(R.string.help_controls)));
@@ -395,8 +416,13 @@ public final class LauncherActivity extends Activity {
                 finished(start ? null : "Could not start the game", "The last game is still closing. Try again in a moment.");
                 // (Left meanwhile: nothing is opened over what the player went to.)
                 if (start && current != null && !current.isFinishing())
+                {
+                    android.content.SharedPreferences controls = current.getSharedPreferences("controls", MODE_PRIVATE);
                     current.startActivity(new Intent(current, GameActivity.class).putExtra(GameActivity.GAME, game)
-                        .putExtra(GameActivity.TOUCH, current.getSharedPreferences("controls", MODE_PRIVATE).getBoolean("touch", true)));
+                        .putExtra(GameActivity.TOUCH, controls.getBoolean("touch", touchDefault(current)))
+                        .putExtra(GameActivity.TOUCH_SIZE, controls.getInt("touchSize", 100))
+                        .putExtra(GameActivity.TOUCH_OPACITY, controls.getInt("touchOpacity", 100)));
+                }
             });
         }, "game-start").start();
     }
