@@ -257,6 +257,7 @@
         <item>@string/p_could_not_restore</item>
         <item>@string/p_not_saves</item>
         <item>@string/p_no_saves</item>
+        <item>@string/p_folder_in_place</item>
         <item>@string/p_copy_cancelled</item>
         <item>@string/p_copy_short</item>
         <item>@string/p_copy_grew</item>
