@@ -1,6 +1,7 @@
 // Flush a complete write to the backing file before replacing the previous copy.
 #pragma once
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstdint>
 #include <filesystem>
@@ -31,9 +32,10 @@ inline FILE* open_file(const std::filesystem::path& path, const char* mode) {
 #endif
 }
 // open_file, for a file of the player's (a save, the settings): on Windows, one another program holds for
-// a moment without sharing it (a virus scanner, a sync client, a backup) is tried again for up to a
-// second, as rename_file does. Taken at once for one that can't be read, a save was missing from its card.
-FILE* open_file_waiting(const std::filesystem::path& path, const char* mode);
+// a moment without sharing it (a virus scanner, a sync client, a backup) is tried again for `limit`
+// at most, as rename_file does. Taken at once for one that can't be read, a save was missing from its card.
+FILE* open_file_waiting(const std::filesystem::path& path, const char* mode,
+                        std::chrono::milliseconds limit = std::chrono::milliseconds{1000});
 inline bool seek_file(FILE* file, int64_t offset, int whence) {
 #if defined(_WIN32)
     return _fseeki64(file, offset, whence) == 0;

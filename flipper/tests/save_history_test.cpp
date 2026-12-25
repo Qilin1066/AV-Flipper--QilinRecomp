@@ -69,7 +69,10 @@ int main() {
     fs::path occupied_file = save;
     occupied_file += ".stage1";
     std::ofstream(occupied_file, std::ios::binary) << "also there";
+    fs::last_write_time(selected, fs::file_time_type::clock::now() - std::chrono::hours(48));
     check(avf::apply_save_restore(folder, error) && read(save) == selected_data, "restore applied before next boot");
+    check(fs::file_time_type::clock::now() - fs::last_write_time(save) < std::chrono::hours(1),
+          "a restored save is the one written last (of two copies on a card, the game uses that)");
     fs::path owned_stage = save;
     owned_stage += ".stage2";
     check(read(neighboring_save) == "another save" && read(occupied_stage / "save") == "already there" &&

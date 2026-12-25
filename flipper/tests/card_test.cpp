@@ -28,6 +28,7 @@
 
 #include "boot.hpp"
 #include "card.hpp"
+#include "held_card_cases.hpp"
 #include "later.hpp"
 #include "save_history.hpp"
 #include "device_harness.hpp"
@@ -821,6 +822,32 @@ int main() {
     check(call("CARDOpen", 0, name, info) == 0, "slot A still under the game's own");
     call("CARDSetDiskID", 1, 0);
     check(static_cast<uint32_t>(call("CARDGetDiskID", 1)) == disc_id && call("CARDOpen", 1, name, info2) == -4, "and a null code is the disc's again");
+
+    // ---- a save another program holds, and the "~2" copy earlier versions made of one (held_card_cases.hpp)
+    {
+        constexpr uint32_t held_info = 0x80100180;
+        set(name2, "Held.sav");
+        held_cases::Card card;
+        card.folder = folder / "card-a";
+        card.game = "GFZJ8P";
+        card.unmount = [&] { call("CARDUnmount", 0); };
+        card.mount = [&] { return static_cast<int>(call("CARDMount", 0, buffer2, 0)); };
+        card.open = [&] { return static_cast<int>(call("CARDOpen", 0, name2, held_info)); };
+        card.create = [&] { return static_cast<int>(call("CARDCreate", 0, name2, 0x2000, held_info)); };
+        card.first_byte = [&] { return call("CARDRead", held_info, buffer, 0x200, 0) == 0 ? static_cast<int>(*rt::guest_ptr(buffer)) : -1; };
+        card.said = avf::take_card_problem;
+        card.import = [&](const fs::path& file, std::string& why) {
+            std::string said;
+            return avf::card_import(0, file, false, said, why);
+        };
+        card.listed = [&](const std::string& file) -> std::string {
+            using Copy = avf::CardSave::Copy;
+            for (const auto& s : avf::card_saves(0))
+                if (s.file.filename() == file) return s.copy == Copy::only ? "only" : s.copy == Copy::used ? "used" : "left out";
+            return "";
+        };
+        held_cases::run(card, [](bool ok, const char* what) { check(ok, what); });
+    }
 
     fs::remove_all(folder);
     std::printf("%s\n", failures ? "FAILED" : "all passed");

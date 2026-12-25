@@ -35,6 +35,7 @@
 #include <thread>
 #include <vector>
 
+#include "qilin/host/audio_band_limit.hpp"
 #include "qilin/host/audio_cushion.hpp"
 #include "qilin/host/wasapi.hpp"
 
@@ -452,6 +453,8 @@ public:
     // SDL removed device `which` (its event watch, any thread): if the stream plays on it, keep_playing opens the
     // system's default (Toy Commander's).
     void device_removed(uint32_t which);
+    // Tests: the SDL device the stream plays on (0: none).
+    uint32_t stream_device_for_test() const { return stream_device_.load(std::memory_order_acquire); }
     // Tests: the queue's limits set for a device that takes `period_ms` at a time, as after SDL moved
     // the stream to another device (keep_playing reads the device's own period again).
     void set_device_period_for_test(double period_ms);
@@ -544,6 +547,9 @@ private:
     // SDL stream lock protects the queue, format and resampler state, including callbacks.
     float gain_ = 1.0f;
     AudioQueue queue_{0, 0};
+    // What a low-rate device can't play, taken out last (feed; under the stream's lock), and that device's rate.
+    AudioBandLimit band_limit_;
+    unsigned device_rate_ = 0;
     AudioGain gain_ramp_;  // gain_ on the samples (feed)
     // The fade at a pause and before a playing device is closed (feed; 0 while paused), and whether
     // feed has brought it to silence (fade_out waits for that, then a period for it to be heard).

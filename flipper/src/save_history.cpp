@@ -488,6 +488,9 @@ bool apply_request(const fs::path& folder, const fs::path& request, bool resumin
         stage.directory = reserve_restore_stage(target, prepared.stage, error);
         if (stage.directory.empty()) return false;
         if (!copy_flushed(backup, stage.directory / "save", error)) return false;
+        // The copy has the backup's time: beside another copy of the save (<name>~2.gci) the card uses the one
+        // written last, which the one just restored is.
+        fs::last_write_time(stage.directory / "save", fs::file_time_type::clock::now(), ec);
         const std::u8string line = relative.generic_u8string();
         const std::string record =
             std::string(line.begin(), line.end()) + "\nstage " + prepared.stage + " " + save_state(target) + "\n";
