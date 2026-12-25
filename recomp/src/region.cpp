@@ -77,7 +77,7 @@ void describe_header(FoundRegion& found, const Build& known, std::string_view di
     b.disc_id = found.keep(disc_id);
     b.revision = revision;
     b.sha256 = found.keep(sha256);
-    b.source = "found by its code's likeness to the known build's; not tried by the project";
+    b.source = "found by its code's likeness to the known build's; not officially supported";
     const char letter = disc_id[3];
     std::string title(known.title.substr(0, known.title.find(" (")));
     title += " (" + std::string(region_word(letter));

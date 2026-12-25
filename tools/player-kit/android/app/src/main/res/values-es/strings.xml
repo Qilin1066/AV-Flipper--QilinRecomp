@@ -15,7 +15,7 @@
     <string name="remove">Quitar</string>
     <string name="help">Ayuda: controles y preparación</string>
     <string name="help_title">Controles y preparación</string>
-    <string name="help_builder">Imágenes de disco (ISO, GCM, CISO, GCZ, RVZ o WIA, también en un ZIP o 7z): Super Monkey Ball (EE. UU., GMBE8P), Super Monkey Ball 2 (EE. UU., GM2E8P), F-Zero GX (EE. UU., GFZE01) y F-Zero AX (Japón, GFZJ8P). La aplicación copia la imagen elegida, así que necesita ese espacio libre y alrededor de 1 GB más para crear el juego, y la conserva para su juego junto con el juego creado, los ajustes y las partidas. Luego toca \"Crear\" en el juego. La creación sigue mientras usas otra aplicación o con la pantalla apagada, y una notificación avisa cuando termina; si se detiene a medias, continúa desde ahí.\n\nLos juegos están en desarrollo: funcionan en pruebas en Windows y aún no se ha probado ningún teléfono real.</string>
+    <string name="help_builder">Imágenes de disco (ISO, GCM, CISO, GCZ, RVZ o WIA, también en un ZIP o 7z): Super Monkey Ball (EE. UU., GMBE8P), Super Monkey Ball 2 (EE. UU., GM2E8P), F-Zero GX (EE. UU., GFZE01) y F-Zero AX (Japón, GFZJ8P). La aplicación copia la imagen elegida, así que necesita ese espacio libre y alrededor de 1 GB más para crear el juego, y la conserva para su juego junto con el juego creado, los ajustes y las partidas. Luego toca \"Crear\" en el juego. La creación sigue mientras usas otra aplicación o con la pantalla apagada, y una notificación avisa cuando termina; si se detiene a medias, continúa desde ahí.\n\nLos juegos están en desarrollo y la versión para Android es experimental.</string>
     <string name="help_personal">Imagen del juego: elige la imagen de disco con la que se creó esta aplicación (ISO, GCM, CISO, GCZ, RVZ o WIA, también en un ZIP o 7z).</string>
     <string name="help_controls">Controles táctiles: el stick está abajo a la izquierda. A, B, X e Y están abajo a la derecha como en un mando de GameCube, con Z encima; L y R están a los lados y Start arriba. Arrastra en cualquier otro punto de la mitad derecha para mover el stick C. En F-Zero AX, Z mete una moneda, Start empieza, R acelera, L frena, A da turbo e Y mete o saca la tarjeta de licencia.\n\nEn el juego, toca \"Ajustes\" para abrir el menú de ajustes.\n\nLos controles táctiles desaparecen mientras se usa un mando y vuelven al tocar la pantalla. \"Ajustes\" sigue disponible en ambos casos.\n\nAtrás de Android abre y cierra el menú de ajustes (ahí está \"Salir del juego\"). El reset del juego y recuperar una partida cierran el juego un momento y lo vuelven a abrir. Aún faltan pruebas en dispositivos.</string>
     <string name="save_log">Guardar el registro de problemas</string>
@@ -159,10 +159,10 @@
     <string name="p_i_folder">Este disco extraído no se puede leer: %1$s.</string>
     <string name="p_i_dol">El main.dol de este disco no se puede leer: %1$s.</string>
     <string name="p_i_header_says">La cabecera del disco indica %1$s revisión %2$s, pero main.dol pertenece a %3$s.</string>
-    <string name="p_i_region">Es %1$s para %2$s (%3$s revisión %4$s), una edición que el proyecto no ha probado.</string>
+    <string name="p_i_region">Es %1$s para %2$s (%3$s revisión %4$s), una edición sin compatibilidad oficial.</string>
     <string name="p_i_likeness">Se construye por su parecido con %1$s: puede detenerse, diciendo qué falta, y el juego puede mostrar errores.</string>
     <string name="p_i_sha">El SHA-256 de su main.dol es %1$s.</string>
-    <string name="p_i_untried">Una edición no probada</string>
+    <string name="p_i_untried">Una edición experimental</string>
     <string name="p_i_exact">Es %1$s.</string>
     <string name="p_r_na">Norteamérica</string>
     <string name="p_r_eu_au">Europa y Australia</string>

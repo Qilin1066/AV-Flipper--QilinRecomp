@@ -96,7 +96,7 @@ final class DeviceRecipe {
     }
 
     // What `qilin identify` says of a disc asked whether it is this game: null if it is, else why not.
-    // `untried` is given what to tell the player of a release the project hasn't tried.
+    // `untried` is given what to tell the player of a release that isn't officially supported.
     private static String refusal(Context context, String game, Path work, File disc, java.util.concurrent.atomic.AtomicBoolean cancel,
                                   java.util.function.Consumer<String> untried) throws IOException, InterruptedException {
         Map<String, String> description = description(context, game);

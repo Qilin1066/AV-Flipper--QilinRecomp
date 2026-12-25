@@ -963,7 +963,7 @@ int main(int argc, char** argv) {
             if (const qilin::Build* b = again ? nullptr : qilin::added_region(report, problem)) {
                 using Then = qilin::Unfound::Then;
                 const auto lacks = [&](Then then) { return std::any_of(b->unfound.begin(), b->unfound.end(), [&](const qilin::Unfound& u) { return u.then == then; }); };
-                untried = "This release hasn't been tried by the project: the game may show errors, or stop.";
+                untried = "This release isn't officially supported: the game may show errors, or stop.";
                 if (lacks(Then::before_save)) untried += "\nParts of the memory card's code weren't found in it: the game can't save, and stops if it tries.";
                 if (lacks(Then::stops)) untried += "\nSome of its library code wasn't found: the game stops if it needs that. The log names what is missing.";
                 menu->notify(untried, 20'000);
@@ -1160,13 +1160,18 @@ int main(int argc, char** argv) {
         if (display && avf::remember_window(*display, settings)) window_moved = true;
     };
     const auto leave = [&](const char* why) {
-        if (!quit_by && avf::card_saving(kCardQuietNs)) {
+        // An app swiped away while it is in the background (Android) is given some five seconds, as a session that ends.
+        // Its game is parked there by then, and runs no more: what it had under way is made whole at once.
+        const bool put_away = display && display->in_background(), still = put_away && avf::game_parked();
+        const bool soon = g_host_quit_soon || put_away;
+        if (still) (void)avf::card_finish_now();
+        if (!still && !quit_by && avf::card_saving(kCardQuietNs)) {
             rt::log("%s while the game is saving: it finishes first", why);
-            quit_by = std::chrono::steady_clock::now() + std::chrono::seconds(g_host_quit_soon ? 3 : 5);
+            quit_by = std::chrono::steady_clock::now() + std::chrono::seconds(soon ? 3 : 5);
             if (menu && menu->is_open()) menu->close_now();
             return;
         }
-        if (quit_by && avf::card_saving(kCardQuietNs)) {
+        if (!still && quit_by && avf::card_saving(kCardQuietNs)) {
             const auto now = std::chrono::steady_clock::now();
             if (now < *quit_by) {
                 if (menu && menu->is_open()) menu->close_now();  // (opened again meanwhile: the save would stand still)
@@ -1175,7 +1180,7 @@ int main(int argc, char** argv) {
             // A change to the card still under way (a large save) is made whole with the game parked, as a
             // restart from the menu does it: left so, it was dropped.
             avf::request_background_pause(true);
-            if (!avf::game_parked() && now < *quit_by + std::chrono::milliseconds(g_host_quit_soon ? 700 : 2000)) return;
+            if (!avf::game_parked() && now < *quit_by + std::chrono::milliseconds(soon ? 700 : 2000)) return;
             const unsigned made = avf::game_parked() ? avf::card_finish_now() : 0;
             rt::log("the save didn't finish in time: leaving anyway (%u memory card change%s under way made first)", made, made == 1 ? "" : "s");
         } else if (quit_by) {
@@ -1199,6 +1204,16 @@ int main(int argc, char** argv) {
         std::fflush(nullptr);
         std::_Exit(0);  // guest threads are parked on host threads: no static destructors
     };
+    // Put away, the app may be ended without another word (iPadOS, Android): the menu's changes and the log's last lines
+    // are written before the system hears that it is ready for it, and iPadOS is asked for the time a save under way needs.
+    const auto put_away_step = [&] {
+#if defined(QILIN_IOS)
+        qilin::host::ios::background_time(true);
+#endif
+        if (menu && menu->is_open()) menu->save_now();
+        rt::flush_log();
+    };
+    if (display) display->set_background_step(put_away_step);
     const uint64_t input_lead_ns = [] {
         return uint64_t(std::max(0, rt::env_integer<int>("AVF_INPUT_LEAD_US").value_or(2000))) * 1000;
     }();
@@ -1273,6 +1288,7 @@ int main(int argc, char** argv) {
         rt::on_fatal(nullptr);
 #endif
         if (windowed) display->set_live_resize(live_step);
+        display->set_background_step(put_away_step);
         lost_while_held = nullptr;
         look_up_controls();
         xfb_frame.clear();
@@ -1410,13 +1426,7 @@ int main(int argc, char** argv) {
         // The settings menu, if open, keeps its own pause.
         if (display) {
             const avf::Background::Act act = background.look({display->in_background(), avf::card_saving(kCardQuietNs), avf::game_parked(), SDL_GetTicks()});
-            if (act.enter) {
-#if defined(QILIN_IOS)
-                qilin::host::ios::background_time(true);
-#endif
-                // The menu's changes saved now: the system may end an app in the background without
-                // a word, and they were saved only as the menu closed.
-                if (menu && menu->is_open()) menu->save_now();
+            if (act.enter) {  // (the menu's changes are saved already: put_away_step)
                 if (audio) audio->set_paused(true);
                 display->rumble_off();
                 display->wheel_force_off();
@@ -1435,9 +1445,12 @@ int main(int argc, char** argv) {
             if (act.finish) {
                 if (const unsigned made = avf::card_finish_now()) rt::log("in the background: %u memory card change%s under way made", made, made == 1 ? "" : "s");
                 if (arcade && !avf::triforce::save_now()) rt::log("in the background: the cabinet's memories or card couldn't all be saved");
+                if (avf::Renderer* r = pipelines_of) r->save_now();  // (what was compiled since the last save)
+                rt::flush_log();
             }
 #if defined(QILIN_IOS)
-            if (act.over || act.back) qilin::host::ios::background_time(false);
+            // (Also with the app gone and back within one poll, which nothing here saw.)
+            if (act.over || !display->in_background()) qilin::host::ios::background_time(false);
 #endif
             if (act.back) {
                 avf::request_background_pause(false);

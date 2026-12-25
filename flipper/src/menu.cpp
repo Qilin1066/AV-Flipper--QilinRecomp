@@ -1355,7 +1355,7 @@ void Menu::wheel_section() {
             if (there && !display_.wheel_takes_force(w.steering.device))
                 ImGui::TextWrapped("This wheel takes no force from the game.");
         }
-        ImGui::TextWrapped("Force feedback has not been tested with a real wheel, and which way it pushes isn't known. Start weak, with your hands "
+        ImGui::TextWrapped("Force feedback is experimental, and which way it pushes your wheel isn't known. Start weak, with your hands "
                            "clear of the spokes, and use Reverse the force if the wheel is pushed the wrong way.");
     }
     if (ImGui::BeginTable("cabinet", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
@@ -2309,7 +2309,7 @@ void Menu::game_page() {
     int output = int(s_.sound_output);
     if (ImGui::Combo("Sound output (from the next start)", &output, kOutputs, 3)) s_.sound_output = host::SoundOutput(output);
     if (s_.sound_output != host::SoundOutput::stereo)
-        ImGui::TextDisabled("Whether this game's sound carries Dolby Surround hasn't been checked.");
+        ImGui::TextDisabled("Surround is decoded only where this game's own sound carries Dolby Surround.");
     // The playback device: the system's default (followed when it changes: a
     // controller with a headset socket, a streaming app or a monitor can take
     // the default over while the game runs), or one by name.

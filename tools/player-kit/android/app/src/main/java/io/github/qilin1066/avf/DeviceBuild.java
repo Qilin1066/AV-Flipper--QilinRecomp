@@ -267,7 +267,7 @@ final class DeviceBuild {
     }
 
     // Which game a disc image is (LauncherActivity's import, before it takes its game's place).
-    // The player's Cancel stops it; `untried` is given what to say of a release the project hasn't tried.
+    // The player's Cancel stops it; `untried` is given what to say of a release that isn't officially supported.
     static String gameOf(Context context, File disc, java.util.concurrent.atomic.AtomicBoolean cancel, Consumer<String> untried)
             throws IOException, InterruptedException {
         return DeviceRecipe.gameOf(context, root(context), disc, cancel, untried);

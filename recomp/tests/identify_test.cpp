@@ -232,14 +232,14 @@ int main() {
     {
         Bytes rev2 = disc_image("GMBE8P", 2, 7);
         const Identity i = run(at("rev2.iso", rev2));
-        CHECK(i.code == 0 && i.ok && i.version == "2" && !i.checked && has(i.message, "GMBE8P revision 2), a release the project hasn't tried"));
+        CHECK(i.code == 0 && i.ok && i.version == "2" && !i.checked && has(i.message, "GMBE8P revision 2), a release that isn't officially supported"));
     }
     // Another region, another game, a changed main.dol, a Wii disc.
     {
         // The European release: this game's, not tried, named with its main.dol's SHA-256.
         const Identity i = run(at("europe.iso", europe));
         CHECK(i.code == 0 && i.ok && !i.checked && i.id == "GMBP8P" && i.title == "Super Monkey Ball (Europe and Australia)");
-        CHECK(has(i.message, "This is Super Monkey Ball for Europe and Australia (GMBP8P revision 0), a release the project hasn't tried"));
+        CHECK(has(i.message, "This is Super Monkey Ball for Europe and Australia (GMBP8P revision 0), a release that isn't officially supported"));
         CHECK(has(i.message, dol_sha(europe)));
         const Identity r1 = run(at("europe1.iso", europe1));
         CHECK(r1.code == 0 && !r1.checked && r1.id == "GMBP8P" && r1.version == "1" && has(r1.message, dol_sha(europe1)));
@@ -306,7 +306,7 @@ int main() {
             CHECK(i.message == "This is Super Monkey Ball (USA), disc GMBE8P revision 0: the right disc.");
         }
         const Identity e = run(at("europe.rvz", t::write_wia(other_region, {true, t::kZstd, 0x8000})));
-        CHECK(e.code == 0 && !e.checked && e.id == "GMBP8P" && has(e.message, "Super Monkey Ball for Europe and Australia (GMBP8P revision 0), a release the project hasn't tried"));
+        CHECK(e.code == 0 && !e.checked && e.id == "GMBP8P" && has(e.message, "Super Monkey Ball for Europe and Australia (GMBP8P revision 0), a release that isn't officially supported"));
         const Identity w = run(at("wii.rvz", t::write_wia(t::wii_sample(), {true, t::kZstd, 0x8000})));
         CHECK(w.code == 3 && w.id == "RQLE01" && has(w.message, "a Wii disc, as an RVZ image."));
         Bytes damaged = right;

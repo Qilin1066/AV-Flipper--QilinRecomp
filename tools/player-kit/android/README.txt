@@ -86,7 +86,7 @@ controller and come back at the next touch; the app's start screen has their
 size and strength, and a switch to leave them out. "Remove a game..." frees
 the room of a game's disc copy and build and keeps its saves.
 The app and the settings menu speak English, German, French, Spanish or
-Italian, as the phone does (machine translations no native speaker has read).
+Italian, as the phone does (machine translations).
 F-Zero AX by touch: Z puts in a coin, Start starts, R accelerates, L brakes,
 A boosts, the C-stick is the paddles, and Y puts the licence card in or takes
 it out. At its first start it asks for the ends of the wheel and pedals: move

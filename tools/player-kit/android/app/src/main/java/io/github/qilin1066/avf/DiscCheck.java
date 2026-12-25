@@ -38,7 +38,7 @@ final class DiscCheck {
     // region's or revision's): identify's message, or null for a disc it knows.
     static String untried(String output) {
         String said = message(output);
-        return said != null && said.contains(", a release the project hasn't tried.") ? said : null;
+        return said != null && said.contains(", a release that isn't officially supported.") ? said : null;
     }
 
     // The message of the last identify answer in `output` (the program's lines, other text

@@ -18,7 +18,7 @@
     <string name="remove">Remove</string>
     <string name="help">Controls &amp; setup help</string>
     <string name="help_title">Controls and setup</string>
-    <string name="help_builder">Disc images (ISO, GCM, CISO, GCZ, RVZ or WIA, also in a ZIP or 7z): Super Monkey Ball (USA, GMBE8P), Super Monkey Ball 2 (USA, GM2E8P), F-Zero GX (USA, GFZE01) and F-Zero AX (Japan, GFZJ8P). The app copies the image you choose, so it needs that much free space and about 1 GB more for the build, and keeps it for its game with that game\'s build, settings and saves. Then tap the game\'s Build button. The build goes on while you use another app or the screen is off, and a notification says when it is done; stopped halfway, it goes on from there.\n\nThe games are in development: they play in tests on Windows, and no real phone has been tried yet.</string>
+    <string name="help_builder">Disc images (ISO, GCM, CISO, GCZ, RVZ or WIA, also in a ZIP or 7z): Super Monkey Ball (USA, GMBE8P), Super Monkey Ball 2 (USA, GM2E8P), F-Zero GX (USA, GFZE01) and F-Zero AX (Japan, GFZJ8P). The app copies the image you choose, so it needs that much free space and about 1 GB more for the build, and keeps it for its game with that game\'s build, settings and saves. Then tap the game\'s Build button. The build goes on while you use another app or the screen is off, and a notification says when it is done; stopped halfway, it goes on from there.\n\nThe games are in development, and the Android version is experimental.</string>
     <string name="help_personal">Game image: choose the disc image used to create this app (ISO, GCM, CISO, GCZ, RVZ or WIA, also in a ZIP or 7z).</string>
     <string name="help_controls">Touch controls: the stick is at the bottom left. A, B, X and Y sit as on a GameCube controller at the bottom right, with Z above them; L and R are at the sides and Start at the top. Drag anywhere else on the right half to move the C-stick. In F-Zero AX, Z puts in a coin, Start starts, R accelerates, L brakes, A boosts and Y puts the licence card in or takes it out.\n\nTap Settings in-game for the touch-operated settings menu.\n\nThe touch controls step aside while a controller is used, and come back at the next touch. Settings stays available either way.\n\nAndroid\'s Back opens and closes the settings menu (Quit the game is there). The game\'s reset and restoring a save close the game for a moment and open it again. Device testing is still needed.</string>
     <string name="save_log">Save troubleshooting log</string>
@@ -165,10 +165,10 @@
     <string name="p_i_folder">This extracted disc can\'t be read: %1$s.</string>
     <string name="p_i_dol">This disc\'s main.dol can\'t be read: %1$s.</string>
     <string name="p_i_header_says">The disc header says %1$s revision %2$s, but main.dol belongs to %3$s.</string>
-    <string name="p_i_region">This is %1$s for %2$s (%3$s revision %4$s), a release the project hasn\'t tried.</string>
+    <string name="p_i_region">This is %1$s for %2$s (%3$s revision %4$s), a release that isn\'t officially supported.</string>
     <string name="p_i_likeness">It is built by its likeness to %1$s: that may stop, saying what is missing, and the game may show errors.</string>
     <string name="p_i_sha">Its main.dol\'s SHA-256 is %1$s.</string>
-    <string name="p_i_untried">An untried release</string>
+    <string name="p_i_untried">An experimental release</string>
     <string name="p_i_exact">This is %1$s.</string>
     <string name="p_r_na">North America</string>
     <string name="p_r_eu_au">Europe and Australia</string>

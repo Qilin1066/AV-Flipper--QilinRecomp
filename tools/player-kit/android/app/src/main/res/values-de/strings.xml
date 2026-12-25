@@ -15,7 +15,7 @@
     <string name="remove">Entfernen</string>
     <string name="help">Hilfe zu Steuerung und Einrichtung</string>
     <string name="help_title">Steuerung und Einrichtung</string>
-    <string name="help_builder">Disc-Images (ISO, GCM, CISO, GCZ, RVZ oder WIA, auch in einer ZIP oder 7z): Super Monkey Ball (USA, GMBE8P), Super Monkey Ball 2 (USA, GM2E8P), F-Zero GX (USA, GFZE01) und F-Zero AX (Japan, GFZJ8P). Die App kopiert das ausgewählte Image, braucht also so viel freien Platz und etwa 1 GB mehr zum Erstellen, und behält es für sein Spiel, zusammen mit dem erstellten Spiel, den Einstellungen und den Spielständen. Dann beim Spiel auf \"Erstellen\" tippen. Das Erstellen läuft auch weiter, während eine andere App offen oder der Bildschirm aus ist, und eine Benachrichtigung sagt, wann es fertig ist; mittendrin abgebrochen, geht es dort weiter.\n\nDie Spiele sind in Entwicklung: In Tests unter Windows laufen sie, auf einem echten Handy wurde noch keines ausprobiert.</string>
+    <string name="help_builder">Disc-Images (ISO, GCM, CISO, GCZ, RVZ oder WIA, auch in einer ZIP oder 7z): Super Monkey Ball (USA, GMBE8P), Super Monkey Ball 2 (USA, GM2E8P), F-Zero GX (USA, GFZE01) und F-Zero AX (Japan, GFZJ8P). Die App kopiert das ausgewählte Image, braucht also so viel freien Platz und etwa 1 GB mehr zum Erstellen, und behält es für sein Spiel, zusammen mit dem erstellten Spiel, den Einstellungen und den Spielständen. Dann beim Spiel auf \"Erstellen\" tippen. Das Erstellen läuft auch weiter, während eine andere App offen oder der Bildschirm aus ist, und eine Benachrichtigung sagt, wann es fertig ist; mittendrin abgebrochen, geht es dort weiter.\n\nDie Spiele sind in Entwicklung, und die Android-Version ist experimentell.</string>
     <string name="help_personal">Spiel-Image: das Disc-Image auswählen, mit dem diese App erstellt wurde (ISO, GCM, CISO, GCZ, RVZ oder WIA, auch in einer ZIP oder 7z).</string>
     <string name="help_controls">Touch-Steuerung: Der Stick ist unten links. A, B, X und Y liegen unten rechts wie auf einem GameCube-Controller, darüber Z; L und R sind an den Seiten, Start ist oben. An jeder anderen Stelle der rechten Hälfte bewegt Ziehen den C-Stick. In F-Zero AX wirft Z eine Münze ein, Start startet, R gibt Gas, L bremst, A gibt Schub, und Y steckt die Lizenzkarte ein oder nimmt sie heraus.\n\nIm Spiel auf \"Einstellungen\" tippen, um das Einstellungsmenü zu öffnen.\n\nDie Touch-Steuerung verschwindet, solange ein Controller benutzt wird, und kommt bei der nächsten Berührung zurück. \"Einstellungen\" bleibt in beiden Fällen da.\n\nAndroids Zurück öffnet und schließt das Einstellungsmenü (dort steht auch \"Spiel beenden\"). Der Reset des Spiels und das Zurückholen eines Spielstands schließen das Spiel kurz und öffnen es wieder. Tests auf Geräten stehen noch aus.</string>
     <string name="save_log">Fehlerprotokoll speichern</string>
@@ -159,10 +159,10 @@
     <string name="p_i_folder">Diese entpackte Disc ist nicht lesbar: %1$s.</string>
     <string name="p_i_dol">Die main.dol dieser Disc ist nicht lesbar: %1$s.</string>
     <string name="p_i_header_says">Der Kopf der Disc nennt %1$s Revision %2$s, aber main.dol gehört zu %3$s.</string>
-    <string name="p_i_region">Das ist %1$s für %2$s (%3$s Revision %4$s), eine Ausgabe, die das Projekt nicht ausprobiert hat.</string>
+    <string name="p_i_region">Das ist %1$s für %2$s (%3$s Revision %4$s), eine Ausgabe, die nicht offiziell unterstützt wird.</string>
     <string name="p_i_likeness">Sie wird nach ihrer Ähnlichkeit mit %1$s gebaut: Das kann abbrechen und sagt dann, was fehlt, und das Spiel kann Fehler zeigen.</string>
     <string name="p_i_sha">Die SHA-256 ihrer main.dol ist %1$s.</string>
-    <string name="p_i_untried">Eine nicht ausprobierte Ausgabe</string>
+    <string name="p_i_untried">Eine experimentelle Ausgabe</string>
     <string name="p_i_exact">Das ist %1$s.</string>
     <string name="p_r_na">Nordamerika</string>
     <string name="p_r_eu_au">Europa und Australien</string>

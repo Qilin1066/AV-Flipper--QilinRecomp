@@ -21,9 +21,9 @@ public final class DiscCheckTest {
         check(DiscCheck.message("{\"message\": \"bad \\u12\"}") == null, "a bad escape says nothing");
         check(DiscCheck.message("{\"ok\": false, \"message\": \"\"}") == null, "an empty message says nothing");
         check(DiscCheck.message("error: \"message\": \"not JSON\"") == null, "only identify's object counts");
-        String untried = "This is F-Zero GX for Europe (GFZP01 revision 0), a release the project hasn't tried. It is built by its likeness to "
+        String untried = "This is F-Zero GX for Europe (GFZP01 revision 0), a release that isn't officially supported. It is built by its likeness to "
             + "F-Zero GX (USA): that may stop, saying what is missing, and the game may show errors. Its main.dol's SHA-256 is 0123.";
-        check(untried.equals(DiscCheck.untried("{\"ok\": true, \"checked\": false, \"message\": \"" + untried + "\"}")), "a release the project hasn't tried");
+        check(untried.equals(DiscCheck.untried("{\"ok\": true, \"checked\": false, \"message\": \"" + untried + "\"}")), "a release that isn't officially supported");
         check(DiscCheck.untried("{\"ok\": true, \"checked\": true, \"message\": \"This is One (USA): the right disc.\"}") == null, "a known disc");
         String other = "This is a disc (GALE01), another game.", forOne = " This download is for One (USA), disc GMBE8P revision 0.",
             forTwo = " This download is for Two (USA), disc GM2E8P revision 0.";

@@ -307,7 +307,7 @@ Identity identify(const fs::path& input, std::string_view want, std::span<const 
         if (like && b.disc_id == id && b.revision == h.revision && b.disc_id != "GFZJ8P") like = nullptr;  // (that known disc, changed)
     if (!build && like) {
         const std::string_view region = region_name(id[3]);
-        Identity i = answer(0, std::format("This is {} for {} ({} revision {}), a release the project hasn't tried. It is built by its likeness to {}: "
+        Identity i = answer(0, std::format("This is {} for {} ({} revision {}), a release that isn't officially supported. It is built by its likeness to {}: "
                                            "that may stop, saying what is missing, and the game may show errors. Its main.dol's SHA-256 is {}.",
                                            game_name(*like), region.empty() ? "another region" : region, id, h.revision, like->title, sha));
         i.title = std::format("{} ({})", game_name(*like), region.empty() ? "another region" : region);

@@ -596,7 +596,7 @@ public final class LauncherActivity extends Activity {
                     }
                 }
                 if (request == IMPORT) importing.set(false);
-                finished(untried[0] == null ? null : "An untried release", untried[0], request == IMPORT ? "The game image is added." : null);
+                finished(untried[0] == null ? null : "An experimental release", untried[0], request == IMPORT ? "The game image is added." : null);
             } catch (Exception e) {
                 if (request == IMPORT) clearIncoming(app);
                 if (request == IMPORT) importing.set(false);

@@ -15,7 +15,7 @@
     <string name="remove">Supprimer</string>
     <string name="help">Aide : commandes et installation</string>
     <string name="help_title">Commandes et installation</string>
-    <string name="help_builder">Images disque (ISO, GCM, CISO, GCZ, RVZ ou WIA, même dans un ZIP ou un 7z) : Super Monkey Ball (États-Unis, GMBE8P), Super Monkey Ball 2 (États-Unis, GM2E8P), F-Zero GX (États-Unis, GFZE01) et F-Zero AX (Japon, GFZJ8P). L\'application copie l\'image choisie : il faut donc autant de place libre, et environ 1 Go de plus pour la construction. Elle la garde pour son jeu, avec le jeu construit, ses réglages et ses sauvegardes. Touchez ensuite \"Construire\" sous le jeu. La construction continue pendant que vous utilisez une autre application ou que l\'écran est éteint, et une notification dit quand elle est finie ; arrêtée en route, elle reprend où elle en était.\n\nLes jeux sont en développement : ils tournent dans des tests sous Windows, et aucun vrai téléphone n\'a encore été essayé.</string>
+    <string name="help_builder">Images disque (ISO, GCM, CISO, GCZ, RVZ ou WIA, même dans un ZIP ou un 7z) : Super Monkey Ball (États-Unis, GMBE8P), Super Monkey Ball 2 (États-Unis, GM2E8P), F-Zero GX (États-Unis, GFZE01) et F-Zero AX (Japon, GFZJ8P). L\'application copie l\'image choisie : il faut donc autant de place libre, et environ 1 Go de plus pour la construction. Elle la garde pour son jeu, avec le jeu construit, ses réglages et ses sauvegardes. Touchez ensuite \"Construire\" sous le jeu. La construction continue pendant que vous utilisez une autre application ou que l\'écran est éteint, et une notification dit quand elle est finie ; arrêtée en route, elle reprend où elle en était.\n\nLes jeux sont en développement, et la version Android est expérimentale.</string>
     <string name="help_personal">Image du jeu : choisissez l\'image disque qui a servi à créer cette application (ISO, GCM, CISO, GCZ, RVZ ou WIA, même dans un ZIP ou un 7z).</string>
     <string name="help_controls">Commandes tactiles : le stick est en bas à gauche. A, B, X et Y sont en bas à droite comme sur une manette GameCube, avec Z au-dessus ; L et R sont sur les côtés et Start en haut. Faites glisser ailleurs sur la moitié droite pour bouger le stick C. Dans F-Zero AX, Z met une pièce, Start démarre, R accélère, L freine, A donne un boost et Y insère ou retire la carte de licence.\n\nEn jeu, touchez \"Réglages\" pour ouvrir le menu des réglages.\n\nLes commandes tactiles s\'effacent quand une manette est utilisée et reviennent au toucher suivant. \"Réglages\" reste disponible dans les deux cas.\n\nLe bouton Retour d\'Android ouvre et ferme le menu des réglages (\"Quitter le jeu\" s\'y trouve). Le reset du jeu et le rétablissement d\'une sauvegarde ferment le jeu un instant et le rouvrent. Des essais sur appareil sont encore nécessaires.</string>
     <string name="save_log">Enregistrer le journal de dépannage</string>
@@ -159,10 +159,10 @@
     <string name="p_i_folder">Ce disque extrait est illisible : %1$s.</string>
     <string name="p_i_dol">Le main.dol de ce disque est illisible : %1$s.</string>
     <string name="p_i_header_says">L\'en-tête du disque indique %1$s révision %2$s, mais main.dol appartient à %3$s.</string>
-    <string name="p_i_region">C\'est %1$s pour %2$s (%3$s révision %4$s), une édition que le projet n\'a pas essayée.</string>
+    <string name="p_i_region">C\'est %1$s pour %2$s (%3$s révision %4$s), une édition qui n\'est pas officiellement prise en charge.</string>
     <string name="p_i_likeness">Elle est construite d\'après sa ressemblance avec %1$s : cela peut s\'arrêter, en disant ce qui manque, et le jeu peut montrer des erreurs.</string>
     <string name="p_i_sha">Le SHA-256 de son main.dol est %1$s.</string>
-    <string name="p_i_untried">Une édition non essayée</string>
+    <string name="p_i_untried">Une édition expérimentale</string>
     <string name="p_i_exact">C\'est %1$s.</string>
     <string name="p_r_na">l\'Amérique du Nord</string>
     <string name="p_r_eu_au">l\'Europe et l\'Australie</string>
