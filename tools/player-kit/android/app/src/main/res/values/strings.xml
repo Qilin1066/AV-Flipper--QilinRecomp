@@ -39,6 +39,7 @@
     <string name="choose_disc">Choose a disc image</string>
     <string name="add_disc">Add or change a disc image</string>
     <string name="change_disc">Change the disc image</string>
+    <string name="storage_away">The device\'s storage isn\'t available right now, and your games are on it. If this stays so, restart the device.</string>
     <string name="get_started">Choose a disc image to get started</string>
     <string name="your_games">Your games</string>
     <string name="settings">Settings</string>
@@ -110,6 +111,7 @@
     <string name="p_build_close">This phone has %1$s MB free, and %2$s MB is a safe amount for building the game. If the room runs out, the build stops, and what is already compiled is kept.</string>
     <string name="p_no_permission">Android didn\'t let the app read that file (its permission may have run out). Choose it again; if it is in another app\'s storage, copy it to Downloads first.</string>
     <string name="p_file_gone">The chosen file can\'t be opened: it may have been moved or deleted since it was chosen. Choose it again.</string>
+    <string name="p_source_lost">A file can\'t be read or written any more. If what you chose is on an SD card or a USB drive, put that back in, then choose it again.</string>
     <string name="p_already_running">A build is already running.</string>
     <string name="p_no_code">The recompiler did not generate game code.</string>
     <string name="p_compiling_of">Compiling %1$s of %2$s files…</string>
@@ -276,6 +278,7 @@
         <item>@string/p_build_close</item>
         <item>@string/p_no_permission</item>
         <item>@string/p_file_gone</item>
+        <item>@string/p_source_lost</item>
         <item>@string/p_already_running</item>
         <item>@string/p_no_code</item>
         <item>@string/p_compiling_of</item>

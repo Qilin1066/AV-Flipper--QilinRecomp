@@ -36,6 +36,7 @@
     <string name="choose_disc">Disc-Image auswählen</string>
     <string name="add_disc">Disc-Image hinzufügen oder wechseln</string>
     <string name="change_disc">Disc-Image wechseln</string>
+    <string name="storage_away">Der Speicher des Geräts ist gerade nicht verfügbar, und deine Spiele liegen darauf. Bleibt das so, starte das Gerät neu.</string>
     <string name="get_started">Zum Anfangen ein Disc-Image auswählen</string>
     <string name="your_games">Deine Spiele</string>
     <string name="settings">Einstellungen</string>
@@ -106,6 +107,7 @@
     <string name="p_build_close">Dieses Handy hat %1$s MB frei; %2$s MB reichen für das Erstellen des Spiels sicher. Geht der Platz aus, bricht das Erstellen ab, und was schon kompiliert ist, bleibt erhalten.</string>
     <string name="p_no_permission">Android ließ die App diese Datei nicht lesen (die Erlaubnis ist vielleicht abgelaufen). Noch einmal auswählen; liegt sie im Speicher einer anderen App, sie zuerst nach Downloads kopieren.</string>
     <string name="p_file_gone">Die ausgewählte Datei kann nicht geöffnet werden: Vielleicht wurde sie inzwischen verschoben oder gelöscht. Noch einmal auswählen.</string>
+    <string name="p_source_lost">Eine Datei lässt sich nicht mehr lesen oder schreiben. Liegt das Ausgewählte auf einer SD-Karte oder einem USB-Laufwerk, stecke es wieder ein und wähle dann noch einmal aus.</string>
     <string name="p_already_running">Es wird schon ein Spiel erstellt.</string>
     <string name="p_no_code">Der Rekompilierer hat keinen Code des Spiels erzeugt.</string>
     <string name="p_compiling_of">Kompilieren: %1$s von %2$s Dateien…</string>

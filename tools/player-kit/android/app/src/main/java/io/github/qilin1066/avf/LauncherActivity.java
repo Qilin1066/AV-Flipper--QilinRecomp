@@ -59,6 +59,7 @@ public final class LauncherActivity extends Activity {
     private static Context working;  // the application, while a copy or a build runs (WorkService); main thread only, as shown
     private static boolean shown;    // a launcher screen is in front of the player
     private boolean resumed;
+    private boolean leaving;  // a game was started and its screen isn't there yet: a second tap ended it again
     private TextView status;
     // A copy, build or self-test runs on its own thread and can outlast this screen (Android
     // re-creates it for a change it doesn't take in place, or the player leaves and comes back):
@@ -299,6 +300,7 @@ public final class LauncherActivity extends Activity {
         super.onResume();
         current = this;
         resumed = true;
+        leaving = false;
         main.postDelayed(this::tellGameExit, 1000);  // (Android notes a process's end a moment after it)
         // Back from the game's process after its reset: the game again, not this screen.
         String last = getSharedPreferences("launcher", MODE_PRIVATE).getString("last", "");
@@ -338,6 +340,11 @@ public final class LauncherActivity extends Activity {
         }
         return newest;
     }
+    // The game was built here and its disc's copy is on the shared storage, which Android doesn't give now. The app
+    // asked for the disc again, as if it had never been there.
+    private boolean storageAway() {
+        return getExternalFilesDir(null) == null && DeviceRecipe.games(this).stream().anyMatch(game -> DeviceBuild.library(this, game).isFile());
+    }
     private void update() {
         // The screen stays on while a copy or build runs in front of the player; behind another app, or
         // with the screen switched off, WorkService keeps it going.
@@ -358,13 +365,15 @@ public final class LauncherActivity extends Activity {
             row.state.setText(row.game.equals(building) ? R.string.state_building : ready ? R.string.state_ready : has ? R.string.state_added : R.string.state_none);
             row.play.setText(installed && !ready ? R.string.build : R.string.play);
             row.play.setVisibility(has ? android.view.View.VISIBLE : android.view.View.GONE);
-            row.play.setEnabled(!busy && supported);
+            row.play.setEnabled(!busy && supported && !leaving);
         }
+        boolean away = added == 0 && !busy && storageAway();
+        if (away) choose.setEnabled(false);
         remove.setVisibility(added > 0 ? android.view.View.VISIBLE : android.view.View.GONE);
         remove.setEnabled(!busy);
         choose.setText(added == 0 ? R.string.choose_disc : installed ? R.string.add_disc : R.string.change_disc);
         status.setText(busy ? Words.say(this, busyStatus)
-            : !supported ? Words.say(this, VulkanSupport.status(vulkan)) : getString(added == 0 ? R.string.get_started : R.string.your_games));
+            : !supported ? Words.say(this, VulkanSupport.status(vulkan)) : getString(away ? R.string.storage_away : added == 0 ? R.string.get_started : R.string.your_games));
     }
     private boolean playable(String game) {
         return DeviceRecipe.games(this).contains(game) && discFile(this, game).isFile() && DeviceBuild.ready(this, game);
@@ -423,8 +432,9 @@ public final class LauncherActivity extends Activity {
             main.post(() -> {
                 finished(start ? null : "Could not start the game", "The last game is still closing. Try again in a moment.");
                 // (Left meanwhile: nothing is opened over what the player went to.)
-                if (start && current != null && !current.isFinishing())
-                {
+                if (start && current != null && current.resumed && !current.isFinishing()) {
+                    current.leaving = true;
+                    current.update();
                     android.content.SharedPreferences controls = current.getSharedPreferences("controls", MODE_PRIVATE);
                     current.startActivity(new Intent(current, GameActivity.class).putExtra(GameActivity.GAME, game)
                         .putExtra(GameActivity.TOUCH, controls.getBoolean("touch", touchDefault(current)))
@@ -436,6 +446,7 @@ public final class LauncherActivity extends Activity {
     }
     // An exception's own words ("This is ..., another game.") rather than "java.io.IOException: ...".
     private static String said(Exception e) {
+        if (LostSource.is(e)) return LostSource.TEXT;
         return e.getMessage() != null && !e.getMessage().isEmpty() ? e.getMessage() : e.toString();
     }
     // The bytes a copy or a build may take: Android also gives an app what it can clear of other apps' caches.

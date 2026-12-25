@@ -36,6 +36,7 @@
     <string name="choose_disc">Scegli un\'immagine del disco</string>
     <string name="add_disc">Aggiungi o cambia un\'immagine del disco</string>
     <string name="change_disc">Cambia l\'immagine del disco</string>
+    <string name="storage_away">La memoria del dispositivo non è disponibile in questo momento, e i tuoi giochi sono lì. Se resta così, riavvia il dispositivo.</string>
     <string name="get_started">Scegli un\'immagine del disco per iniziare</string>
     <string name="your_games">I tuoi giochi</string>
     <string name="settings">Impostazioni</string>
@@ -106,6 +107,7 @@
     <string name="p_build_close">Questo telefono ha %1$s MB liberi; %2$s MB bastano di sicuro per costruire il gioco. Se lo spazio finisce, la costruzione si ferma e ciò che è già compilato resta.</string>
     <string name="p_no_permission">Android non ha permesso all\'app di leggere quel file (il permesso potrebbe essere scaduto). Sceglilo di nuovo; se è nello spazio di un\'altra app, copialo prima in Download.</string>
     <string name="p_file_gone">Impossibile aprire il file scelto: potrebbe essere stato spostato o eliminato nel frattempo. Sceglilo di nuovo.</string>
+    <string name="p_source_lost">Un file non si può più leggere o scrivere. Se ciò che hai scelto è su una scheda SD o un\'unità USB, ricollegala e poi sceglilo di nuovo.</string>
     <string name="p_already_running">Una costruzione è già in corso.</string>
     <string name="p_no_code">Il ricompilatore non ha generato il codice del gioco.</string>
     <string name="p_compiling_of">Compilazione: %1$s di %2$s file…</string>

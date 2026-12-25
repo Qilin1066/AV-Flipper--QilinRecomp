@@ -20,6 +20,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/DiscCheck.java'),
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/GameList.java'),
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/ImportCopy.java'),
+                    str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/LostSource.java'),
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/BuildRoom.java'),
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/ObjectCache.java'),
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/Phrases.java'),
@@ -46,6 +47,11 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run([a.java,'-cp',tmp,'io.github.qilin1066.avf.VulkanSupportTest'],check=True)
     # The app's words in five languages: each there, its places the same.
     subprocess.run([sys.executable,str(root/'tools/tests/android_words_test.py')],check=True)
+    # A card or drive taken out, told as that (LostSource).
+    subprocess.run([a.javac,*release,'-encoding','UTF-8','-d',tmp,
+                    str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/LostSource.java'),
+                    str(root/'tools/tests/android/LostSourceTest.java')],check=True)
+    subprocess.run([a.java,'-cp',tmp,'io.github.qilin1066.avf.LostSourceTest'],check=True)
     # What a power cut or a program Android ends would spoil (Durable, WorkNote).
     subprocess.run([a.javac,*release,'-encoding','UTF-8','-d',tmp,
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/Durable.java'),

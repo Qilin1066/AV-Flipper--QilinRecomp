@@ -16,6 +16,10 @@
 - Memory cards: a file in the card's folder that can't be read at all (no right to it, a damaged disk) no longer keeps the game from making or importing saves. A message names the file and says to move it away.
 - Memory cards: when this disc's own save is held by another program and the game plays another region's save in its place, a message says so and names both.
 - Android: after Stop, the next build begins once the stopped program has really ended.
+- Android: a second tap on Play while the game's screen opens no longer ends the game that is starting.
+- Android: when the game is opened from the recent apps after it was removed, or after an update that needs a new build, the app's own screen comes up and says what to do. An error in Android's own words came up instead.
+- Android: when the device doesn't give the app its shared storage, the app says that your game is on it. It asked for the game again, as if you had never added it.
+- Android: when an SD card or a USB drive is taken out during a copy, the app says in plain words what to do.
 
 ## [0.1.1] - 2026-12-25
 
