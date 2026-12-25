@@ -54,7 +54,7 @@ What was unpacked is kept in `%LOCALAPPDATA%\qilin\discs` on Windows, `~/.cache/
 | F11, Alt+Enter | full screen |
 | F12 | saves a picture of the game |
 
-The game can also pause by itself: while another window has the focus, once the computer has slept (both on the Display page), and when a controller that was playing is disconnected (Controls page). All three are off until you switch them on.
+The game can also pause by itself: while another window has the focus, once the computer has slept (both on the Display page), and when a controller that was playing is disconnected (Controls page). The pause after sleep is on; the other two are off until you switch them on.
 
 ## Keys and controllers
 

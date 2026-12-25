@@ -29,7 +29,7 @@ Nothing has been released. All four games run and play in scripted tests on Wind
 ### Added
 
 - The settings menu's window keeps its place and whether it was maximised, as well as its size.
-- Pausing by itself, on the Display and Controls pages, off until switched on: while another window has the focus, once the computer has slept, and when a controller that was playing is disconnected.
+- Pausing by itself, on the Display and Controls pages: once the computer has slept (on), and, off until switched on, while another window has the focus and when a controller that was playing is disconnected.
 - "Open the data folder" and "Copy details for a report" at the foot of the settings menu's Game page. The log now says which settings differ from the defaults (never the names of your devices), and names the computer and the graphics driver.
 - Android: Back up saves and Restore saves on the app's start screen put the saves and settings of all four games in one ZIP and read them back, also on another phone.
 - Back and Start together, which open the settings menu from a controller, no longer reach the game on the way there. On Linux the menu says when a controller is connected but may not be read.
