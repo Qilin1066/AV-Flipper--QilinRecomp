@@ -77,7 +77,7 @@ state_text() {
     if [ -n "$playable" ]; then
         printf 'Playable: %s. A game marked "in development" may stop, show errors or not start.' "$playable"
     else
-        printf 'All of the games are in development: a game may stop or show errors, and reports are welcome.'
+        printf 'All of the games are in development. A game may stop or show errors; reports are welcome.'
     fi
     [ -z "$blocked" ] || printf " %s can't be built yet." "$blocked"
     printf '\n'
