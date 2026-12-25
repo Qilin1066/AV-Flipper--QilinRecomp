@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-Nothing has been released. All four games run and play in scripted tests on Windows; nobody has played them by hand.
+## [0.1.0] - 2026-12-25
+
+The first release, an early test version. All four games start and run in scripted tests on Windows; nobody has played them by hand.
 
 ### Changed
 

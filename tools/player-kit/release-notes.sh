@@ -10,7 +10,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 state=$(state_text)
 list=$(game_list | sed 's/^  - /- /')
 cat <<TEXT
-Super Monkey Ball, Super Monkey Ball 2, F-Zero GX and F-Zero AX in one download for each system. $state
+**An early test version.** Super Monkey Ball, Super Monkey Ball 2, F-Zero GX and F-Zero AX in one download for each system. $state
 
 You need your own copy of each game, in this release:
 

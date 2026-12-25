@@ -305,6 +305,6 @@ jobs:
             gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
           else
             tools/player-kit/release-notes.sh "$version" > "$RUNNER_TEMP/notes.md"
-            gh release create "$GITHUB_REF_NAME" "${files[@]}" --title "AV-Flipper $version" --notes-file "$RUNNER_TEMP/notes.md"
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --title "AV-Flipper $version (early test version)" --notes-file "$RUNNER_TEMP/notes.md"
           fi
           [ ${#missing[@]} -eq 0 ] || { echo "::error::Not on the page (rerun the failed job, then this one): ${missing[*]}"; exit 1; }

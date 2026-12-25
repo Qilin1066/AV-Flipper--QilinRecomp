@@ -1,0 +1,55 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Super Monkey Ball",
+  "wikidata": "Q289882",
+  "system": "GameCube",
+  "type": "recomp",
+  "original": {
+    "region": "USA",
+    "revision": "0",
+    "serial": "GMBE8P"
+  },
+  "project": "AV-Flipper--QilinRecomp",
+  "status": "in-progress",
+  "targets": [
+    "Windows",
+    "Linux",
+    "macOS",
+    "iOS",
+    "Android"
+  ],
+  "maintainers": [
+    {
+      "name": "Qilin1066",
+      "link": "https://github.com/Qilin1066"
+    }
+  ],
+  "links": [
+    {
+      "label": "Downloads",
+      "url": "https://github.com/Qilin1066/AV-Flipper--QilinRecomp/releases"
+    }
+  ],
+  "launchers": [
+    {
+      "path": "AV-Flipper--QilinRecomp/kit/game.txt",
+      "in": "release",
+      "format": "qilin-game.txt"
+    },
+    {
+      "path": "recomplauncher.json",
+      "in": "repo",
+      "format": "recomplauncher"
+    }
+  ],
+  "help": [
+    "Playing the four games by hand",
+    "Raspberry Pi testing",
+    "Android testing on a real phone"
+  ],
+  "tags": [
+    "in-progress",
+    "shared-runtime"
+  ],
+  "notes": "Super Monkey Ball, Super Monkey Ball 2, F-Zero GX and F-Zero AX share one runtime and one download in this repository. An early test version: the games start and run in scripted tests on Windows, and nobody has played them by hand yet. The downloads build a game on the player's computer from their own disc image. The Mac download can also build it for an iPad or iPhone (Play on iPad, with the player's own Apple ID). Android is experimental and has not been tested on a real device by the maintainer."
+}
