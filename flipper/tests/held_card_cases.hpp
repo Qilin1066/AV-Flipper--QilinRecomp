@@ -18,6 +18,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <sddl.h>
 #else
 #include <unistd.h>
 #endif
@@ -37,18 +38,10 @@ public:
         handle_ = INVALID_HANDLE_VALUE;
     }
 #else
-    // (There, a file it may not read; root may read any, so nothing is tried as root.)
-    explicit Held(const fs::path& file) : file_(file) {
-        std::error_code ec;
-        fs::permissions(file_, fs::perms::none, ec);
-        held_ = !ec && geteuid() != 0;
-    }
-    bool ok() const { return held_; }
-    void release() {
-        std::error_code ec;
-        if (!file_.empty()) fs::permissions(file_, fs::perms::owner_read | fs::perms::owner_write, ec);
-        file_.clear();
-    }
+    // (There, no program keeps another from reading a file.)
+    explicit Held(const fs::path&) {}
+    bool ok() const { return false; }
+    void release() {}
 #endif
     ~Held() { release(); }
     Held(const Held&) = delete;
@@ -57,10 +50,38 @@ public:
 private:
 #if defined(_WIN32)
     HANDLE handle_;
-#else
-    fs::path file_;
-    bool held_ = false;
 #endif
+};
+
+// A file this program has no right to read, now or later.
+class Refused {
+public:
+    explicit Refused(const fs::path& file) : file_(file) {
+        ok_ = rights(false);
+        if (std::ifstream in(file_, std::ios::binary); in.get() != std::ifstream::traits_type::eof()) ok_ = false;  // (root may read any)
+    }
+    ~Refused() { rights(true); }
+    Refused(const Refused&) = delete;
+    Refused& operator=(const Refused&) = delete;
+    bool ok() const { return ok_; }
+
+private:
+    bool rights(bool all) {
+#if defined(_WIN32)
+        PSECURITY_DESCRIPTOR wanted = nullptr;
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(all ? L"D:P(A;;FA;;;WD)" : L"D:P(D;;0x1;;;WD)(A;;FA;;;WD)", SDDL_REVISION_1, &wanted, nullptr))
+            return false;
+        const bool set = SetFileSecurityW(file_.c_str(), DACL_SECURITY_INFORMATION, wanted) != 0;
+        LocalFree(wanted);
+        return set;
+#else
+        std::error_code ec;
+        fs::permissions(file_, all ? fs::perms::owner_read | fs::perms::owner_write : fs::perms::none, ec);
+        return !ec;
+#endif
+    }
+    fs::path file_;
+    bool ok_ = false;
 };
 
 struct Card {
@@ -206,6 +227,54 @@ inline void run(const Card& card, const std::function<void(bool, const char*)>& 
                 card.mount();
                 check(card.create() == 0 && fs::exists(save), "one that by its name is another save doesn't stop a new save");
             }
+        }
+    }
+    {  // a file that can never be read stops nothing, whatever its name
+        empty();
+        const fs::path elsewhere = card.folder / "from an emulator.gci";
+        put(elsewhere, 'a', 1h);
+        {
+            Refused refused(elsewhere);
+            if (refused.ok()) {
+                card.mount();
+                const std::string told = card.said();
+                check(told.find("from an emulator.gci") != std::string::npos && told.find("Move it out of") != std::string::npos,
+                      "the player is told of a file that can't be read, and to move it away");
+                fs::create_directories(away);
+                std::string error;
+                std::ofstream(away / "in.gci", std::ios::binary | std::ios::trunc) << file_of('i');
+                check(card.import(away / "in.gci", error) && fs::exists(save), "a save is imported beside it");
+                card.unmount();
+                fs::remove(save);
+                card.mount();
+                check(card.create() == 0 && fs::exists(save), "and a new one is made beside it");
+            }
+        }
+        check(bytes(elsewhere) == file_of('a'), "the file itself is left as it was");
+        empty();
+        put(save, 'a', 1h);
+        {
+            Refused refused(save);
+            if (refused.ok()) {
+                card.mount();
+                check(card.create() == 0 && fs::exists(second), "a save that can never be read doesn't keep the game from saving");
+            }
+        }
+        check(bytes(save) == file_of('a'), "and isn't written over");
+    }
+    {  // the disc's own save held, another region's written later: played, and said
+        empty();
+        const fs::path other = card.folder / "GFZE8P-Held.sav.gci";
+        put(save, 'a', 48h);
+        put(other, 'b', 1h);
+        {
+            std::fstream code(other, std::ios::binary | std::ios::in | std::ios::out);
+            code.write("GFZE8P", 6);
+        }
+        Held held(save);
+        if (held.ok()) {
+            check(card.mount() == 0 && card.open() == 0 && card.first_byte() == 'b', "another region's save is played while the disc's own is held");
+            check(card.said().find("The game plays GFZE8P-Held.sav.gci, another region's save") != std::string::npos, "and the player is told so");
         }
     }
     empty();

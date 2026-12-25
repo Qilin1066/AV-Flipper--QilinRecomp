@@ -293,23 +293,25 @@ std::string host_name(const Entry& f) {
 // A card file's entry, read from its host file, or why it isn't one: one that can't be read, or
 // whose size isn't what its entry says (cut short by a download, or another format with a header
 // of its own), for a player who dropped a save in. A file another program holds is waited for as long as
-// `patience` lasts; `held` is set when it is there and its entry still couldn't be read, so that nobody
-// can tell what save it is.
-std::optional<Entry> read_entry(const fs::path& p, std::string& why, copies::Patience& patience, bool& held) {
+// `patience` lasts; `unread` says why one that is there still gave no entry, so that nobody can tell what
+// save it is.
+std::optional<Entry> read_entry(const fs::path& p, std::string& why, copies::Patience& patience, copies::Unread& unread) {
     Entry f;
     f.host = p;
     FILE* in = patience.open(p);
-    const bool in_opened = in != nullptr;
     const bool read = in && std::fread(f.e.data(), 1, kEntrySize, in) == kEntrySize;
     const bool failed = !in || std::ferror(in) != 0;
     if (in) std::fclose(in);
     std::error_code ec;
     const uintmax_t size = fs::file_size(p, ec);
-    held = (failed || ec) && ec != std::errc::no_such_file_or_directory;
+    unread = copies::Unread::no;
+    if ((failed || ec) && ec != std::errc::no_such_file_or_directory)
+        unread = rt::held_for_now(p) ? copies::Unread::held : copies::Unread::refused;
     const uint32_t blocks = blocks_of(f);
     if (read && !ec && f.e[kGame] != 0xFF && f.e[kGame] != 0 && blocks != 0 && size == kEntrySize + uintmax_t{blocks} * kCardSectorSize)
         return f;
-    if (!in_opened) why = "it can't be opened";
+    if (unread == copies::Unread::held) why = "another program has it open";
+    else if (unread == copies::Unread::refused) why = "it can't be read (no right to, or a damaged disk): move it out of the folder";
     else if (!read && !ec && size < kEntrySize) why = "it is " + std::to_string(size) + " bytes, shorter than the entry";
     else if (!read || ec) why = "it can't be read";
     else if (f.e[kGame] == 0xFF || f.e[kGame] == 0 || blocks == 0) why = "its entry names no game, or no blocks";
@@ -362,7 +364,15 @@ void say_held(uint32_t slot, const fs::path& p) {
     if (first_time("held " + qilin::utf8_path(p)))
         tell_player("Memory card " + std::string(1, char('A' + slot)) + ": the save " + qilin::utf8_path(p.filename()) +
                     " can't be opened (a virus scanner or cloud program may have it). It is safe, but the game doesn't see it "
-                    "now: close the game and start it again in a moment.");
+                    "now: close the game and start it again in a moment. If it stays so, move that file out of the card's folder.");
+}
+// One that no waiting makes readable: the card goes on without it, as it could be anything.
+void say_refused(uint32_t slot, const fs::path& p) {
+    rt::log("saves: %s can't be read (no right to, or a damaged disk): the card is used without it", qilin::utf8_path(p).c_str());
+    if (first_time("refused " + qilin::utf8_path(p)))
+        tell_player("Memory card " + std::string(1, char('A' + slot)) + ": " + qilin::utf8_path(p.filename()) +
+                    " can't be read (this program has no right to, or the disk is damaged), so the game plays without it. Move it out of " +
+                    qilin::utf8_path(p.parent_path()) + ", or give yourself the right to read it if it is a save you want.");
 }
 // A file held just now that may be the save `f` would be made or taken as: nothing takes its place.
 const fs::path* held_in_place(const std::vector<fs::path>& held, const Entry& f) {
@@ -428,9 +438,9 @@ void scan(uint32_t slot, std::chrono::milliseconds wait = kGameWaits) {
         // of the save dropped in under the same name, a restore) was used with its old entry, whose
         // size no longer matched, and every read and write of it failed.
         std::string why;
-        bool held = false;
-        std::optional<Entry> now = read_entry(f->host, why, patience, held);
-        if (!now && held) {
+        auto unread = copies::Unread::no;
+        std::optional<Entry> now = read_entry(f->host, why, patience, unread);
+        if (!now && unread != copies::Unread::no) {
             // Another program has it for itself: still on the card as last seen. Dropped, the game found
             // no save and made a new one beside it.
             rt::log("saves: %s can't be opened now: it stays on the card as last seen", qilin::utf8_path(f->host).c_str());
@@ -478,14 +488,20 @@ void scan(uint32_t slot, std::chrono::milliseconds wait = kGameWaits) {
     for (const auto& f : k.dir)
         if (f) used += blocks_of(*f);
     std::vector<Entry> fresh;
+    std::vector<fs::path> refused;
     for (const fs::path& p : found) {
         if (std::any_of(k.dir.begin(), k.dir.end(), [&](const auto& f) { return f && f->host == p; })) continue;
         std::string why;
-        bool held = false;
-        std::optional<Entry> f = read_entry(p, why, patience, held);
-        if (!f && held) {
+        auto unread = copies::Unread::no;
+        std::optional<Entry> f = read_entry(p, why, patience, unread);
+        if (!f && unread == copies::Unread::held) {
             say_held(slot, p);
             k.held.push_back(p);
+            continue;
+        }
+        if (!f && unread == copies::Unread::refused) {
+            say_refused(slot, p);
+            refused.push_back(p);
             continue;
         }
         if (!f) {
@@ -536,6 +552,21 @@ void scan(uint32_t slot, std::chrono::milliseconds wait = kGameWaits) {
         }
         used += blocks;
         *free = std::move(f);
+    }
+    // The disc's own save out of reach and another region's of that name played in its place: said, as a game with
+    // other progress in it looks like the player's own gone wrong.
+    refused.insert(refused.end(), k.held.begin(), k.held.end());
+    for (const auto& f : k.dir) {
+        if (!f || own_region(*f, slot) || !own(*f, slot)) continue;
+        if (std::any_of(k.dir.begin(), k.dir.end(), [&](const auto& other) { return other && own_region(*other, slot) && same_name(*other, *f); }))
+            continue;
+        const std::string own_save = std::string(owner(slot), 6) + host_name(*f).substr(6);
+        const auto out = std::find_if(refused.begin(), refused.end(), [&](const fs::path& p) { return copies::named_here(p, own_save); });
+        if (out == refused.end() || !first_time("in place of " + qilin::utf8_path(*out) + qilin::utf8_path(f->host))) continue;
+        const std::string mine = qilin::utf8_path(out->filename()), other = qilin::utf8_path(f->host.filename());
+        rt::log("saves: %s, the disc's own, can't be read: another region's %s is used", mine.c_str(), other.c_str());
+        tell_player("The game plays " + other + ", another region's save, as " + mine + ", this disc's own, can't be opened now. What you play now is saved in " +
+                    other + "; your own is used again at the next start that can open it.");
     }
 }
 
@@ -679,7 +710,7 @@ bool read_save_file(const fs::path& p, std::vector<uint8_t>& bytes, std::string&
 }
 
 // The saves in a card's folder as the card reads them (its directory is these, once mounted).
-// `held` gets the files that can't be read just now.
+// `held` gets the files another program holds just now.
 std::vector<Entry> folder_entries(uint32_t slot, std::vector<std::string>* problems, std::vector<fs::path>* held = nullptr) {
     std::vector<Entry> out;
     copies::Patience patience{kMenuWaits};
@@ -688,13 +719,13 @@ std::vector<Entry> folder_entries(uint32_t slot, std::vector<std::string>* probl
         std::error_code entry;
         if (!it->is_regular_file(entry) || lower_ascii(qilin::utf8_path(it->path().extension())) != kSuffix) continue;
         std::string why;
-        bool unread = false;
+        auto unread = copies::Unread::no;
         if (std::optional<Entry> f = read_entry(it->path(), why, patience, unread)) {
             out.push_back(std::move(*f));
             continue;
         }
         if (problems) problems->push_back(qilin::utf8_path(it->path().filename()) + ": " + why);
-        if (unread && held) held->push_back(it->path());
+        if (unread == copies::Unread::held && held) held->push_back(it->path());
     }
     if (ec && problems) problems->push_back("the folder can't be listed: " + ec.message());
     // The copy the card uses first: the one the game has mounted, else the one it would take.
@@ -724,7 +755,7 @@ bool put_on_card(uint32_t slot, const Save& save, bool replace, fs::path& writte
     const std::optional<uint64_t> disk = g_disk_space(folder);
     replaced = false;
     if (const fs::path* p = held_in_place(held, save.entry)) {
-        error = qilin::utf8_path(p->filename()) + ", on the card already, can't be opened to see what it is (another program may have it open): try again in a moment";
+        error = qilin::utf8_path(p->filename()) + ", on the card already, can't be opened to see what it is (another program has it open): try again in a moment, or move that file out of the card's folder";
         return false;
     }
     if (same && !replace) {
@@ -1045,12 +1076,12 @@ Outcome do_format(uint32_t slot) {
         for (const fs::path& p : others) {
             // Only a card file (as the scan reads one): anything else in the folder is left alone.
             std::string why;
-            bool held = false;
-            if (!read_entry(p, why, patience, held)) {
-                if (held) {
+            auto unread = copies::Unread::no;
+            if (!read_entry(p, why, patience, unread)) {
+                if (unread != copies::Unread::no) {
                     rt::log("saves: %s couldn't be read to format the card: it stays", qilin::utf8_path(p).c_str());
-                    tell_player("Formatting the card left " + qilin::utf8_path(p.filename()) + " on it (held by another program?).");
-                    result = kIoError;
+                    tell_player("Formatting the card left " + qilin::utf8_path(p.filename()) + " in its folder: " + why + ".");
+                    if (unread == copies::Unread::held) result = kIoError;
                 }
                 continue;
             }
@@ -1122,16 +1153,16 @@ Outcome do_create(Cpu& c, uint32_t slot, const std::string& name, uint32_t size,
         rt::log("saves: no new %s is made: %s couldn't be read when the card was looked at, and may be it", host_name(f).c_str(),
                 qilin::utf8_path(*held).c_str());
         tell_player("No new save is made: " + qilin::utf8_path(held->filename()) +
-                    ", on the card already, couldn't be opened. Close the game and start it again to use it.");
+                    ", on the card already, couldn't be opened. Close the game and start it again to use it, or move that file out of the card's folder.");
         return refuse(kIoError);
     }
     const auto unreadable = [slot](const Entry& made) {  // (held since)
         const fs::path first = card_folder(slot) / (host_name(made) + kSuffix);
         std::string why;
-        bool held = false;
+        auto unread = copies::Unread::no;
         copies::Patience patience{kMenuWaits};
         if (std::error_code ec; !fs::exists(first, ec) && !ec) return false;
-        if (read_entry(first, why, patience, held) || !held) return false;
+        if (read_entry(first, why, patience, unread) || unread != copies::Unread::held) return false;
         say_held(slot, first);
         return true;
     };
@@ -1808,8 +1839,8 @@ fs::path card_export_folder() { return user() / "exported-saves"; }
 bool card_export(const fs::path& file, const fs::path& folder, fs::path& written, std::string& error) {
     std::string why;
     copies::Patience patience{kMenuWaits};
-    bool held = false;
-    const std::optional<Entry> f = read_entry(file, why, patience, held);
+    auto unread = copies::Unread::no;
+    const std::optional<Entry> f = read_entry(file, why, patience, unread);
     std::vector<uint8_t> bytes;
     if (!f || !read_whole(file, bytes)) {
         error = qilin::utf8_path(file.filename()) + " can't be read" + (why.empty() ? std::string() : " (" + why + ")");
