@@ -4,7 +4,7 @@
 
 ## [0.1.0] - 2026-12-25
 
-The first release, an early test version. All four games start and run in scripted tests on Windows; nobody has played them by hand.
+The first release, an early test version.
 
 ### Changed
 
