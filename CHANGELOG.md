@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- When the graphics driver is away for a while (an update can take a minute), the window waits for it and can be closed. The game ended if the driver wasn't back within a second.
+- Windows: a texture pack's picture in a folder with half a character in its name (rare) is passed over; it ended the game.
 - When the graphics driver stops or restarts while you play, each player keeps the same controller. Two players could find theirs swapped afterwards, by who pressed a button first.
 - Less work for the processor: models that don't change are prepared once and kept, instead of anew for each picture, and the drawing commands take a shorter way to the graphics processor. The pictures are the same.
 - Pictures of many small parts take less work: a test picture of 1,080 parts, each with its own material and place, is prepared in 12 to 21% less time.
