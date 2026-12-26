@@ -1288,6 +1288,7 @@ int main(int argc, char** argv) {
         if (menu) menu->restart_if_waiting();  // (the player asked for one: the program started next has a device of its own)
         menu.reset();
         renderer.reset();
+        if (display) display->leave_pads();  // (the players keep their controllers and places)
         display.reset();
         static const std::string told = std::string("The graphics driver stopped, and ") + avf::game().title +
                                         " can't go on drawing. Your saves are safe: start the game again. If it keeps happening, update the graphics "
