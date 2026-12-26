@@ -88,6 +88,7 @@
 #include "qilin/host/screen_rest.hpp"
 #include "qilin/host/pad.hpp"
 #include "qilin/host/session_end.hpp"
+#include "qilin/host/thread_priority.hpp"
 #include "qilin/host/wheel_force.hpp"
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_cpuinfo.h>
@@ -518,6 +519,7 @@ int main(int argc, char** argv) {
     timeBeginPeriod(1);
 #endif
     avf::tune_process();  // Windows 11: no throttling when the window is hidden or covered
+    qilin::host::raise_through_desktop();  // (Linux: where the player has no right to one)
     // The main loop presents frames: ahead of shader compiles and cache saves.
     avf::set_this_thread_priority(avf::Priority::high);
     bool headless = false, offscreen = false;
