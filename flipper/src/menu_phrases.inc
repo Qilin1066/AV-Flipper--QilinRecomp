@@ -314,6 +314,7 @@
 {"Smooth (bilinear; off: sharp pixels)", {"Weich (bilinear; aus: scharfe Pixel)", "Lisse (bilinéaire ; sans : pixels nets)", "Suave (bilineal; sin marcar: píxeles nítidos)", "Morbido (bilineare; senza: pixel netti)"}},
 {"Vsync (off: the lowest latency, may tear)", {"Vsync (aus: geringste Verzögerung, Bild kann reißen)", "Vsync (sans : latence minimale, déchirures possibles)", "Vsync (sin ella: latencia mínima, puede haber cortes)", "Vsync (senza: latenza minima, possibili strappi)"}},
 {"(off while the frame rate is Unlimited)", {"(aus, solange die Bildrate unbegrenzt ist)", "(désactivée tant que la fréquence d'images est illimitée)", "(desactivada mientras la tasa de imágenes sea ilimitada)", "(disattivato finché la frequenza è illimitata)"}},
+{"(60 at most while this device saves its battery)", {"(höchstens 60, solange dieses Gerät Akku spart)", "(60 au plus tant que cet appareil économise sa batterie)", "(60 como máximo mientras este dispositivo ahorra batería)", "(al massimo 60 mentre questo dispositivo risparmia batteria)"}},
 {"Frame rate", {"Bildrate", "Images par seconde", "Imágenes por segundo", "Immagini al secondo"}},
 {"60 (original)", {"60 (Original)", "60 (original)", "60 (original)", "60 (originale)"}},
 {"50 (original)", {"50 (Original)", "50 (original)", "50 (original)", "50 (originale)"}},
