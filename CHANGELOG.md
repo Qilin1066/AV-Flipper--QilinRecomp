@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
+- When the graphics driver stops or restarts while you play, each player keeps the same controller. Two players could find theirs swapped afterwards, by who pressed a button first.
 - Less work for the processor: models that don't change are prepared once and kept, instead of anew for each picture. The pictures are the same.
+- Pictures of many small parts take less work: a test picture of 1,080 parts, each with its own material and place, is prepared in 12 to 21% less time.
 - The first time you start the game, its language is your system's, if your disc has it. It was always English. A language you have chosen stays.
 - Android: with nothing set, the picture is drawn at the game's own size and frame rate, which asks far less of the phone. Both can be raised in the settings menu; what you have set stays.
 - Phones and tablets: a new installation pauses the game when a call or another app comes over it. The setting is in the menu, as before.
@@ -34,7 +36,6 @@
 - Windows: a file with half a character in its name (rare) no longer ends the program when it lies beside a disc.
 - Mac: Apple's Metal accepts the game's shader again. It had refused it, and nothing was drawn.
 - Mac: textures seen from far away have the detail the game asks for, and the texture LOD bias setting works. Metal ignored both.
-- Mac, iPad and iPhone: with MSAA on, pictures with parts cut out of them no longer have those parts filled in where the game tests the depth first.
 - A shadow, or another picture the game draws first and then lays over the scene, no longer goes missing now and then on an NVIDIA graphics card.
 - Android: when memory is short and Android ends a part of the build, that part is started again, up to twice, instead of the whole build stopping.
 - Android: a copy or a build that was cut off is told of when you next open the app.
