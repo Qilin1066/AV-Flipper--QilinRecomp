@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Mac: the game draws again. A name in the shader is a reserved word to Apple's Metal, which refused the whole shader. Tested with the drawing tests on an Apple M1, not yet in the game.
+- Mac: textures seen from far away use the level of detail the game asks for, and the texture LOD bias setting works. Metal ignored both. Tested with the drawing tests on an Apple M1.
 - The launcher's Update button finishes (launcher 43): the new version was put in place, but the launcher then stayed at "Unpacking and installing..." for good. 0.1.0 and 0.1.1 still do that when they update to this version: end the launcher (on Windows with Task Manager; restarting the computer does it too), then start it again, and the new version is there.
 - Memory cards: a save another program (a virus scanner, a cloud folder) holds as the game starts is waited for, and if it stays held the game says which file it is. No second save is made beside it any more, and none is imported beside it.
 - Memory cards: where a card's folder has two copies of one save, the game uses the one written last, says so once, and the settings menu shows which copy is used and which isn't. While the newer copy can't be read, the older one isn't played in its place.

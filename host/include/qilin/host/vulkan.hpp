@@ -9,6 +9,9 @@
 #pragma once
 
 #include <volk.h>
+#if defined(__APPLE__)
+#include <vulkan/vulkan_beta.h>  // VK_KHR_portability_subset
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -129,6 +132,9 @@ struct Gpu {
     bool dynamic_blend = false, dynamic_logic = false;
     // Anisotropic texture filtering: the most the device allows, or 1 without it.
     float max_anisotropy = 1.0f;
+    // Whether a sampler's LOD bias has an effect. Metal's samplers have none (VK_KHR_portability_subset's
+    // samplerMipLodBias): the shader adds it there.
+    bool sampler_lod_bias = true;
     // QILIN_PLAIN_GPU=1 (tests): every optional feature above off, whatever the device has, as on
     // the plainest GPU the renderer draws with (the presents' own two stay).
     // Every device here that could draw (the settings menu offers them).
