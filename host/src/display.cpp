@@ -353,6 +353,18 @@ struct Display::Impl {
     // A controller's key: its SDL path when last opened, as controller_path_fingerprint has it. Those chosen
     // for a player are kept from one run to the next (Options::controller_history).
     ControllerPaths last_paths;
+    // The controllers from a display to the one made in its place (Display::leave_pads).
+    struct KeptPads {
+        std::vector<Pad> pads;
+        std::vector<std::string> joined;
+        ControllerPaths last_paths;
+        decltype(Impl::selected) selected;
+    };
+    static std::optional<KeptPads>& kept_pads() {
+        static std::optional<KeptPads> kept;
+        return kept;
+    }
+    bool pads_left = false;  // left for the next display: SDL's gamepads aren't stopped with this one
     bool history_failed = false;  // (said once)
     bool log_input = false;    // AVF_INPUT_LOG: every change of the buttons
     uint32_t logged = 0;
@@ -1123,6 +1135,11 @@ Display::Display(const Options& options) : impl_(std::make_unique<Impl>()) {
 #endif
         d.sticks.open_all();
         d.last_paths = load_controller_paths(options.controller_history);
+        if (auto kept = std::exchange(Impl::kept_pads(), std::nullopt)) {
+            SDL_QuitSubSystem(SDL_INIT_GAMEPAD);  // (counted twice now: once is this display's)
+            d.pads = std::move(kept->pads), d.joined = std::move(kept->joined), d.last_paths = std::move(kept->last_paths);
+            d.selected = std::move(kept->selected);
+        }
         d.open_all_pads();  // those already connected (not only the ones SDL announces later)
         const SDL_DisplayID on = display_named(options.monitor);
         SDL_PropertiesID props = SDL_CreateProperties();
@@ -1255,7 +1272,7 @@ Display::~Display() {
         SDL_DestroyWindow(d.window);
         // Only what this display started: SDL_Quit would also end the sound
         // output's audio subsystem, which it owns and quits itself.
-        SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD);
+        SDL_QuitSubSystem(d.pads_left ? SDL_INIT_VIDEO : SDL_INIT_VIDEO | SDL_INIT_GAMEPAD);
     }
 }
 
@@ -1508,6 +1525,16 @@ void Display::set_player_controllers(const std::array<std::string, kPlayerPlaces
     rumble_off();
     impl_->selected = identities;
     impl_->remember_chosen_controllers();
+}
+void Display::leave_pads() {
+    Impl& d = *impl_;
+    if (!d.window || d.pads_left) return;
+    rumble_off();
+    Impl::KeptPads kept;
+    kept.pads = std::exchange(d.pads, {}), kept.joined = std::exchange(d.joined, {}), kept.last_paths = d.last_paths;
+    kept.selected = d.selected;
+    Impl::kept_pads() = std::move(kept);
+    d.pads_left = true;
 }
 void Display::reset_player_order() { rumble_off(); impl_->joined.clear(); for (auto& pad : impl_->pads) pad.pressed = false; }
 bool Display::pad_connected(int place) const { return impl_->pad_at(place) != nullptr; }

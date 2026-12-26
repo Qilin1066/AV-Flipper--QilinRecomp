@@ -667,6 +667,9 @@ void clear_after_lines(Target& t, Gx& g) {
 // clear before it, and leaves unwritten what the next clear wipes. What is outside, or not
 // cleared, must be there afterwards all the same, from one frame to the next.
 void planned_passes(Target& t, Gx& g) {
+    const char* const how = std::getenv("AVF_EFB_PASSES");
+    const bool whole = how && std::strcmp(how, "whole") == 0;  // (nothing is planned: the pictures alone are checked)
+    if (whole) std::printf("skip the passes' counts and bytes: AVF_EFB_PASSES=whole\n");
     const auto copy = [&](uint32_t dest, uint32_t y, uint32_t height, uint32_t cmd) {
         g.BP(0x49, y << 10), g.BP(0x4A, 639u | ((height - 1) << 10));
         g.BP(0x4B, dest >> 5), g.BP(0x4D, 640 / 16), g.BP(0x4E, 256);
@@ -740,7 +743,7 @@ void planned_passes(Target& t, Gx& g) {
     const avf::EfbTraffic after = t.renderer.efb_traffic();
     const uint64_t passes = after.passes - before.passes, read = after.read - before.read, written = after.written - before.written;
     const uint64_t one = uint64_t{640} * 528 * 4 * t.renderer.scale() * t.renderer.scale();
-    check(is(at(px, 320, 264), 0, 0, 255) && passes == 1 && read == 0 && written == one,
+    check(is(at(px, 320, 264), 0, 0, 255) && (whole || (passes == 1 && read == 0 && written == one)),
           "a frame over a cleared EFB: " + std::to_string(passes) + " pass, " + std::to_string(read) + " bytes read, " + std::to_string(written) +
               " written (" + std::to_string(one) + ")");
     g.clear();
@@ -787,7 +790,7 @@ void planned_passes(Target& t, Gx& g) {
         copy(kXfb, 0, 528, kToXfb | kClears);
         px = t.shown();
         const uint64_t made = t.renderer.efb_traffic().passes - passes_before;
-        check(is(at(px, 300, 200), 0, 0, 0) && is(at(px, 624, 200), 0, 0, 255) && is(at(px, 300, 500), 0, 0, 255) && made == 3,
+        check(is(at(px, 300, 200), 0, 0, 0) && is(at(px, 624, 200), 0, 0, 255) && is(at(px, 300, 500), 0, 0, 255) && (whole || made == 3),
               "multisampling, a copy of a part that it clears: " + rgb(at(px, 300, 200)) + " | " + rgb(at(px, 624, 200)) + " | " + rgb(at(px, 300, 500)) + ", " +
                   std::to_string(made) + " passes");
         scissor(0, 0, 640, 528);
@@ -4337,6 +4340,68 @@ int bench(host::Gpu& gpu, unsigned players, unsigned frames, unsigned strip, uns
     return 0;
 }
 
+// avf_render_test --bench-draws [draws] [frames]: what a frame of many small draws, each with a state of its own,
+// costs to decode and record (F-Zero GX's race: 1,080 draws of 25 vertices, 1,076 states, 3.3 blocks a state).
+// No GPU. Each draw is a display list of one strip with its matrices and its material before it, written as
+// a game's library does: whole, though most of it is what it was. A line for each kind of change alone, and all.
+int bench_draws(unsigned draws, unsigned frames) {
+    RaceFrame lists(5);
+    std::vector<RaceFrame::List> parts;
+    for (unsigned i = 0; i < 270; ++i) parts.push_back(lists.list(1, 25, 1000 + i));  // (each four times a frame)
+    Stream st;
+    enum : unsigned { kMatrix = 1, kNormal = 2, kColor = 4, kTexture = 8, kStages = 16 };
+    const float camera[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    const auto frame = [&](unsigned changes, unsigned n) {
+        st.bp(0x66, 0);
+        st.xff(0x1020, {0.03f, 0, -0.04f, 0, -1.0f / 99.0f, -100.0f / 99.0f}), st.xf(0x1026, {0});
+        st.cp(0xA0, RaceFrame::kPos), st.cp(0xB0, 12), st.cp(0xA1, RaceFrame::kNrm), st.cp(0xB1, 6), st.cp(0xA4, RaceFrame::kUv), st.cp(0xB4, 4);
+        for (unsigned d = 0; d < draws; ++d) {
+            const auto of = [&](unsigned kind, uint32_t every = 1) { return changes & kind ? d / every : 0; };
+            const float move = float(of(kMatrix) + (changes & kMatrix ? n % 4 : 0)), turn = float(of(kNormal) % 100) / 100.0f;
+            const float mv[12] = {1, 0, 0, move, 0, 1, 0, move / 2, 0, 0, 1, -10};
+            st.tagged(0x0000, mv, 0x80300000u + 64 * d, camera);
+            st.xff(0x0400, {1, turn, 0, -turn, 1, 0, 0, 0, 1});
+            // The material: colours by the channels and the TEV's registers, a texture, the first of two stages.
+            const uint32_t color = of(kColor), stages = of(kStages, 4) % 5;
+            st.xf(0x100A, {0x202020FFu, 0x202020FFu, 0x808080FFu + (color << 8), 0xFFFFFFFFu});
+            st.bp(0x00, 1u | (1u << 4) | (1u << 10)), st.bp(0x40, 1u | (3u << 1) | (1u << 4)), st.bp(0x41, 1u << 3), st.bp(0xF3, (7u << 16) | (7u << 19));
+            for (uint32_t c = 0; c < 4; ++c) st.bp(0xE0 + 2 * c, 0x800000u | ((color + c) & 0xFF)), st.bp(0xE1 + 2 * c, 0x800000u | (color * 3 & 0xFF));
+            st.texture(RaceFrame::kTex + (of(kTexture) % RaceFrame::kTextures) * 4096, 64, 64, 1);
+            st.bp(0xC1, (5u << 4) | (7u << 7) | (7u << 10) | (7u << 13) | (1u << 19));
+            st.bp(0xC2, 15u | (15u << 4) | (15u << 8) | (stages << 12) | (1u << 19)), st.bp(0xC3, (7u << 4) | (7u << 7) | (7u << 10) | (1u << 19));
+            for (uint32_t s = 0; s < 4; ++s) st.bp(0xF6 + 2 * s, 0 | (1u << 2)), st.bp(0xF7 + 2 * s, 2 | (3u << 2));
+            st.cp(0x50, (3u << 9) | (3u << 11)), st.cp(0x60, 3u);
+            st.cp(0x70, 1u | (4u << 1) | (3u << 10) | (1u << 13) | (5u << 14) | (1u << 21) | (3u << 22) | (8u << 25));
+            const RaceFrame::List& l = parts[d % parts.size()];
+            st.call(l.at, l.bytes);
+        }
+        st.end_frame(608, 448);
+    };
+    static constexpr struct {
+        const char* name;
+        unsigned changes;
+    } kKinds[] = {{"nothing changes", 0}, {"position matrix", kMatrix}, {"both matrices", kMatrix | kNormal}, {"colours", kColor},
+                  {"texture", kTexture}, {"stages", kStages}, {"matrices and texture", kMatrix | kNormal | kTexture}, {"all", 31}};
+    gx::set_rendering(true, true);
+    st.setup(), st.send();
+    for (const auto& kind : kKinds) {
+        std::vector<double> ms;
+        size_t made = 0, states = 0, blocks = 0;
+        for (unsigned n = 0; n < frames + 10; ++n) {
+            frame(kind.changes, n);
+            const uint64_t t0 = gx::now_ns();
+            st.send();
+            const uint64_t t1 = gx::now_ns();
+            while (auto f = gx::next_frame(0)) made = f->draws.size(), states = f->states.size(), blocks = f->states.blocks(), gx::recycle_frame(std::move(f));
+            if (n >= 10) ms.push_back(double(t1 - t0) / 1e6);
+        }
+        std::printf("%-22s %.3f ms a frame (median; fastest %.3f); %llu draws, %llu states of %.2f new blocks\n", kind.name, median(ms),
+                    *std::min_element(ms.begin(), ms.end()), static_cast<unsigned long long>(made), static_cast<unsigned long long>(states),
+                    double(blocks) / double(std::max<size_t>(1, states)));
+    }
+    return 0;
+}
+
 // avf_render_test --mtxtag: the bytes mtxtag.cpp's two loaders write to the FIFO for a fixed
 // set of matrices and slots, in hex, for tools/check/mtxtag_check.py to compare with what the
 // game's own code writes for the same.
@@ -5780,6 +5845,32 @@ int between_picture_dff(const char* path, const char* out, float phase, unsigned
 const rt::FunctionEntry kNoFunctions[] = {{0x80004000u, [](rt::Cpu&) {}}};
 
 
+// As on a GPU without dual-source blending: the EFB's depth has a stencil beside it, for the constant
+// alpha's second pass. What reads the depth and what draws with that pass, once more, with the samples
+// AVF_MSAA says (the test of its own that runs it says 4).
+int without_dual_source(const host::Gpu& gpu) {
+    host::Gpu without = gpu;
+    without.dual_src_blend = false;
+    Target t(without);
+    Gx g;
+    g.setup();
+    planned_passes(t, g);
+    depth_copy(t, g);
+    t.finish(g, false);
+    Stream st;
+    depth_copies(t, st);
+    z_on_time(t, st, false);
+    z_peeks(t, st);
+    color_peeks(t, st);
+    constant_alpha(t, st, "a second pass by stencil");
+    copy_depths(t, st);
+    pixel_formats(t, st);
+    stream_begin(st), st.end_frame(), st.send();
+    t.shown();
+    std::printf("%s\n", g_failures ? "FAILED" : "all passed");
+    return g_failures ? 1 : 0;
+}
+
 }  // namespace
 
 // flipper_render_test --pe: the pixel engine's interrupts are levels until GX acknowledges them, as on the
@@ -6211,6 +6302,7 @@ int main(int argc, char** argv) {
     if (argc >= 2 && std::strcmp(argv[1], "--pack-test") == 0) return pack_test();
     if (argc >= 2 && std::strcmp(argv[1], "--mtxtag") == 0) return mtxtag_bytes();
     if (argc >= 2 && std::strcmp(argv[1], "--mtxtag-check") == 0) return mtxtag_check();
+    if (argc >= 2 && std::strcmp(argv[1], "--bench-draws") == 0) return bench_draws(count_argument(argc, argv, 2, 1080), count_argument(argc, argv, 3, 300));
     if (argc >= 2 && std::strcmp(argv[1], "--pipe") == 0) return pipe_bytes(argc >= 3 && std::strcmp(argv[2], "bench") == 0);
     if (!vulkan_13_device()) {
         std::puts("render_test: no Vulkan 1.3 device here: skipped");
@@ -6275,6 +6367,11 @@ int main(int argc, char** argv) {
     std::printf("device: %s (logic ops %s, wide lines %s, large points %s)\n", gpu.name.c_str(), gpu.logic_op ? "yes" : "no",
                 gpu.wide_lines ? "yes" : "no", gpu.large_points ? "yes" : "no");
     gx::set_rendering(true);
+    if (argc >= 2 && std::strcmp(argv[1], "--no-dual-source-test") == 0) {
+        const int code = without_dual_source(gpu);
+        gpu.destroy();
+        return code;
+    }
     if (argc >= 2 && std::strcmp(argv[1], "--scaled-copy-test") == 0) {  // (a renderer at 2x of its own, in its own run)
         scaled_copy_filter(gpu);
         gpu.destroy();
