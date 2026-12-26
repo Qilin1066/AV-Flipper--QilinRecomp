@@ -5230,11 +5230,45 @@ void degenerate_after_change() {
     if (f) gx::recycle_frame(std::move(f));
 }
 
+// Register writes of what is there already (the decoder passes over them): a colour register and a konstant
+// share an address, a write under a mask touches only its bits, and the mask is gone after any write.
+void repeated_writes() {
+    Stream st;
+    stream_begin(st);
+    const auto draw = [&] { stream_quad(st, 0, 0, 8, 8, -0.5f, 0xFFFFFFFFu); };
+    const uint32_t konst = 0x800000u | 0x11u, color = 0x22u;
+    st.bp(0xE0, konst), st.bp(0xE0, color), draw();
+    st.bp(0xE0, color), st.bp(0xE0, konst + 1), st.bp(0xE0, konst + 1), draw();
+    st.bp(0xE0, color + 1), st.bp(0xE0, color + 1), draw();
+    st.bp(0xF4, 0x123456u), draw();
+    st.bp(0xFE, 0x0000FFu), st.bp(0xF4, 0xABCDEFu), draw();                       // one byte of it
+    st.bp(0xFE, 0x0000FFu), st.bp(0xF4, 0x1234EFu), st.bp(0xF4, 0x654321u), draw();  // nothing new, but the mask is used up
+    st.bp(0xFE, 0), st.bp(0xF4, 0x111111u), st.bp(0xE0, color + 2), draw();        // none of it (the colour: a draw of its own)
+    st.bp(0xFE, 0), st.bp(0xF4, 0x654321u), st.bp(0xF4, 0x222222u), draw();        // nor here, and used up as well
+    st.end_frame();
+    st.send();
+    const auto f = gx::next_frame(0);
+    if (!f || f->draws.size() != 8) return check(false, "repeated register writes: eight draws");
+    struct Want {
+        int32_t color, konst;
+        uint32_t z;
+    };
+    static constexpr Want wants[8] = {{0x22, 0x11, 0}, {0x22, 0x12, 0}, {0x23, 0x12, 0}, {0x23, 0x12, 0x123456}, {0x23, 0x12, 0x1234EF}, {0x23, 0x12, 0x654321},
+                                    {0x24, 0x12, 0x654321}, {0x24, 0x12, 0x222222}};
+    bool right = true;
+    for (size_t i = 0; i < 8; ++i) {
+        const gx::State s = f->states[f->draws[i].state];
+        right &= s.tev_regs[0][0] == wants[i].color && s.konst[0][0] == wants[i].konst && s.bp[0xF4 / 4][0xF4 % 4] == wants[i].z;
+    }
+    check(right, "register writes of what is there already change nothing, and masks and shared addresses hold");
+}
+
 int decode_test() {
     using namespace decode;
     const bool force_full = [] { const char* e = std::getenv("AVF_FULL_VERTICES"); return e && *e && *e != '0'; }();
     avf::init_gpu();
     gx::set_rendering(true);
+    repeated_writes();
     Random r{2026};
     float last[3][3] = {{0, 0, 1}};  // the last normal, tangent and binormal sent (before any: +z, the recorder's)
     unsigned index = 0, layouts_seen[gx::kLayouts] = {};
