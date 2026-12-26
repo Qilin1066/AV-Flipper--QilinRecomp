@@ -1257,6 +1257,7 @@ int main(int argc, char** argv) {
     const auto drop_frames = [] { while (auto f = avf::gx::next_frame(0)) avf::gx::frame_dropped(*f), avf::gx::recycle_frame(std::move(f)); };
     std::function<void()> live_step;        // the window held by the mouse (below)
     const char* lost_while_held = nullptr;  // the device lost during it
+    bool focus_paused = false;  // Settings::pause_unfocused: the game parked while the window hasn't the focus
     const auto draw_again = [&](const char* call) {
         const auto now = std::chrono::steady_clock::now();
         std::erase_if(losses, [now](auto t) { return now - t > std::chrono::minutes(2); });
@@ -1319,7 +1320,7 @@ int main(int argc, char** argv) {
         newest_xfb = 0, newest_foretold = vi_pending = was_between = was_unlimited = false;
         arrived_ns = next_present_ns = 0;
         drawing_again_at = avf::frame_count();
-        if (audio) audio->set_paused(false);
+        if (audio && !focus_paused) audio->set_paused(false);
         avf::request_background_pause(false);
         if (menu) menu->notify("The graphics driver stopped and was started again. The game goes on where it was.");
         rt::log("drawing again after the lost device, %.1f s later",
@@ -1392,7 +1393,6 @@ int main(int argc, char** argv) {
     };
     if (windowed) display->set_live_resize(live_step);
     [[maybe_unused]] avf::SleepWatch sleep_watch;  // Settings::pause_asleep
-    [[maybe_unused]] bool focus_paused = false;    // Settings::pause_unfocused: the game parked while the window hasn't the focus
     int joined_pads = 0;                           // the controllers that have played (Display::joined_pads), as of the last pass
     int host_quits = 0;                            // of g_host_quit, those taken
     for (;;) try {
@@ -1479,7 +1479,7 @@ int main(int argc, char** argv) {
 #endif
             if (act.back) {
                 avf::request_background_pause(false);
-                if (audio) audio->set_paused(false);
+                if (audio && !focus_paused) audio->set_paused(false);
                 if (act.dropped && renderer) {
                     // The frames dropped had textures new to them: all are handed over again.
                     renderer->forget_textures();
@@ -1581,8 +1581,8 @@ int main(int argc, char** argv) {
                 continue;
             }
         }
-#if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
-        // [display] pause_unfocused: another window has the focus, the game parks (its time stopped, its
+#if !defined(QILIN_IOS)  // (iPadOS: out of the front is the background, above)
+        // [display] pause_unfocused: another window (Android: another app) has the focus, the game parks (its time stopped, its
         // sound paused) as for the menu, the last picture kept; back when this one has it again.
         if (display && display->sdl_window()) {
             const bool away = settings.pause_unfocused && !display->focused() && !quit_by && g_pictures_shown.load(std::memory_order_relaxed);

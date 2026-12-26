@@ -132,8 +132,8 @@ struct Settings {
     // Where it was left (kWindowCentered: the middle of its display), and whether maximised.
     int window_x = kWindowCentered, window_y = kWindowCentered;
     bool window_maximized = false;
-#if defined(QILIN_ANDROID) || defined(QILIN_IOS)
-    bool pause_unfocused = true;      // the game stands still while another app has the focus (split screen, a call)
+#if defined(QILIN_ANDROID)
+    bool pause_unfocused = true;      // the game stands still while another app has the focus (split screen, the notifications, a call's screen)
 #else
     bool pause_unfocused = false;     // the game stands still while another window has the focus
 #endif
