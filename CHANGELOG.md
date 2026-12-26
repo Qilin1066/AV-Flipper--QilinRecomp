@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- The settings menu and the hint at the start call Back and Start by the names on your controller: View and Menu, or Create and Options, instead of an Xbox 360 controller's.
 - When the graphics driver is away for a while (an update can take a minute), the window waits for it and can be closed. The game ended if the driver wasn't back within a second.
 - Windows: a texture pack's picture in a folder with half a character in its name (rare) is passed over; it ended the game.
 - When the graphics driver stops or restarts while you play, each player keeps the same controller. Two players could find theirs swapped afterwards, by who pressed a button first.

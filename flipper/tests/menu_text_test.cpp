@@ -354,6 +354,18 @@ void test_widths(const std::filesystem::path& folder) {
     check(measured > 400, "menu.cpp's widgets are found");
 }
 
+// The names on the player's controller stand in for an Xbox 360 pad's (pad_words.hpp).
+void test_button_names() {
+    namespace say = avf::text;
+    static constexpr say::ButtonWords kPad{"Create + Options"};
+    const Language before = say::g_language.exchange(Language::English);
+    say::g_buttons = &kPad;
+    check(say::say("(controller: Back + Start)") == "(controller: Create + Options)", "a controller's own Back and Start");
+    say::g_buttons = nullptr;
+    check(say::say("Back + Start") == "Back + Start", "an Xbox 360 pad's names");
+    say::g_language = before;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -378,6 +390,7 @@ int main(int argc, char** argv) {
     test_as_the_launcher();
     test_code(folder);
     test_messages();
+    test_button_names();
     test_widths(folder);
     ImGui::EndFrame();
     ImGui::DestroyContext();

@@ -34,6 +34,7 @@
 #include "enhance.hpp"
 #include "menu_text.hpp"
 #include "menu_widgets.hpp"
+#include "pad_words.hpp"
 #include "../games/game.hpp"
 #include "input.hpp"
 #include "input_map.hpp"
@@ -420,6 +421,7 @@ Menu::Menu(host::Display& display, Settings& settings, std::filesystem::path fol
 // One pass's ImGui frame: the window's input and size through SDL, or (scripted, offscreen) the picture's size at 60 a second.
 void Menu::new_frame() {
     follow_scale();
+    avf::text::name_buttons();
     ImGui_ImplVulkan_NewFrame();
     if (sdl_backend_) {
         // SDL's ImGui backend shows the cursor again at every NewFrame: not while it is hidden for resting.
