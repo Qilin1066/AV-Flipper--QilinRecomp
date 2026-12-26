@@ -99,7 +99,7 @@ int usage(std::FILE* to = stderr) {
                "  qilin coverage <main.dol> [--list]\n"
                "  qilin suspects <main.dol>\n"
                "  qilin polls   <main.dol>\n"
-               "  qilin lift    <main.dol> -o <dir> [--plan plan.tsv | --plans <dir>] [--files n] [--leaf-single] [--no-ps-vectors] [--full-sync] [--rel-disc <image> [--study]] [--game ID]\n"
+               "  qilin lift    <main.dol> -o <dir> [--plan plan.tsv | --plans <dir>] [--files n] [--leaf-single] [--no-ps-vectors] [--no-pipe-runs] [--full-sync] [--rel-disc <image> [--study]] [--game ID]\n"
                "  qilin modules <disc image> [--prefix text] [-o out.inc]\n"
                "  qilin sdk     <main.dol> [--game ID] [-o out.txt]\n"
                "  qilin shapes  <known disc image> --plans <dir> [--names source.cpp]... -o shapes_<id>.inc\n"
@@ -114,7 +114,7 @@ struct Args {
     std::optional<std::string> out, json, plan, plans, rel_disc, game, prefix;
     std::vector<std::string> names;
     uint32_t base = 0, files = 0;
-    bool list = false, leaf_single = false, full_sync = false, no_ps_vectors = false, study = false;
+    bool list = false, leaf_single = false, full_sync = false, no_ps_vectors = false, no_pipe_runs = false, study = false;
 };
 
 uint32_t parse_u32(std::string_view s) {
@@ -163,6 +163,7 @@ Args parse_args(std::span<char*> argv) {
         else if (arg == "--full-sync") a.full_sync = true;
         else if (arg == "--study" && a.command == "lift") a.study = true;
         else if (arg == "--no-ps-vectors") a.no_ps_vectors = true;
+        else if (arg == "--no-pipe-runs") a.no_pipe_runs = true;
         else if (arg.starts_with("-")) throw Failure{std::format("unknown option {}", arg)};
         else if (a.input.empty()) a.input = arg;
         else throw Failure{std::format("unexpected argument {}", arg)};
@@ -832,6 +833,7 @@ int cmd_lift(const Args& a) {
         LiftInput input = lift_input(cfg, f);
         input.single_leaf_only = a.leaf_single;  // (single mode as it was, to measure against)
         input.paired_vectors = !a.no_ps_vectors;  // (paired singles as two floats each, to measure against)
+        input.pipe_runs = !a.no_pipe_runs;       // (each store to the pipe by itself, to measure against)
         input.callee_regs = callee_regs;         // (--full-sync: nothing known, everything goes back and forth)
         input.xer_sticky_zero = xer_sticky_zero;
         input.small_data_fixed = small_data_fixed, input.r2_value = r2_value, input.r13_value = r13_value;
