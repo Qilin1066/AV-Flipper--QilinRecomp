@@ -96,6 +96,7 @@
     <string name="p_could_not_restore">Could not restore the saves</string>
     <string name="p_not_saves">This isn\'t a saves file of this app.</string>
     <string name="p_no_saves">This saves file holds no saves.</string>
+    <string name="p_saves_damaged">The saves file can\'t be read: it is damaged, or wasn\'t copied whole.</string>
     <string name="p_folder_in_place">A folder stands where the file %1$s goes.</string>
     <string name="p_copy_cancelled">The copy was stopped. Nothing was changed.</string>
     <string name="p_copy_short">The copy stopped after %1$s of %2$s MB. If the image is on a cloud drive, download it to the phone first, then choose it again.</string>
@@ -263,6 +264,7 @@
         <item>@string/p_could_not_restore</item>
         <item>@string/p_not_saves</item>
         <item>@string/p_no_saves</item>
+        <item>@string/p_saves_damaged</item>
         <item>@string/p_folder_in_place</item>
         <item>@string/p_copy_cancelled</item>
         <item>@string/p_copy_short</item>

@@ -92,6 +92,7 @@
     <string name="p_could_not_restore">Les parties n\'ont pas pu être restaurées</string>
     <string name="p_not_saves">Ce n\'est pas un fichier de parties de cette application.</string>
     <string name="p_no_saves">Ce fichier ne contient aucune partie.</string>
+    <string name="p_saves_damaged">Le fichier de parties est illisible : il est endommagé ou n\'a pas été copié en entier.</string>
     <string name="p_folder_in_place">Un dossier se trouve à la place du fichier %1$s.</string>
     <string name="p_copy_cancelled">La copie a été arrêtée. Rien n\'a été modifié.</string>
     <string name="p_copy_short">La copie s\'est arrêtée après %1$s Mo sur %2$s. Si l\'image est dans un espace en ligne, téléchargez-la d\'abord sur le téléphone, puis choisissez-la à nouveau.</string>
