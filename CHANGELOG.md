@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- When the graphics driver stops or restarts while you play, each player keeps the same controller. Two players could find theirs swapped afterwards, by who pressed a button first.
 - Less work for the processor: models that don't change are prepared once and kept, instead of anew for each picture. The pictures are the same.
 - Pictures of many small parts take less work: a test picture of 1,080 parts, each with its own material and place, is prepared in 12 to 21% less time.
 - The first time you start the game, its language is your system's, if your disc has it. It was always English. A language you have chosen stays.
