@@ -83,6 +83,8 @@
 #include "qilin/host/display.hpp"
 #include "qilin/host/motion.hpp"
 #include "qilin/host/pacing.hpp"
+#include "qilin/host/power_saving.hpp"
+#include "qilin/host/screen_rest.hpp"
 #include "qilin/host/pad.hpp"
 #include "qilin/host/session_end.hpp"
 #include "qilin/host/wheel_force.hpp"
@@ -1541,6 +1543,7 @@ int main(int argc, char** argv) {
             if (menu->quit_requested() && !quit_by) leave("quit from the settings menu");
             if (menu->take_controls_changed()) look_up_controls();
             if (menu->take_reload_textures()) apply_texture_packs(true);  // (read now; drawn from once the menu closes)
+            qilin::host::rest_screen(menu->is_open() || focus_paused);  // (the game and its sound wait: the screen may go off)
             if (menu->is_open()) {  // the game is parked: the last picture, with the menu over it
                 wait_control_release = true;
                 analog_waiting = false;
@@ -1816,10 +1819,14 @@ int main(int argc, char** argv) {
         // A frame rate of the player's own (custom) is the rate presents are made at instead.
         const double display_hz = present_hz_override > 0 ? present_hz_override : avf::g_display_hz.load(std::memory_order_relaxed);
         // (60 is each frame as it comes with the console's 60, and a rate of the player's own with PAL's 50.)
-        const bool sixty = settings.frame_rate == avf::FrameRate::sixty && avf::at_50();
-        const bool custom_rate = settings.frame_rate == avf::FrameRate::custom || sixty;
+        // While the phone saves its battery, no pictures between the game's beyond 60 a second: each of its own as it comes.
+        const bool saving = avf::g_saves_power.load(std::memory_order_relaxed);
+        const avf::FrameRate rate_now = saving && settings.frame_rate != avf::FrameRate::sixty && (settings.frame_rate != avf::FrameRate::custom || settings.frame_rate_hz > 60)
+                                           ? avf::FrameRate::original : settings.frame_rate;
+        const bool sixty = rate_now == avf::FrameRate::sixty && avf::at_50();
+        const bool custom_rate = rate_now == avf::FrameRate::custom || sixty;
         const double present_hz = sixty ? 60.0 : custom_rate ? double(settings.frame_rate_hz) : display_hz;
-        if (avf::enhance::frame_rate_supported()) avf::enhance::set_frame_rate(sixty ? avf::FrameRate::custom : settings.frame_rate, present_hz);
+        if (avf::enhance::frame_rate_supported()) avf::enhance::set_frame_rate(sixty ? avf::FrameRate::custom : rate_now, present_hz);
         avf::interp::set_delay(settings.interpolation_delay / 100.0);
         // (At the display's rate on a display no faster than the game there is nothing to put
         // between: the frames as they come, with no tick of latency added.)
@@ -1838,7 +1845,7 @@ int main(int argc, char** argv) {
             // enough for its mode (settings.hpp's fsr3_in_effect), in MSAA's place; frame generation
             // with a display of twice the game's rate or more.
             const avf::Fsr3 fsr3 = between ? avf::Fsr3::off : avf::fsr3_in_effect(settings, renderer->scale());
-            renderer->set_fsr3(avf::fsr3_ratio(fsr3), settings.fsr3_frame_generation && present_hz > 1.5 * double(avf::game_rate()), float(settings.sharpness) / 100.0f);
+            renderer->set_fsr3(avf::fsr3_ratio(fsr3), settings.fsr3_frame_generation && !saving && present_hz > 1.5 * double(avf::game_rate()), float(settings.sharpness) / 100.0f);
             renderer->set_msaa(fsr3 != avf::Fsr3::off ? 1 : settings.msaa);  // (applied between two frames, when changed)
         }
         if (avf::interp::unlimited() && display->picture().vsync) {  // unlimited presents without waiting for the retrace
@@ -1934,8 +1941,12 @@ int main(int argc, char** argv) {
             if (const auto t = std::chrono::steady_clock::now(); t >= next_match) {
                 next_match = t + std::chrono::seconds(1);
 #if defined(QILIN_ANDROID)
-                wish_refresh(settings.frame_rate != avf::FrameRate::original,
-                             settings.frame_rate == avf::FrameRate::sixty ? 60.0 : settings.frame_rate == avf::FrameRate::custom ? double(settings.frame_rate_hz) : 0.0, avf::at_50() ? 50 : 60);
+                static unsigned looks = 0;
+                if (looks++ % 5 == 0) avf::g_saves_power.store(qilin::host::saves_power(), std::memory_order_relaxed);
+                // (Twice the game's with FSR 3's frames between: made on a screen fast enough only.)
+                const bool generated = settings.fsr3_frame_generation && !saving && avf::fsr3_in_effect(settings, renderer->scale()) != avf::Fsr3::off;
+                wish_refresh(rate_now != avf::FrameRate::original,
+                             rate_now == avf::FrameRate::sixty ? 60.0 : rate_now == avf::FrameRate::custom ? double(settings.frame_rate_hz) : 0.0, (generated ? 2 : 1) * (avf::at_50() ? 50 : 60));
 #endif
                 match_retrace_to_display(*display);
                 // And the render resolution follows the settings and, on auto, the window (looked at
