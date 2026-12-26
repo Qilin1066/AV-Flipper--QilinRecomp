@@ -1411,13 +1411,13 @@ void bind_textures(const Registers& r, Draw& d) {
 std::mutex& g_queue_lock = *new std::mutex;
 qilin::rt::FineCondition& g_queue_cv = *new qilin::rt::FineCondition;
 std::deque<std::unique_ptr<Frame>> g_queue;
-bool g_rendering = false;
+bool g_rendering = false, g_alone = false;
 
 }  // namespace
 
-void set_rendering(bool on) {
+void set_rendering(bool on, bool alone) {
     std::lock_guard l(g_queue_lock);
-    g_rendering = on;
+    g_rendering = on, g_alone = alone;
 }
 
 void submit(std::unique_ptr<Frame> frame) {
@@ -1427,7 +1427,7 @@ void submit(std::unique_ptr<Frame> frame) {
     const uint64_t t0 = now_ns();
     {
         const held::Wait wait("the GPU thread", "the main thread to draw a frame");
-        g_queue_cv.wait(l, [] { return g_queue.size() < 2 || !g_rendering; });
+        g_queue_cv.wait(l, [] { return g_queue.size() < 2 || !g_rendering || g_alone; });
     }
     g_stats.wait_ns.fetch_add(now_ns() - t0, std::memory_order_relaxed);
     g_queue.push_back(std::move(frame));
