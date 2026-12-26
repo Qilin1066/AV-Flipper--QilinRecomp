@@ -15,6 +15,13 @@
 // above at its end, in the pass (a tiled GPU writes the resolved pixels from its tile memory):
 // colour averaged, depth from sample 0. Every reader reads those as without.
 //
+// Copies end the EFB's rendering, several times a frame, and a pass that loads and stores the
+// whole of both images each time costs a phone's GPU (which draws in its own small memory) more
+// than the draws. The EFB's passes are therefore planned (begin_planned): one begins only when
+// something is drawn, covers only that, starts from the clear the last copy asked for instead of
+// loading, and leaves unwritten what the next copy clears unread. (From Mario Kart: Double Dash
+// QilinRecomp's renderer.)
+//
 // Three frames are in flight at most (AVF_GPU_SLOTS=2 for two): each has its own command
 // buffer, fence, buffers and descriptor pool, and frees what the guest released once its fence
 // says the GPU is done with it. With two, a GPU that took longer than usual over one frame (a
@@ -49,6 +56,7 @@
 #include <filesystem>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <system_error>
 #include <thread>
@@ -447,6 +455,15 @@ struct Renderer::Impl {
     VkImageView efb_depth_ms_rt = VK_NULL_HANDLE, efb_depth_ms_between_rt = VK_NULL_HANDLE;
     unsigned efb_resolve = 0;
     std::vector<uint8_t> resolve_need;  // render(): what each pass resolves (its own comment there)
+    // The EFB's passes (begin_planned). `lazy`: this frame's are planned; if not (multisampling, FSR 3's
+    // scene, the probe, a frame held for the pictures between frames and those pictures), one is open
+    // all along but for what interrupts it.
+    // `owed_color`, `owed_depth`: what copies clear, not done yet: the next pass begins with it, in the
+    // next frame if this one has none left. settle() does it without waiting for one.
+    bool lazy = false, in_pass = false;
+    std::optional<gx::Copy> owed_color, owed_depth;
+    VkRect2D pass_area{};  // (of the pass begun last)
+    EfbTraffic traffic;
     // The most samples at or below `n` the device has for the EFB's colour, depth and stencil.
     uint32_t supported_samples(unsigned n) const {
         uint32_t s = 1;
@@ -2995,20 +3012,47 @@ struct Renderer::Impl {
         writer_done.wait(lock, [this] { return !writer_frame; });
     }
 
-    // `clear`: the whole EFB starts as these (colour, then depth and stencil) rather than as it was:
-    // a tiled GPU then reads none of it in. With multisampling, into the samples, and what
-    // efb_resolve says is resolved at the end.
-    void begin_efb(VkCommandBuffer cmd, const VkClearValue* clear = nullptr) {
+    static constexpr VkRect2D joined(const VkRect2D& a, const VkRect2D& b) {
+        if (!a.extent.width || !a.extent.height) return b;
+        if (!b.extent.width || !b.extent.height) return a;
+        const int32_t x0 = std::min(a.offset.x, b.offset.x), y0 = std::min(a.offset.y, b.offset.y);
+        const int32_t x1 = std::max(a.offset.x + int32_t(a.extent.width), b.offset.x + int32_t(b.extent.width));
+        const int32_t y1 = std::max(a.offset.y + int32_t(a.extent.height), b.offset.y + int32_t(b.extent.height));
+        return {{x0, y0}, {uint32_t(x1 - x0), uint32_t(y1 - y0)}};
+    }
+    static constexpr bool covers(const VkRect2D& outer, const VkRect2D& inner) {
+        const VkRect2D both = joined(outer, inner);
+        return both.offset.x == outer.offset.x && both.offset.y == outer.offset.y && both.extent.width == outer.extent.width &&
+               both.extent.height == outer.extent.height;
+    }
+    static bool clears_color(const gx::Copy& c) { return c.clear_color && c.clear_alpha; }  // (all four channels)
+
+    // What a pass does with the EFB's colour or depth: whether it has it at all, the copy whose clear
+    // it starts from (none: what is in memory), and whether it is written back.
+    struct PassUse {
+        bool used = true;
+        const gx::Copy* clear = nullptr;
+        bool keep = true;
+    };
+    // A pass into the EFB over `area`. With multisampling, into the samples, and what efb_resolve
+    // says is resolved at the end.
+    // The stencil (the constant alpha's marks) is a planned pass's own: nothing of it is loaded or kept,
+    // and its first mark clears it (begin_mark). Otherwise it goes with the depth, from pass to pass.
+    void begin_pass(VkCommandBuffer cmd, const VkRect2D& area, const PassUse& of_color, const PassUse& of_depth) {
         const bool ms = samples > 1;
-        VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-        color.imageView = ms ? efb_ms.view : efb.view;
-        color.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-        color.loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
-        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        if (clear) color.clearValue = clear[0];
-        VkRenderingAttachmentInfo depth = color;
-        depth.imageView = ms ? (stencil ? efb_depth_ms_rt : efb_depth_ms.view) : stencil ? efb_depth_rt : efb_depth.view;
-        if (clear) depth.clearValue = clear[1];
+        const auto attachment = [](const PassUse& u, VkImageView view) {
+            VkRenderingAttachmentInfo a{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            a.imageView = view;
+            a.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+            a.loadOp = u.clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+            a.storeOp = u.keep ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            return a;
+        };
+        VkRenderingAttachmentInfo color = attachment(of_color, ms ? efb_ms.view : efb.view);
+        VkRenderingAttachmentInfo depth = attachment(of_depth, ms ? (stencil ? efb_depth_ms_rt : efb_depth_ms.view) : stencil ? efb_depth_rt : efb_depth.view);
+        if (of_color.clear)
+            for (int i = 0; i < 4; ++i) color.clearValue.color.float32[i] = clear_channel(*of_color.clear, i);
+        if (of_depth.clear) depth.clearValue.depthStencil.depth = float(of_depth.clear->clear_z) / 16777216.0f;
         if (ms && (efb_resolve & kResolveColor)) {
             color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
             color.resolveImageView = efb.view;
@@ -3019,16 +3063,75 @@ struct Renderer::Impl {
             depth.resolveImageView = stencil ? efb_depth_rt : efb_depth.view;
             depth.resolveImageLayout = VK_IMAGE_LAYOUT_GENERAL;
         }
+        VkRenderingAttachmentInfo marks = depth;
+        if (lazy) marks.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, marks.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE, stencil_ref = 0;
         VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
         ri.flags = efb_secondary ? VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT : 0;
-        ri.renderArea = {{0, 0}, {efb.width, efb.height}};
+        ri.renderArea = area;
         ri.layerCount = 1;
-        ri.colorAttachmentCount = 1;
-        ri.pColorAttachments = &color;
-        ri.pDepthAttachment = &depth;
-        if (stencil) ri.pStencilAttachment = &depth;
+        if (of_color.used) ri.colorAttachmentCount = 1, ri.pColorAttachments = &color;
+        if (of_depth.used) ri.pDepthAttachment = &depth;
+        if (of_depth.used && stencil) ri.pStencilAttachment = &marks;
         vkCmdBeginRendering(cmd, &ri);
-        stencil_valid = false;
+        in_pass = true, pass_area = area, stencil_valid = false;
+        const uint64_t bytes = uint64_t{area.extent.width} * area.extent.height * 4 * samples;  // (colour or depth)
+        ++traffic.passes;
+        for (const PassUse* u : {&of_color, &of_depth}) {
+            if (u->used && !u->clear) traffic.read += bytes;
+            if (u->used && u->keep) traffic.written += bytes;
+        }
+    }
+    void begin_efb(VkCommandBuffer cmd) { begin_pass(cmd, {{0, 0}, {efb.width, efb.height}}, {}, {}); }
+    void end_efb(VkCommandBuffer cmd) {
+        if (!lazy || in_pass) vkCmdEndRendering(cmd);
+        in_pass = false;
+    }
+    // begin_pass, with what is owed of the colour and depth it has: as the pass begins where the clear
+    // covers it all, else in it. (`area` holds the rectangles owed.)
+    void begin_owed(VkCommandBuffer cmd, const VkRect2D& area, PassUse color, PassUse depth) {
+        const auto now_color = color.used ? std::exchange(owed_color, std::nullopt) : std::nullopt;
+        const auto now_depth = depth.used ? std::exchange(owed_depth, std::nullopt) : std::nullopt;
+        if (now_color && clears_color(*now_color) && covers(efb_rect(now_color->src), area)) color.clear = &*now_color;
+        if (now_depth && covers(efb_rect(now_depth->src), area)) depth.clear = &*now_depth;
+        begin_pass(cmd, area, color, depth);
+        if (now_color && !color.clear) clear_now(cmd, *now_color);
+        if (now_depth && !depth.clear) clear_now(cmd, *now_depth);
+    }
+    // The pass for the draws from packet `at` of `f` to what next interrupts them, over their
+    // scissors and what is owed. (Its state is all still to be set.)
+    void begin_planned(VkCommandBuffer cmd, const gx::Frame& f, size_t at) {
+        VkRect2D area = joined(owed_color ? efb_rect(owed_color->src) : VkRect2D{}, owed_depth ? efb_rect(owed_depth->src) : VkRect2D{});
+        const gx::Copy* next = nullptr;  // the copy that ends it
+        const size_t read_at = f.z_at > int32_t(at) ? size_t(f.z_at) : SIZE_MAX;  // (a depth the CPU reads: everything is written back for it)
+        for (size_t i = at; i < f.packets.size() && i != read_at; ++i) {
+            const gx::Packet& pk = f.packets[i];
+            if (pk.kind == gx::Packet::kDraw) {
+                const gx::Draw& d = f.draws[pk.index];
+                if (d.scissor[2] > 0 && d.scissor[3] > 0) area = joined(area, efb_rect(d.scissor));
+                continue;
+            }
+            if (pk.kind == gx::Packet::kCopy) next = &f.copies[pk.index];
+            break;
+        }
+        // What the next copy clears before anything else reads it needn't be written back, but
+        // for what the copy itself reads.
+        const bool ends = next && next->clear && covers(efb_rect(next->src), area), reads_depth = next && next->from_depth && !next->to_xfb;
+        PassUse color, depth;
+        color.keep = !(ends && clears_color(*next) && reads_depth);
+        depth.keep = !(ends && next->clear_depth && !reads_depth);
+        begin_owed(cmd, area, color, depth);
+    }
+    // The clears owed of the colour, the depth, done: before something other than a planned pass reads
+    // it. Outside the EFB's rendering; what reads it waits for it with a barrier of its own.
+    void settle(VkCommandBuffer cmd, bool color, bool depth) {
+        color = color && owed_color, depth = depth && owed_depth;
+        if (!color && !depth) return;
+        const bool drawn = color && !clears_color(*owed_color);  // (clear_now's pipeline has both)
+        if (drawn) depth = owed_depth.has_value();
+        const VkRect2D area = joined(color ? efb_rect(owed_color->src) : VkRect2D{}, depth ? efb_rect(owed_depth->src) : VkRect2D{});
+        begin_owed(cmd, area, {.used = color}, {.used = depth || drawn});
+        vkCmdEndRendering(cmd);
+        in_pass = false;
     }
     // A secondary command buffer of the slot's, begun for the EFB's rendering (Slot::segments): it
     // may run in several primaries at once (the frame's, its pictures between).
@@ -3076,10 +3179,10 @@ struct Renderer::Impl {
     // its constant alpha goes into exactly those, over the alpha the blend left. Rounded as the
     // shader rounds it. (Inside the EFB's rendering; the state after is for set_stencil.)
     uint32_t begin_mark(VkCommandBuffer cmd) {
-        if (stencil_ref == 0 || stencil_ref == 255) {  // the frame's first, or the marks have run out: start again
+        if (stencil_ref == 0 || stencil_ref == 255) {  // the frame's or the planned pass's first, or the marks have run out: start again
             VkClearAttachment a{VK_IMAGE_ASPECT_STENCIL_BIT, 0, {}};
             a.clearValue.depthStencil = {0.0f, 0};
-            const VkClearRect r{{{0, 0}, {efb.width, efb.height}}, 0, 1};
+            const VkClearRect r{pass_area, 0, 1};
             vkCmdClearAttachments(cmd, 1, &a, 1, &r);
             stencil_ref = 0;
         }
@@ -3353,13 +3456,14 @@ struct Renderer::Impl {
     // then on. (In the middle of the EFB's rendering, like a copy.) With multisampling, from
     // the resolved EFB into every sample of efb_ms (each pixel's converted average).
     void convert(VkCommandBuffer cmd, Slot& s, uint32_t kind) {
-        vkCmdEndRendering(cmd);
+        end_efb(cmd);
+        if (lazy) settle(cmd, true, false);
         barrier(cmd);
         const bool ms = samples > 1;
         if (!ms && !efb_other.image) {
             if (!Image::try_create(efb_other, gpu, efb.width, efb.height, kColor, kEfbUsage)) {
                 if (!std::exchange(convert_said, true)) rt::log("render: not enough graphics memory to read the EFB as another pixel format: left as it is");
-                begin_efb(cmd);
+                if (!lazy) begin_efb(cmd);
                 return;
             }
             host::transition(cmd, efb_other.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
@@ -3386,8 +3490,9 @@ struct Renderer::Impl {
         vkCmdDraw(cmd, 3, 1, 0, 0);
         vkCmdEndRendering(cmd);
         if (!ms) std::swap(efb, efb_other);  // (with: the next pass that resolves makes efb anew)
+        ++traffic.passes, traffic.read += uint64_t{efb.width} * efb.height * 4, traffic.written += uint64_t{efb.width} * efb.height * 4 * samples;
         barrier(cmd);
-        begin_efb(cmd);
+        if (!lazy) begin_efb(cmd);
     }
 
     // The copy shader's pipeline for a copy of this kind (copy.frag's FORMAT, FLAGS and FILTERED, from
@@ -3418,7 +3523,13 @@ struct Renderer::Impl {
             if (clear) clear_after(cmd, c);
             return;
         }
-        vkCmdEndRendering(cmd);
+        end_efb(cmd);
+        if (lazy) {  // what it reads, and what is owed that its own clear won't cover
+            const bool reads_depth = c.from_depth && !c.to_xfb;
+            const auto left = [&](const std::optional<gx::Copy>& owed) { return owed && !covers(efb_rect(c.src), efb_rect(owed->src)); };
+            settle(cmd, !reads_depth || (c.clear && (clears_color(c) ? left(owed_color) : c.clear_color || c.clear_alpha)),
+                   reads_depth || (c.clear && c.clear_depth && left(owed_depth)));
+        }
         barrier(cmd);
         const uint32_t w = std::max(1u, c.dest_width * xscale), h = std::max(1u, c.dest_height * scale);
         Image* target;
@@ -3492,7 +3603,7 @@ struct Renderer::Impl {
         }
         if (c.to_memory && !c.to_xfb) read_back(cmd, s, c, *target);
         barrier(cmd);
-        begin_efb(cmd);
+        if (!lazy) begin_efb(cmd);
         if (clear && !from) clear_after(cmd, c);
     }
     // A texture put together from copies (gx::Compose), in a pass of its own: what guest memory has of
@@ -3500,7 +3611,7 @@ struct Renderer::Impl {
     // all eight bits, and the alpha), or through the palette by palette.frag. In the middle of the
     // EFB's rendering, like a copy; reads nothing of the EFB.
     void compose(VkCommandBuffer cmd, Slot& s, const gx::Compose& c) {
-        vkCmdEndRendering(cmd);
+        end_efb(cmd);
         barrier(cmd);
         const Image target = obtain(c.width * xscale, c.height * scale, 1, kCopied);
         host::transition(cmd, target.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
@@ -3551,7 +3662,7 @@ struct Renderer::Impl {
         host::transition(cmd, target.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         textures[c.texture] = {target, kCopied, 0};
         barrier(cmd);
-        begin_efb(cmd);
+        if (!lazy) begin_efb(cmd);
     }
     // palette.frag bound to read the copy `indices` of format p.format through the palette texture.
     void bind_palette(VkCommandBuffer cmd, Slot& s, const VkDescriptorImageInfo& indices, int32_t palette, const FullscreenPush& p) {
@@ -3581,8 +3692,18 @@ struct Renderer::Impl {
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, palette_layout, 0, 1, &set, 0, nullptr);
         vkCmdPushConstants(cmd, palette_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof p, &p);
     }
-    // What a copy clears of the EFB once it is made (inside the EFB's rendering).
+    // A copy's clear colour channel i, as a clear writes it.
+    static float clear_channel(const gx::Copy& c, int i) { return float(c.clear_rgba[i]) / 255.0f; }
+    // What a copy clears of the EFB once it is made: now, inside the EFB's rendering, or, planned, owed
+    // to the next pass (copy() settled what this doesn't cover).
     void clear_after(VkCommandBuffer cmd, const gx::Copy& c) {
+        if (!lazy) return clear_now(cmd, c);
+        const VkRect2D r = efb_rect(c.src);
+        if (!c.clear || !r.extent.width || !r.extent.height) return;
+        if (c.clear_color || c.clear_alpha) owed_color = c, owed_color->clear_depth = false;
+        if (c.clear_depth) owed_depth = c, owed_depth->clear_color = owed_depth->clear_alpha = false;
+    }
+    void clear_now(VkCommandBuffer cmd, const gx::Copy& c) {
         if (c.clear && (c.clear_color || c.clear_alpha || c.clear_depth)) {
             const unsigned mask = (c.clear_color ? 7u : 0u) | (c.clear_alpha ? 8u : 0u);
             if (mask == 15u || mask == 0u) {
@@ -3595,7 +3716,7 @@ struct Renderer::Impl {
                     uint32_t n = 0;
                     if (mask == 15u) {
                         a[n] = {VK_IMAGE_ASPECT_COLOR_BIT, 0, {}};
-                        for (int i = 0; i < 4; ++i) a[n].clearValue.color.float32[i] = float(c.clear_rgba[i]) / 255.0f;
+                        for (int i = 0; i < 4; ++i) a[n].clearValue.color.float32[i] = clear_channel(c, i);
                         ++n;
                     }
                     if (c.clear_depth) {
@@ -3625,7 +3746,7 @@ struct Renderer::Impl {
             vkCmdSetViewport(cmd, 0, 1, &cv);
             vkCmdSetScissor(cmd, 0, 1, &cs);
             FullscreenPush q{};
-            for (int i = 0; i < 4; ++i) q.color[i] = float(c.clear_rgba[i]) / 255.0f;
+            for (int i = 0; i < 4; ++i) q.color[i] = clear_channel(c, i);
             q.depth = float(c.clear_z) / 16777216.0f;
             vkCmdPushConstants(cmd, clear_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof q, &q);
             vkCmdDraw(cmd, 3, 1, 0, 0);
@@ -3706,7 +3827,7 @@ struct Renderer::Impl {
     // which the next command buffer of the slot records. Inside the EFB's rendering; returns
     // the command buffer to go on with.
     VkCommandBuffer submit_cpu_copies(VkCommandBuffer cmd, Slot& s) {
-        vkCmdEndRendering(cmd);
+        end_efb(cmd);
         VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};  // the read-back buffer, for the host
         mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
         mb.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
@@ -3733,7 +3854,7 @@ struct Renderer::Impl {
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         check(vkBeginCommandBuffer(next, &bi), "vkBeginCommandBuffer");  // (the pool resets it)
         barrier(next);
-        begin_efb(next);
+        if (!lazy) begin_efb(next);
         return next;
     }
     // The slot's copies for the CPU not yet handed over: ready at the current ticket.
@@ -3751,7 +3872,8 @@ struct Renderer::Impl {
     // With `color`, the EFB's colour after it, the same way.
     static constexpr VkDeviceSize kZBytes = VkDeviceSize(gx::kEfbZWidth) * gx::kEfbZHeight * 4;
     void keep_z(VkCommandBuffer cmd, Slot& s, bool with_color, bool efb_alpha) {
-        vkCmdEndRendering(cmd);
+        end_efb(cmd);
+        if (lazy) settle(cmd, with_color, true);
         barrier(cmd);
         if (!z_image.image) z_image = Image::create(gpu, gx::kEfbZWidth, gx::kEfbZHeight, kColor, kCopied);
         const auto taken = [&](int i) {
@@ -3778,7 +3900,7 @@ struct Renderer::Impl {
         d.pMemoryBarriers = &mb;
         vkCmdPipelineBarrier2(cmd, &d);
         barrier(cmd);
-        begin_efb(cmd);
+        if (!lazy) begin_efb(cmd);
         static bool said = false;
         if (!said) said = true, rt::log("render: keeping the EFB's depth for the CPU's peeks (from frame %llu)", static_cast<unsigned long long>(frames));
     }
@@ -3987,6 +4109,7 @@ struct Renderer::Impl {
             return;
         }
         refused = {};
+        if (owed_color || owed_depth) one_time([&](VkCommandBuffer cmd) { barrier(cmd), settle(cmd, true, true); });  // (the picture goes on into the new images)
         Image old = efb, old_depth = efb_depth, old_ms = efb_ms, old_depth_ms = efb_depth_ms;
         VkImageView old_depth_rt = efb_depth_rt, old_depth_ms_rt = efb_depth_ms_rt;
         const bool new_samples = wanted_samples != samples;
@@ -4267,8 +4390,20 @@ struct Renderer::Impl {
                         : i < n_packets && f.z_at == int32_t(i) ? unsigned(z_resolve) : resolve_need[std::min(i, n_packets)];
         };
         stencil_ref = 0;
+        // AVF_EFB_PASSES=whole: every pass loads and stores the whole EFB (to check begin_planned against).
+        static const bool whole_passes = [] { const char* e = std::getenv("AVF_EFB_PASSES"); return e && std::strcmp(e, "whole") == 0; }();
+        lazy = samples == 1 && !scene.on && !segments && !probing && !whole_passes;
         resolve_from(0);
-        begin_efb(cmd);
+        in_pass = false;
+        if (!lazy) {
+            if (owed_color || owed_depth) {  // (a planned frame's)
+                efb_secondary = false;
+                settle(cmd, true, true);
+                barrier(cmd);
+                efb_secondary = segments;
+            }
+            begin_efb(cmd);
+        }
         open(-1);
         std::vector<CopyDump> dumps;
         if (probing) probe(probe_i), copy_dumps = &dumps;
@@ -4311,6 +4446,9 @@ struct Renderer::Impl {
             const gx::Draw& d = f.draws[pk.index];
             VkViewport vp;
             if (!scene_viewport(d, vp) || d.scissor[2] <= 0 || d.scissor[3] <= 0) continue;
+            const VkRect2D r = efb_rect(d.scissor);
+            if (r.extent.width == 0 || r.extent.height == 0) continue;
+            if (lazy && !in_pass) begin_planned(cmd, f, pi), forget();  // (the first draw since a copy, or of the frame)
             const bool push_all = need_bind;  // (set once anything else was bound: the push constants too)
             const DrawBlend db = draw_blend(f, d);
             VkPipeline p = gx_pipeline(db.key, d.shape, db.flags);
@@ -4363,8 +4501,6 @@ struct Renderer::Impl {
                 std::memcpy(last_samplers, d.samplers, sizeof last_samplers);
             }
             const float sc = float(scale);
-            const VkRect2D r = efb_rect(d.scissor);
-            if (r.extent.width == 0 || r.extent.height == 0) continue;
             if (!same_valid || !same_bytes(vp, last_viewport)) vkCmdSetViewport(rec, 0, 1, &vp), last_viewport = vp;
             if (!same_valid || !same_bytes(r, last_scissor)) vkCmdSetScissor(rec, 0, 1, &r), last_scissor = r;
             if (!same_valid || d.cull != last_cull) vkCmdSetCullMode(rec, VkCullModeFlags(d.cull)), last_cull = d.cull;
@@ -4429,7 +4565,8 @@ struct Renderer::Impl {
         if (probing) probe(probe_i);
         efb_resolve = 0;  // (the frame's end: nothing reads it)
         if (f.z_at >= 0 && size_t(f.z_at) >= f.packets.size()) keep_z(cmd, s, f.keep_color, f.alpha_target);
-        vkCmdEndRendering(cmd);
+        end_efb(cmd);
+        ++traffic.frames;
         efb_secondary = false;
         for (const gx::CopyFetch& each : f.fetches) fetch(cmd, s, each);
         if (timestamps) {
@@ -4670,12 +4807,8 @@ struct Renderer::Impl {
         size_t xfb_left = 0;
         for (const Slot::Segment& g : drawn.segments) xfb_left += g.xfb_copy >= 0;
         efb_resolve = xfb_left ? kResolveColor : 0;
-        {
-            VkClearValue clear[2] = {};
-            for (int i = 0; i < 4; ++i) clear[0].color.float32[i] = float(between_clear.clear_rgba[i]) / 255.0f;
-            clear[1].depthStencil = {float(between_clear.clear_z) / 16777216.0f, 0};
-            begin_efb(cmd, clear);
-        }
+        lazy = false;  // (one pass but for its copies; what is owed stays the frame's own EFB's)
+        begin_pass(cmd, {{0, 0}, {efb.width, efb.height}}, {.clear = &between_clear}, {.clear = &between_clear});
         // The segments, run together up to each copy to the frame buffer, which is made here.
         picture_run.clear();
         const auto run_now = [&] {
@@ -4837,6 +4970,7 @@ bool Renderer::has_palette_shader() { return Impl::kPaletteShader; }
 void Renderer::set_true_color(bool on) { impl_->true_color = on; }
 void Renderer::set_msaa(unsigned samples) { impl_->wanted_samples = impl_->supported_samples(samples); }
 unsigned Renderer::samples() const { return impl_->samples; }
+EfbTraffic Renderer::efb_traffic() const { return impl_->traffic; }
 unsigned Renderer::msaa() const { return impl_->wanted_samples; }
 unsigned Renderer::max_msaa() const { return impl_->max_samples; }
 void Renderer::save_now() {
