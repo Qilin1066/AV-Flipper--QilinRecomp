@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Less work for the processor: models that don't change are prepared once and kept, instead of anew for each picture. The pictures are the same.
 - The first time you start the game, its language is your system's, if your disc has it. It was always English. A language you have chosen stays.
 - Android: with nothing set, the picture is drawn at the game's own size and frame rate, which asks far less of the phone. Both can be raised in the settings menu; what you have set stays.
 - Phones and tablets: a new installation pauses the game when a call or another app comes over it. The setting is in the menu, as before.

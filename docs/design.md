@@ -69,6 +69,16 @@ What `qilin_region_test` shows with the four known discs, their tables hidden: f
 
 GX stays lifted. Its writes to the write-gather pipe reach `gpu.cpp`, which decodes the command stream as the hardware would and hands it to the recorder (`recorder.cpp`). The renderer (`renderer.cpp`) draws the recorded frames on the main thread, and `texture.cpp` decodes the texture formats. The DSP microcode is read from `main.dol`, lifted to C++ by `qilin-dsp`, which knows it by its SHA-256, and run on `host/src/dsp_core.cpp`.
 
+### Display lists kept decoded
+
+Much of what a game draws is in display lists made as a model was loaded, the same ones each picture. A run (the primitives of one vertex format that follow each other in a list) is decoded once, at its second time, and its vertices and triangle indices stay in the GPU's buffers for all frames (`recorder.cpp`, `record_kept_run`; `kept_geometry.hpp`; `Draw::kept`). Each time one is drawn its commands are compared with a copy, and the vertex arrays' elements it names are known unwritten by the write watch the textures use, or compared where that watch has seen a write to their pages. One that changed is decoded as before and waits longer each time to be kept again.
+
+All four compact vertex layouts are kept, a buffer each. What a vertex takes from the commands before the run must be known: a vertex without a normal has the last one sent, which `GroundVertex` leaves to the draw (`Draw::constants`), so such a run is kept once and drawn with any normal; in the two larger layouts that normal, and the matrix indices, are part of what the run is found by. Runs drawn one after another under one state are one draw where their indices lie one after another.
+
+Decoded each time are runs of the full layout, runs of fewer than 12 vertices, everything in a DFF capture, and what other code reads by its primitives: flat runs (an orthographic projection, the game's 2D through the perspective, and a camera left at 4:3 in a wider picture: `hud::by_primitives`), and the sprites whose corners `interp.cpp` takes the middle of (`interp::sprite`).
+
+`AVF_KEEP_LISTS=0` keeps none, to compare; `AVF_CHECK_DECODE=1` decodes each kept run again and stops at a difference.
+
 ## Modules (`recomp/src/rel.*`, `flipper/src/rel_module.cpp`)
 
 All four games keep much of their code in REL modules on the disc, which they load wherever their heap has room and link themselves, several at a time.

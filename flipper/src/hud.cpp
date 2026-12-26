@@ -39,6 +39,7 @@
 // one also in the top or bottom third by a share of its height, through the
 // same copy of the projection (a translation added to rows 0 and 1).
 #include "hud.hpp"
+#include "kept_geometry.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -168,8 +169,10 @@ void extent(const gx::Frame& f, const gx::Draw& d, const gx::State& s, const V* 
     };
     if (d.direct)
         for (uint32_t i = 0; i < d.index_count; ++i) one(v[d.first_index + i]);
-    else
-        for (uint32_t i = 0; i < d.index_count; ++i) one(v[f.indices[d.first_index + i]]);
+    else {
+        const uint32_t* const ix = gx::indices_of(f, d) + d.first_index;
+        for (uint32_t i = 0; i < d.index_count; ++i) one(v[ix[i]]);
+    }
 }
 
 }  // namespace
@@ -195,6 +198,15 @@ bool inset_of(float left, float right, float top, float bottom, float x0, float 
     if (level < top + height / 3) dy = down * height;
     else if (level > bottom - height / 3) dy = -down * height;
     return dx != 0 || dy != 0;
+}
+bool by_primitives(uint32_t tag, float p00, float p11, float width, float height) {
+    static gx::Draw probe{};  // (the recorder's thread alone asks)
+    probe.tag = tag;
+    if (const auto screen = g_screen.load(std::memory_order_relaxed); tag && screen && screen(probe)) return true;
+    if (!g_flat_cameras.load(std::memory_order_relaxed)) return false;
+    const auto widening = g_widening.load(std::memory_order_relaxed);
+    const float w = widening ? widening() : 1.0f;
+    return w > 1.001f && !was_widened(p00, p11, width * g_own.load(std::memory_order_relaxed), height, w);
 }
 void set_widening_source(float (*source)()) { g_widening.store(source, std::memory_order_relaxed); }
 void set_shown_sink(void (*sink)(uint64_t, float)) { g_shown.store(sink, std::memory_order_relaxed); }
@@ -333,13 +345,7 @@ void narrow(gx::Frame& f, float w) {
 }
 
 void extent(const gx::Frame& f, const gx::Draw& d, const gx::State& s, float lo[2], float hi[2]) {
-    switch (d.pipeline.small_vertices) {
-        case 0: return extent(f, d, s, f.vertices.data(), lo, hi);
-        case gx::kLayoutGround: return extent(f, d, s, f.ground.data(), lo, hi);
-        case gx::kLayoutLit: return extent(f, d, s, f.lit.data(), lo, hi);
-        case gx::kLayoutTiny: return extent(f, d, s, f.tiny.data(), lo, hi);
-        default: return extent(f, d, s, f.small.data(), lo, hi);
-    }
+    gx::with_vertices(f, d, [&](const auto* v) { extent(f, d, s, v, lo, hi); });
 }
 
 // (set_own_places) A flat draw whose triangles, in their order, lie in places far apart is made a draw

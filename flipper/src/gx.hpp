@@ -14,8 +14,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <new>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -105,6 +107,7 @@ static_assert(sizeof(LitVertex) == 36);
 // PipelineKey::small_vertices: which of the five a draw's vertices are.
 constexpr uint8_t kLayoutFull = 0, kLayoutSmall = 1, kLayoutTiny = 2, kLayoutGround = 3, kLayoutLit = 4;
 constexpr uint8_t kLayouts = 5;
+constexpr unsigned kKeptRows = kLayouts;  // the kept geometry's rows (kept_geometry.hpp): the four compact layouts' vertices, and the indices
 
 // Which attributes the vertex format had (the shaders' lighting and texgen
 // rules depend on it).
@@ -286,6 +289,7 @@ struct Draw {
     uint32_t has;          // Has bits
     uint32_t first_index, index_count;  // indexed draws; direct ones: the first vertex, and how many
     uint8_t direct = 0;    // 0 indexed; 1 the vertices in order, as a list; 2 as a strip (no indices to write or upload)
+    uint8_t kept = 0;      // its indices and vertices are the kept geometry's (kept_geometry.hpp), not the frame's (indexed, a compact layout)
     PipelineKey pipeline;
     uint32_t shape;        // shape id (shape_words)
     uint8_t cull;          // Vulkan cull mode
@@ -513,15 +517,107 @@ inline void draw_constants(const States& states, size_t i, DrawConstants& out) {
     out.bp[3][3] = 0;
 }
 
+// A growable array of trivially copyable elements that leaves new elements as they are instead of
+// zeroing them, for the frame's vertices and indices, each wholly written by the recorder straight
+// after resize() made room for it. (A std::vector with Unfilled still called its out-of-line resize,
+// a loop over the new elements, for every primitive. Here making room is a compare and an add.)
+template <class T>
+class PodBuffer {
+    static_assert(std::is_trivially_copyable_v<T>);
+
+public:
+    PodBuffer() = default;
+    PodBuffer(const PodBuffer& o) { append(o.data_, o.size_); }
+    PodBuffer(PodBuffer&& o) noexcept : data_(o.data_), size_(o.size_), capacity_(o.capacity_) { o.data_ = nullptr, o.size_ = o.capacity_ = 0; }
+    PodBuffer& operator=(const PodBuffer& o) {
+        if (this != &o) size_ = 0, append(o.data_, o.size_);
+        return *this;
+    }
+    PodBuffer& operator=(PodBuffer&& o) noexcept {
+        std::swap(data_, o.data_), std::swap(size_, o.size_), std::swap(capacity_, o.capacity_);
+        return *this;
+    }
+    ~PodBuffer() { release(data_); }
+
+    size_t size() const { return size_; }
+    size_t capacity() const { return capacity_; }
+    bool empty() const { return size_ == 0; }
+    T* data() { return data_; }
+    const T* data() const { return data_; }
+    T* begin() { return data_; }
+    T* end() { return data_ + size_; }
+    const T* begin() const { return data_; }
+    const T* end() const { return data_ + size_; }
+    T& operator[](size_t i) { return data_[i]; }
+    const T& operator[](size_t i) const { return data_[i]; }
+    T& back() { return data_[size_ - 1]; }
+    const T& back() const { return data_[size_ - 1]; }
+    void clear() { size_ = 0; }  // (keeping the room)
+    void reserve(size_t n) {
+        if (n > capacity_) reallocate(n);
+    }
+    // n elements; those new are left unwritten. (Forced inline: MSVC kept both as calls in the recorder's
+    // per-primitive path.)
+#if defined(_MSC_VER) && !defined(__clang__)
+    __forceinline
+#else
+    [[gnu::always_inline]] inline
+#endif
+    void resize(size_t n) {
+        if (n > capacity_) [[unlikely]] reallocate(std::max(n, 2 * capacity_));
+        size_ = n;
+    }
+    // n more elements at the end, unwritten: where they begin.
+#if defined(_MSC_VER) && !defined(__clang__)
+    __forceinline
+#else
+    [[gnu::always_inline]] inline
+#endif
+    T* grow(size_t n) {
+        const size_t at = size_;
+        resize(at + n);
+        return data_ + at;
+    }
+    T& emplace_back() { return *grow(1); }  // (unwritten)
+    void push_back(const T& v) {
+        const T copy = v;  // (v may be one of ours, moved by the growth)
+        *grow(1) = copy;
+    }
+    // n elements copied from elsewhere (not from this buffer: growing may move its elements).
+    void append(const T* from, size_t n) {
+        if (n) std::memcpy(grow(n), from, n * sizeof(T));
+    }
+
+private:
+    static void release(T* p) {
+        if (p) ::operator delete(p, std::align_val_t{alignof(T)});
+    }
+    // (Out of line, so that making room inlines as a compare and an add.)
+#if defined(_MSC_VER) && !defined(__clang__)
+    __declspec(noinline)
+#else
+    [[gnu::noinline]]
+#endif
+    void reallocate(size_t n) {
+        T* to = static_cast<T*>(::operator new(n * sizeof(T), std::align_val_t{alignof(T)}));
+        if (size_) std::memcpy(to, data_, size_ * sizeof(T));
+        release(data_);
+        data_ = to, capacity_ = n;
+    }
+    T* data_ = nullptr;
+    size_t size_ = 0, capacity_ = 0;
+};
+
 // One frame: everything from one XFB copy to the next.
 struct Frame {
     // (The recorder writes every byte of each vertex and index it makes room for.)
-    std::vector<Vertex, Unfilled<Vertex>> vertices;
-    std::vector<SmallVertex, Unfilled<SmallVertex>> small;  // draws with PipelineKey::small_vertices kLayoutSmall index these
-    std::vector<TinyVertex, Unfilled<TinyVertex>> tiny;     // ... kLayoutTiny
-    std::vector<GroundVertex, Unfilled<GroundVertex>> ground;  // ... kLayoutGround
-    std::vector<LitVertex, Unfilled<LitVertex>> lit;           // ... kLayoutLit
-    std::vector<uint32_t, Unfilled<uint32_t>> indices;
+    PodBuffer<Vertex> vertices;
+    PodBuffer<SmallVertex> small;  // draws with PipelineKey::small_vertices kLayoutSmall index these
+    PodBuffer<TinyVertex> tiny;      // ... kLayoutTiny
+    PodBuffer<GroundVertex> ground;  // ... kLayoutGround
+    PodBuffer<LitVertex> lit;        // ... kLayoutLit
+    PodBuffer<uint32_t> indices;
+    uint32_t kept[kKeptRows] = {};  // how much of each row of the kept geometry its draws may name
     States states;
     std::vector<StateInfo> state_info;  // one for each state
     std::vector<Load> loads;
@@ -548,7 +644,7 @@ struct Frame {
     // Empty again, keeping the vectors' capacity (recycle_frame). A new
     // member must be reset here too.
     void clear() {
-        vertices.clear(), small.clear(), tiny.clear(), ground.clear(), lit.clear(), indices.clear(), states.clear(), draws.clear(), copies.clear(), composes.clear(), packets.clear();
+        vertices.clear(), small.clear(), tiny.clear(), ground.clear(), lit.clear(), indices.clear(), std::fill(std::begin(kept), std::end(kept), 0u), states.clear(), draws.clear(), copies.clear(), composes.clear(), packets.clear();
         state_info.clear(), loads.clear(), views.clear();
         textures.clear(), made_textures.reset(), fetches.clear(), released.clear();
         alpha_target = true;
