@@ -55,7 +55,7 @@ set(QILIN_POST_SOURCES ${CMAKE_BINARY_DIR}/_deps/qilin_post)
 qilin_fetch_pinned_sources(${CMAKE_CURRENT_SOURCE_DIR}/host/shaders/post/third_party.txt ${QILIN_POST_SOURCES})
 
 add_library(qilin_host STATIC host/src/vulkan.cpp host/src/display.cpp host/src/post.cpp host/src/fsr_constants.cpp
-            host/src/capture.cpp host/src/audio.cpp host/src/wasapi.cpp host/src/paths.cpp host/src/image.cpp
+            host/src/capture.cpp host/src/audio.cpp host/src/thread_priority_desktop.cpp host/src/wasapi.cpp host/src/paths.cpp host/src/image.cpp
             host/src/session_end.cpp)
 target_include_directories(qilin_host PUBLIC host/include PRIVATE ${QILIN_POST_SOURCES} runtime/include)  # (qilin/path.hpp)
 target_include_directories(qilin_host PRIVATE runtime/include)  # (qilin/rt/thread.hpp, which needs nothing linked)
@@ -109,6 +109,7 @@ list(TRANSFORM avf_fsr3_sources PREPEND ${avf_src}/)
 set(avf_triforce_sources baseboard.cpp jvs.cpp wheel.cpp card_reader.cpp host_ram.cpp triforce.cpp)
 list(TRANSFORM avf_triforce_sources PREPEND ${avf_src}/triforce/)
 list(TRANSFORM avf_runtime_sources PREPEND ${avf_src}/)
+list(APPEND avf_runtime_sources ${CMAKE_CURRENT_SOURCE_DIR}/host/src/thread_priority.cpp)
 list(APPEND avf_runtime_sources ${avf_triforce_sources})
 list(APPEND avf_runtime_sources ${avf_fsr3_sources})
 list(APPEND avf_runtime_sources ${CMAKE_CURRENT_SOURCE_DIR}/host/src/dsp_core.cpp ${CMAKE_CURRENT_SOURCE_DIR}/host/src/dsp_ax.cpp ${ipl_font_dir}/ipl_font.cpp)
@@ -262,7 +263,7 @@ if(BUILD_TESTING)
         add_test(NAME qilin_paths_profile_test COMMAND qilin_paths_test --profile)
     endif()
     add_executable(flipper_render_test flipper/tests/render_test.cpp ${avf_src}/recorder.cpp ${avf_src}/latency.cpp
-                   ${avf_src}/texture.cpp ${avf_src}/pack_names.cpp ${avf_src}/renderer.cpp ${avf_src}/priority.cpp ${avf_src}/gpu.cpp
+                   ${avf_src}/texture.cpp ${avf_src}/pack_names.cpp ${avf_src}/renderer.cpp ${avf_src}/priority.cpp host/src/thread_priority.cpp ${avf_src}/gpu.cpp
                    ${avf_src}/interp.cpp ${avf_src}/mtxtag.cpp ${avf_src}/hud.cpp ${avf_fsr3_sources})
     target_include_directories(flipper_render_test PRIVATE ${avf_src})
     target_link_libraries(flipper_render_test PRIVATE qilin_dol qilin_host qilin_rt qilin_warnings)
@@ -379,8 +380,8 @@ if(BUILD_TESTING)
     endif()
 
     add_executable(flipper_threads_test flipper/tests/threads_test.cpp ${avf_src}/threads.cpp ${avf_src}/os.cpp
-                   ${avf_src}/restart.cpp ${avf_src}/priority.cpp ${ipl_font_dir}/ipl_font.cpp)  # (os.cpp's __OSReadROM)
-    target_include_directories(flipper_threads_test PRIVATE ${avf_src})
+                   ${avf_src}/restart.cpp ${avf_src}/priority.cpp host/src/thread_priority.cpp ${ipl_font_dir}/ipl_font.cpp)  # (os.cpp's __OSReadROM)
+    target_include_directories(flipper_threads_test PRIVATE ${avf_src} host/include)
     target_link_libraries(flipper_threads_test PRIVATE qilin_dol qilin_rt qilin_warnings)
     add_test(NAME flipper_threads_test COMMAND flipper_threads_test)
     # The thread model's tests: 0.3 s on an idle computer, 107 s measured (2026-12-17, Wii Sports) while a
@@ -467,8 +468,8 @@ if(BUILD_TESTING)
     endforeach()
 
     # The DVD replacements over a small synthetic disc image (later.cpp: DVDCancelAsync's callback).
-    add_executable(flipper_dvd_test flipper/tests/dvd_test.cpp ${avf_src}/dvd.cpp ${avf_src}/later.cpp ${avf_src}/priority.cpp)
-    target_include_directories(flipper_dvd_test PRIVATE ${avf_src})
+    add_executable(flipper_dvd_test flipper/tests/dvd_test.cpp ${avf_src}/dvd.cpp ${avf_src}/later.cpp ${avf_src}/priority.cpp host/src/thread_priority.cpp)
+    target_include_directories(flipper_dvd_test PRIVATE ${avf_src} host/include)
     target_link_libraries(flipper_dvd_test PRIVATE qilin_dol qilin_rt qilin_disc qilin_warnings Threads::Threads)  # (dvd.cpp's reader thread)
     add_test(NAME flipper_dvd_test COMMAND flipper_dvd_test)
 
@@ -538,7 +539,7 @@ if(BUILD_TESTING)
     endif()
     # The widened picture without the game: the setter's wrapper, which frames are wide, the HUD's placing.
     add_executable(flipper_enhance_test flipper/tests/enhance_test.cpp ${avf_src}/enhance.cpp ${avf_src}/hud.cpp
-                   ${avf_src}/recorder.cpp ${avf_src}/latency.cpp ${avf_src}/texture.cpp ${avf_src}/pack_names.cpp ${avf_src}/priority.cpp)
+                   ${avf_src}/recorder.cpp ${avf_src}/latency.cpp ${avf_src}/texture.cpp ${avf_src}/pack_names.cpp ${avf_src}/priority.cpp host/src/thread_priority.cpp)
     target_include_directories(flipper_enhance_test PRIVATE ${avf_src} host/include)
     target_link_libraries(flipper_enhance_test PRIVATE qilin_dol qilin_rt qilin_host qilin_warnings)  # (texture.cpp's packs: PNG files)
     add_test(NAME flipper_enhance_test COMMAND flipper_enhance_test)
@@ -556,3 +557,11 @@ if(BUILD_TESTING)
     target_link_libraries(flipper_interp_test PRIVATE qilin_dol qilin_rt qilin_warnings)
     add_test(NAME flipper_interp_test COMMAND flipper_interp_test)
 endif()
+
+# The threads a picture waits for, ahead of the rest (thread_priority.hpp).
+add_executable(qilin_thread_priority_test host/tests/thread_priority_test.cpp host/src/thread_priority.cpp)
+target_include_directories(qilin_thread_priority_test PRIVATE host/include)
+target_link_libraries(qilin_thread_priority_test PRIVATE qilin_warnings Threads::Threads ${CMAKE_DL_LIBS})
+add_test(NAME qilin_thread_priority_test COMMAND qilin_thread_priority_test)
+add_test(NAME qilin_thread_priority_off_test COMMAND qilin_thread_priority_test off)
+set_tests_properties(qilin_thread_priority_off_test PROPERTIES ENVIRONMENT "QILIN_PRIORITY=normal")
