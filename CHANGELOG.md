@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- The launcher's download line and building time are wholly in German, French, Spanish and Italian: the time left and the seconds were in English.
+- "The image is damaged" is said only when the image is. A full drive or a folder that can't be written to is named for what it is.
+- Windows: with a very long folder path, the launcher finds the files of a disc's folder, on a network drive too.
+- Windows: when the connection breaks off during an update or another download, the launcher goes on from there. It took what had come for the whole file, refused it and began again from the start.
+- The folder of an update that was cut off (over 1 GB, beside the game's) goes at a later start, once the game's own files are whole. It stayed for good.
+- An update that is cut off (the power, Task Manager) always leaves a "Play ..." file to start. In one short moment there was none.
 - The launcher's Update button finishes (launcher 43): the new version was put in place, but the launcher then stayed at "Unpacking and installing..." for good. 0.1.0 and 0.1.1 still do that when they update to this version: end the launcher (on Windows with Task Manager; restarting the computer does it too), then start it again, and the new version is there.
 - Memory cards: a save another program (a virus scanner, a cloud folder) holds as the game starts is waited for, and if it stays held the game says which file it is. No second save is made beside it any more, and none is imported beside it.
 - Memory cards: where a card's folder has two copies of one save, the game uses the one written last, says so once, and the settings menu shows which copy is used and which isn't. While the newer copy can't be read, the older one isn't played in its place.
