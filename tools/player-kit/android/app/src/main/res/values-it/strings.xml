@@ -128,6 +128,7 @@
     <string name="p_no_steps">Mancano i passi per costruire %1$s. Reinstalla l\'app.</string>
     <string name="p_check_failed">La verifica del disco è fallita (%1$s). Vedi il registro dei problemi.</string>
     <string name="p_app_is_for">Questa app è per:</string>
+    <string name="p_other_disc">È il disco di un altro gioco (%1$s). Questa app è per %2$s: scegli la sua immagine del disco.</string>
     <string name="p_another_game">È %1$s (%2$s), un altro gioco.</string>
     <string name="p_a_disc">un disco</string>
     <string name="p_download_for">Questo download è per %1$s.</string>

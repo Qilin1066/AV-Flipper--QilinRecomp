@@ -71,6 +71,7 @@
 #include "sleep_watch.hpp"
 #include "build.hpp"
 #include "qilin/host/paths.hpp"
+#include "qilin/host/player_language.hpp"
 #include "qilin/path.hpp"
 #include "qilin/rt/file.hpp"
 #include "qilin/rt/options.hpp"
@@ -912,6 +913,16 @@ int main(int argc, char** argv) {
     }
     avf::build::check_described();
 
+    // No settings yet: the game in the computer's own language, if this disc has it.
+    if (settings.first_start && !headless && !offscreen) {
+        const qilin::Build& disc = avf::build::current();
+        const int own = qilin::host::players_language({"en", "de", "fr", "es", "it", "nl"}, [&](unsigned code) { return disc.offers_language(code); });
+        if (own >= 0 && unsigned(own) != settings.language) {
+            settings.language = unsigned(own);
+            avf::save_settings(data, settings);
+            rt::log("settings: the first start, in this computer's language (%d)", own);
+        }
+    }
     // SRAM's language and sound mode; progressive scan always on an NTSC build (its flag on, a component
     // cable in: vi.cpp takes the yes), the saved 50 or 60 Hz on a PAL one.
     avf::set_console(settings.language, settings.sound != 0, true, settings.eu_rgb60);
