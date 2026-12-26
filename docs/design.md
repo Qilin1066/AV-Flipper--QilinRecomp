@@ -67,7 +67,7 @@ What `qilin_region_test` shows with the four known discs, their tables hidden: f
 - **wrap**: lifted, with native code around it: OSLink and OSUnlink.
 - **drop**: never reached on a retail machine: debugger stubs, MetroTRK, exception vectors.
 
-GX stays lifted. Its writes to the write-gather pipe reach `gpu.cpp`, which decodes the command stream as the hardware would and hands it to the recorder (`recorder.cpp`). The renderer (`renderer.cpp`) draws the recorded frames on the main thread, and `texture.cpp` decodes the texture formats. The DSP microcode is read from `main.dol`, lifted to C++ by `qilin-dsp`, which knows it by its SHA-256, and run on `host/src/dsp_core.cpp`.
+GX stays lifted. Its writes to the write-gather pipe reach `gpu.cpp`, which decodes the command stream as the hardware would and hands it to the recorder (`recorder.cpp`) (stores the lifter knows to be the pipe's go into its buffer straight, a run of them at once: `recomp/src/lift.cpp`, pipe_runs). The renderer (`renderer.cpp`) draws the recorded frames on the main thread, and `texture.cpp` decodes the texture formats. The DSP microcode is read from `main.dol`, lifted to C++ by `qilin-dsp`, which knows it by its SHA-256, and run on `host/src/dsp_core.cpp`.
 
 ### Display lists kept decoded
 
