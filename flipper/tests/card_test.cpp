@@ -128,7 +128,7 @@ int main(int argc, char** argv) {
     // ---- cards and slots
     // ---- a save another program holds, and the "~2" copy earlier versions made of one (held_card_cases.hpp)
     const auto held_saves = [&](const fs::path& card_folder, const char* game) {
-        constexpr uint32_t held_info = 0x80100180;
+        static constexpr uint32_t held_info = 0x80100180;
         set(name2, "Held.sav");
         held_cases::Card card;
         card.folder = card_folder;

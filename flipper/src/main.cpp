@@ -2113,7 +2113,7 @@ int main(int argc, char** argv) {
         showing.reset();
         if (!dump.empty() && ++shown % every == 0 && avf::frame_count() >= dump_from) {
             main_doing("saving a test's pictures (AVF_DUMP)");
-            const avf::held::Wait saving("the main thread", "a picture to be saved (AVF_DUMP)");
+            const avf::held::Wait waits("the main thread", "a picture to be saved (AVF_DUMP)");
             const auto write = [&](const char* named, std::vector<uint8_t> px, double phase) {  // (dump_index: that thread's alone from here on)
                 dump_writer.post([&dump, &dump_index, name = std::string(named), px = std::move(px), phase, at = sequence, seconds = avf::frame_count() / 60.0] {
                     const auto path = dump / name;
