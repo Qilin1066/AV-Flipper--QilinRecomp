@@ -285,7 +285,10 @@ if(BUILD_TESTING)
         # phones): the depth has a stencil beside it there.
         add_test(NAME flipper_no_dual_source_test COMMAND flipper_render_test --no-dual-source-test)
         set_tests_properties(flipper_no_dual_source_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600 ENVIRONMENT "AVF_MSAA=4")
-        list(APPEND avf_drawing_tests flipper_no_dual_source_test)
+        # And where the depth can't be resolved without the stencil.
+        add_test(NAME flipper_stencil_resolve_test COMMAND flipper_render_test --no-dual-source-test)
+        set_tests_properties(flipper_stencil_resolve_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600 ENVIRONMENT "AVF_MSAA=4;AVF_STENCIL_RESOLVE=1")
+        list(APPEND avf_drawing_tests flipper_no_dual_source_test flipper_stencil_resolve_test)
     endif()
     # And with every optional feature of the device off (Gpu::create), as on the plainest phone: a pipeline
     # a blend state, logic ops blended, no dual-source blending. Not under the sanitizers, as above.
