@@ -203,6 +203,7 @@ struct Settings {
     // component_cable is the console's hardware, not SRAM (VIGetDTVStatus).
     unsigned language = 0;            // OS_LANG_*: 0 English to 5 Dutch (kGameLanguages); a disc without it reads its own
     unsigned sound = 1;               // OSGetSoundMode: 0 mono, 1 stereo
+    unsigned disc_speed = 1;          // the disc drive's speed against the console's: 1, 2, 4, 8; 0: as fast as this device reads
     bool eu_rgb60 = false;            // OSGetEuRgb60Mode ("pal60"): a PAL disc's 60 Hz; NTSC discs ignore it
     bool pause_asleep = true;         // [display]: the settings menu opens (pausing) once the computer has slept
     bool first_start = false;         // not in the file: this start wrote it (load_settings), so the menu's hint is shown

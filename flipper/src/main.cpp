@@ -903,6 +903,7 @@ int main(int argc, char** argv) {
     // SRAM's language and sound mode; progressive scan always on an NTSC build (its flag on, a component
     // cable in: vi.cpp takes the yes), the saved 50 or 60 Hz on a PAL one.
     avf::set_console(settings.language, settings.sound != 0, true, settings.eu_rgb60);
+    avf::g_disc_speed.store(settings.disc_speed, std::memory_order_relaxed);
     // Texture packs (texture.hpp): textures/load and textures/dump in the data folder, as the settings
     // say; told again only when they change or `again` (the menu's Reload): telling reads the load folder again.
     auto apply_texture_packs = [&, told = -1](bool again = false) mutable {
@@ -1399,6 +1400,7 @@ int main(int argc, char** argv) {
             // (Not in the background: a phone's and a wireless controller's sensors would go on using their batteries.)
             display->set_motion(settings.motion && avf::game().motion_steers && avf::build::hand_described() && !display->in_background());
         }
+        avf::g_disc_speed.store(settings.disc_speed, std::memory_order_relaxed);  // (the menu's choice, live)
         if (audio) audio->set_volume(settings.volume, settings.mute_unfocused && display && display->sdl_window() && !display->focused());
         if (audio)  // a sound device unplugged: on to the default one
             if (const std::string note = audio->keep_playing(); !note.empty()) rt::log("%s", note.c_str());

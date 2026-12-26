@@ -56,6 +56,8 @@ What was unpacked is kept in `%LOCALAPPDATA%\qilin\discs` on Windows, `~/.cache/
 
 "Menu size" on the Game page makes the menu and its notices larger or smaller.
 
+"Disc speed" on the Game page makes loading shorter: the console's own speed (as it comes), 2x, 4x, 8x, or as fast as your device reads the disc file. It takes effect at once. Only loading changes, not the speed of the game. (In `<game>.ini`: `[console] disc_speed = console|2x|4x|8x|instant`.)
+
 The game can also pause by itself: while another window has the focus, once the computer has slept (both on the Display page), and when a controller that was playing is disconnected (Controls page). The pause after sleep is on; the other two are off until you switch them on.
 
 ## Keys and controllers

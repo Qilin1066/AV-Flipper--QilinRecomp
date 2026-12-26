@@ -18,6 +18,7 @@
 #include "audio.hpp"
 #include "boot.hpp"
 #include "device_harness.hpp"
+#include "../src/os.hpp"
 #include "../src/dvd_retry.hpp"
 #include "../src/module_bytes.hpp"
 #include "qilin/disc/disc.hpp"
@@ -154,7 +155,7 @@ int main() {
         else unsetenv(name);
 #endif
     };
-    set("AVF_DVD_SPEED", "1");
+    set("AVF_DVD_SPEED", "");  // (the player's setting counts: g_disc_speed)
     // A failed read is tried again for 6.3 s: checked by its numbers, and waited out here in a 50th of that.
     set("AVF_DVD_RETRY_MS", "");
     check(avf::dvd_retry::first_ms() == 100 && avf::dvd_retry::wait(0, 100).count() == 100 && avf::dvd_retry::wait(5, 100).count() == 3200 &&
@@ -391,6 +392,27 @@ int main() {
     for (uint32_t k = 0; whole && k < 3; ++k)
         whole = callbacks[k].fn == cb + 4 * k && callbacks[k].a0 == 0x10000 && holds(buffer2 + k * 0x10000, kBig + k * 0x10000, 0x10000);
     check(whole, "back-to-back reads all arrive whole, in order");
+    // ---- the player's disc speed: asked as each read starts, and even the fastest ends no read before
+    // half a millisecond has passed, so its caller has gone on by then
+    uint64_t took[3] = {};
+    const unsigned speeds[] = {1, 4, 0};
+    for (int k = 0; k < 3; ++k) {
+        callbacks.clear();
+        std::memset(rt::guest_ptr(buffer2), 0, 0x40000);
+        avf::g_disc_speed.store(speeds[k]);
+        const uint64_t from = now;
+        dvd("DVDReadAsyncPrio", file2, buffer2, 0x40000, 0, cb, 2);
+        check(callbacks.empty() && rt::peek32(file2 + 0x0C) == 1, "at every disc speed a read returns busy, its callback still to come");
+        advance(cpu, ms(1) / 4);
+        check(callbacks.empty() && rt::peek32(file2 + 0x0C) == 1, "and is still busy a quarter of a millisecond on");
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));  // (the fetch, on the host's clock)
+        advance(cpu, ms(1000));
+        check(callbacks.size() == 1 && callbacks[0].a0 == 0x40000 && holds(buffer2, kBig, 0x40000), "then ends once, whole");
+        if (callbacks.size() == 1) took[k] = callbacks[0].at - from;
+    }
+    avf::g_disc_speed.store(1);
+    check(took[0] >= ms(60) && took[1] >= took[0] / 5 && took[1] <= took[0] / 3 && took[2] >= ms(1) / 2 && took[2] <= ms(2),
+          "4x takes a quarter of the console's time; as fast as the device reads, next to none");
     check(dvd("DVDCheckDisk") == 1 && dvd("DVDGetCurrentDiskID") == 0x80000000u, "the disc is in; its ID is where the boot ROM read it");
 
     // ---- what only some of the games link: Super Monkey Ball's table has the directories and the streams

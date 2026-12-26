@@ -45,7 +45,7 @@ bool same(const avf::Settings& a, const avf::Settings& b) {
         a.sound_output != b.sound_output || a.sound_device != b.sound_device || a.sound_latency_ms != b.sound_latency_ms || a.sound_exclusive != b.sound_exclusive || a.stick_deadzone != b.stick_deadzone ||
         a.stick_threshold != b.stick_threshold || a.trigger_threshold != b.trigger_threshold ||
         a.rumble_strength != b.rumble_strength || a.menu_language != b.menu_language || a.menu_size != b.menu_size || a.language != b.language || a.sound != b.sound ||
-        a.eu_rgb60 != b.eu_rgb60 || a.reset != b.reset ||
+        a.eu_rgb60 != b.eu_rgb60 || a.disc_speed != b.disc_speed || a.reset != b.reset ||
         a.texture_dump != b.texture_dump || a.texture_load != b.texture_load || a.motion != b.motion || a.motion_strength != b.motion_strength ||
         a.motion_invert_x != b.motion_invert_x || a.motion_invert_y != b.motion_invert_y || a.motion_set_level != b.motion_set_level ||
         a.wheel.steering != b.wheel.steering || a.wheel.accelerator != b.wheel.accelerator || a.wheel.brake != b.wheel.brake ||
@@ -498,6 +498,17 @@ int main(int argc, char** argv) {
     }
     check(error_has("[console]\nlanguage = polish\n", "language is english, german"), "a language no disc has");
     check(error_has("[console]\nlanguage = 1\n", "language is english, german"), "nor a number for one");
+    {
+        // The disc drive's speed: the console's unless asked, only those the menu offers, and each written as it is read.
+        avf::Settings s, back;
+        std::string e;
+        check(s.disc_speed == 1 && error_has("[console]\ndisc_speed = 3x\n", "disc_speed is console, 2x") && error_has("[console]\ndisc_speed = -1\n", "disc_speed is console"),
+              "the disc's speed: the console's, and no speed the menu hasn't");
+        for (const unsigned speed : {1u, 2u, 4u, 8u, 0u}) {
+            s.disc_speed = speed;
+            check(avf::parse_settings(avf::settings_text(s), back, e) && back.disc_speed == speed, "each disc speed comes back from the file");
+        }
+    }
     check(error_has("[console]\nsound = surround\n", "sound is mono or stereo"), "the console's sound is mono or stereo");
     {
         // Progressive scan is always on (vi.cpp): an earlier version's keys for it are read past,
@@ -598,7 +609,7 @@ int main(int argc, char** argv) {
         s.players[3].controls[avf::kCtlCUp] = {{Binding::kMouse, 0, {}}, {Binding::kPad, host::kPadRSDown, {}}, {Binding::kKey, 0, "#"}};
         s.players[3].controller = "guid:n:23#:0", s.gpu = " #GPU";
         s.players[2].controls[avf::kCtlStart].clear();
-        s.sound = 0, s.language = 3, s.eu_rgb60 = true;
+        s.sound = 0, s.language = 3, s.eu_rgb60 = true, s.disc_speed = 0;
         s.reset = {{Binding::kKey, 0, "Right Ctrl"}, {Binding::kPad, host::kPadGuide, {}}, {Binding::kMouse, 0, {}}};
         s.motion = true, s.motion_strength = 150, s.motion_invert_x = s.motion_invert_y = true;
         s.motion_set_level = {{Binding::kPad, host::kPadL3, {}}};

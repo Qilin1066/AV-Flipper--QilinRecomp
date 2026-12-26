@@ -516,6 +516,10 @@
 {"Dutch", {"Niederländisch", "Néerlandais", "Neerlandés", "Olandese"}},
 {"The console's own settings (from the next start)", {"Die Einstellungen der Konsole (ab dem nächsten Start)", "Les réglages de la console (au prochain démarrage)", "Los ajustes de la consola (desde el próximo inicio)", "Le impostazioni della console (dal prossimo avvio)"}},
 {"Sound", {"Ton", "Son", "Sonido", "Audio"}},
+{"Disc speed (at once)", {"Laufwerkstempo (sofort)", "Vitesse du lecteur (immédiat)", "Velocidad del lector (al momento)", "Velocità del lettore (subito)"}},
+{"The console's own", {"Wie die Konsole", "Celle de la console", "La de la consola", "Quella della console"}},
+{"As fast as this device reads", {"So schnell dieses Gerät liest", "Aussi vite que cet appareil lit", "Tan rápido como lea este dispositivo", "Alla velocità di questo dispositivo"}},
+{"Faster than the console's: shorter loading. How the game plays stays the same.", {"Schneller als die Konsole: kürzere Ladezeiten. Das Spiel selbst bleibt gleich.", "Plus vite que la console : chargements plus courts. Le jeu lui-même ne change pas.", "Más rápido que la consola: cargas más cortas. El juego en sí no cambia.", "Più veloce della console: caricamenti più brevi. Il gioco in sé non cambia."}},
 {"60 Hz (EuRGB60) rather than 50 Hz", {"60 Hz (EuRGB60) statt 50 Hz", "60 Hz (EuRGB60) au lieu de 50 Hz", "60 Hz (EuRGB60) en vez de 50 Hz", "60 Hz (EuRGB60) invece di 50 Hz"}},
 {"The console reports a component cable: a game that offers progressive scan (480p) can use it.", {"Die Konsole meldet ein Komponentenkabel: Ein Spiel, das Progressive Scan (480p) anbietet, kann es nutzen.", "La console annonce un câble composantes : un jeu qui propose le balayage progressif (480p) peut l'utiliser.", "La consola indica un cable de componentes: un juego que ofrezca barrido progresivo (480p) puede usarlo.", "La console segnala un cavo component: un gioco che offre la scansione progressiva (480p) può usarla."}},
 
@@ -586,6 +590,7 @@
 {"draw_distance is 1, 2, 4, 8 or 16", {"draw_distance ist 1, 2, 4, 8 oder 16", "draw_distance est 1, 2, 4, 8 ou 16", "draw_distance es 1, 2, 4, 8 o 16", "draw_distance è 1, 2, 4, 8 o 16"}},
 {"menu_language is system, english, german, french, spanish or italian", {"menu_language ist system, english, german, french, spanish oder italian", "menu_language est system, english, german, french, spanish ou italian", "menu_language es system, english, german, french, spanish o italian", "menu_language è system, english, german, french, spanish o italian"}},
 {"language is english, german, french, spanish, italian or dutch", {"language ist english, german, french, spanish, italian oder dutch", "language est english, german, french, spanish, italian ou dutch", "language es english, german, french, spanish, italian o dutch", "language è english, german, french, spanish, italian o dutch"}},
+{"disc_speed is console, 2x, 4x, 8x or instant", {"disc_speed ist console, 2x, 4x, 8x oder instant", "disc_speed est console, 2x, 4x, 8x ou instant", "disc_speed es console, 2x, 4x, 8x o instant", "disc_speed è console, 2x, 4x, 8x o instant"}},
 {"sound is mono or stereo", {"sound ist mono oder stereo", "sound est mono ou stereo", "sound es mono o stereo", "sound è mono o stereo"}},
 
 // Why a save couldn't be kept or restored (save_history.cpp); the system's own reason follows some.
