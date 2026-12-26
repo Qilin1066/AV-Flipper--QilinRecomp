@@ -128,6 +128,7 @@
     <string name="p_no_steps">Für %1$s fehlen die Schritte zum Erstellen. Die App neu installieren.</string>
     <string name="p_check_failed">Die Prüfung der Disc schlug fehl (%1$s). Siehe das Fehlerprotokoll.</string>
     <string name="p_app_is_for">Diese App ist für:</string>
+    <string name="p_other_disc">Das ist die Disc eines anderen Spiels (%1$s). Diese App spielt %2$s: Wähle das Disc-Image davon.</string>
     <string name="p_another_game">Das ist %1$s (%2$s), ein anderes Spiel.</string>
     <string name="p_a_disc">eine Disc</string>
     <string name="p_download_for">Dieser Download ist für %1$s.</string>

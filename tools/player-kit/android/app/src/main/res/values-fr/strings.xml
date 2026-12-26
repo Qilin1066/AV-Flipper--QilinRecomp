@@ -128,6 +128,7 @@
     <string name="p_no_steps">Il manque les étapes de construction de %1$s. Réinstallez l\'application.</string>
     <string name="p_check_failed">La vérification du disque a échoué (%1$s). Voir le journal de dépannage.</string>
     <string name="p_app_is_for">Cette application est pour :</string>
+    <string name="p_other_disc">C\'est le disque d\'un autre jeu (%1$s). Cette appli joue à %2$s : choisissez son image disque.</string>
     <string name="p_another_game">C\'est %1$s (%2$s), un autre jeu.</string>
     <string name="p_a_disc">un disque</string>
     <string name="p_download_for">Ce téléchargement est pour %1$s.</string>

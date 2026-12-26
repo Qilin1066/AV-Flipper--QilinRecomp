@@ -580,7 +580,8 @@ public final class LauncherActivity extends Activity {
                     String space = ImportCopy.spaceProblem(size, free);
                     if (space != null) throw new java.io.IOException(space);
                     makeRoom(app, temporary.getParentFile(), size);
-                    try (InputStream in = app.getContentResolver().openInputStream(uri);
+                    try (InputStream in = DiscStart.checked(app.getContentResolver().openInputStream(uri),
+                             "Super Monkey Ball, Super Monkey Ball 2, F-Zero GX and F-Zero AX", "GMB", "GM2", "GFZ");
                          FileOutputStream out = new FileOutputStream(temporary)) {
                         if (in == null) throw new java.io.IOException("Cannot open the selected file.");
                         ImportCopy.copy(in, out, size, stopImport, copied -> progress(ImportCopy.progressText(copied, size)));

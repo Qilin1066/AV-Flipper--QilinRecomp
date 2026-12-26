@@ -132,6 +132,8 @@ write_game_txt() {
         printf 'input_hint=Choose your disc image (.iso, .gcm, .ciso, .gcz, .rvz or .wia, also in a .zip or .7z), or the folder you extracted the disc into (the one holding sys and files). It is read by this download on this computer; nothing is uploaded.\n'
         printf 'identify={qilin} identify {input} --json --build {game:build}\n'
         printf 'compile_memory_mb=900\nbuild_space_mb=1024\ncache_mb=2048\nrun_args={input}\n'
+        # "Save crash report" once the game stopped with an error, with its newest F9 capture (its data folder's).
+        printf 'crash_report=1\ncrash_captures=captures\n'
         printf 'compiler=%s\n' "$3"
         if [ -n "${4:-}" ]; then printf 'compiler_args=%s\n' "$4"; fi
     } | game_txt_ends > "$kit_folder/game.txt"
