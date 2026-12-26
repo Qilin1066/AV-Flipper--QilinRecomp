@@ -123,8 +123,11 @@ struct PlanRow {
 //  - by the other games' shapes, whose libraries are of other dates: where the same code is, by them all;
 //  - __start is where main.dol starts, and main what it calls between __init_user and exit;
 //  - a routine the runtime replaces, whose own code changed: where two or more functions that are the same code
-//    call it, and with a neighbour it has in the known build.
-enum class How : uint8_t { missing, same, alike, other_game, start, calls };
+//    call it, and with a neighbour it has in the known build;
+//  - or by the order its library is linked in: OSInit after DBInit in __start, the one function between two
+//    that lie around it in a known build, or in its turn between two that are known, calling the same.
+// `left_out` (address 0): every function where it would be is another, so the linker left it out.
+enum class How : uint8_t { missing, same, alike, other_game, start, calls, left_out };
 struct Where {
     uint32_t address = 0;
     How how = How::missing;

@@ -409,6 +409,45 @@ void without_each(const Build& own, const region::Shapes& shapes, const std::vec
             check(!called.contains(p.address), game + ": the game's own code calls " + std::string(p.name));
 }
 
+// A routine whose own code changed, found by the order its library is linked in: on a program made of a known build's
+// shapes, each function as long as there and in its order, all of it 0x10000 on.
+void link_order() {
+    constexpr uint32_t kOn = 0x10000u, kText = 0x80003100u, kTextSize = 0x140000u;
+    std::vector<uint8_t> file(0x100 + kTextSize);
+    put32(file, 0x00, 0x100), put32(file, 0x48, kText), put32(file, 0x90, kTextSize), put32(file, 0xE0, kText);
+    const auto dol = Dol::parse(file);
+    if (!dol) return check(false, "a made-up main.dol: " + dol.error());
+    const Build& own = *std::ranges::find(builds(), std::string_view("GMBE8P"), &Build::disc_id);
+    const region::Shapes& shapes = *region::shapes_of("GMBE8P");
+    const std::vector<region::PlanRow> plan{{0x80003100u, 0x80200000u, "replace", "all"}};
+    region::Program same;
+    for (const region::Shape& f : shapes.functions) {
+        if (f.address >= 0x80200000u) continue;
+        region::Function& to = same.functions.emplace_back(region::Function{f.address + kOn, f.words, f.strict, f.loose, {}, {}});
+        for (const uint32_t a : shapes.addresses.subspan(f.calls, f.call_count)) to.calls.push_back(a + kOn);
+        for (const uint32_t a : shapes.addresses.subspan(f.refs, f.ref_count)) to.refs.push_back(a + kOn);
+    }
+    same.entry = own.address("__start") + kOn;
+    const auto places = [&](const region::Program& p) { return region::find_places(shapes, plan, *dol, p, region::match(shapes, p)); };
+    for (const std::string_view name : {"OSInit", "OSResetSystem", "CARDProbeEx", "CARDCancel", "CARDFastOpen"}) {
+        const uint32_t right = own.address(name) + kOn;
+        check(places(same).at(name).address == right, std::string(name) + ": by its own shape");
+        region::Program p = same;
+        const size_t n = size_t(p.at(right));
+        p.functions[n].strict ^= 0x5555u, p.functions[n].loose ^= 0x5555u;
+        check(places(p).at(name).address == right, std::string(name) + ": its code changed, found by what is around it");
+    }
+    // Left out by the linker, its neighbours side by side; not taken to be while a function still calls it.
+    const uint32_t gone = own.address("CARDCancel") + kOn;
+    region::Program without = same;
+    std::erase_if(without.functions, [&](const region::Function& f) { return f.address == gone; });
+    check(places(without).at("CARDCancel").how != region::How::left_out, "a routine that is still called isn't left out");
+    for (region::Function& f : without.functions)
+        if (std::ranges::find(f.calls, gone) != f.calls.end()) f.strict ^= 0x33u, f.loose ^= 0x33u, f.calls.clear();
+    const auto where = places(without).at("CARDCancel");
+    check(!where.address && where.how == region::How::left_out, "a routine the linker left out");
+}
+
 void with_discs(const std::string& data, const std::vector<std::string>& discs) {
     for (const std::string& path : discs) {
         const auto disc = disc::Disc::open(native_path(path));
@@ -526,7 +565,7 @@ void with_discs(const std::string& data, const std::vector<std::string>& discs) 
 int main(int raw_argc, char** raw_argv) {
     const qilin::CommandLine line(raw_argc, raw_argv);
     try {
-        if (line.count() < 3) rules(), data_rules(), module_names(), description();
+        if (line.count() < 3) rules(), data_rules(), module_names(), description(), link_order();
         else with_discs(line.values()[1], {line.values() + 2, line.values() + line.count()});
     } catch (const Failure& f) {
         check(false, f.message);

@@ -55,3 +55,6 @@
 "DVDStopStreamAtEndAsync",
 "DVDGetStreamErrorStatusAsync",
 "DVDGetStreamPlayAddrAsync",
+// The console's language: PAL's SDK alone has it.
+"OSGetLanguage",
+"OSSetLanguage",

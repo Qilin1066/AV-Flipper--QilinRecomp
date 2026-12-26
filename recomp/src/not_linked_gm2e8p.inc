@@ -88,3 +88,6 @@
 "axDspSlave",
 // mtx.c: only C_MTXFrustum, C_MTXPerspective and C_MTXOrtho.
 "C_MTXLightPerspective",
+// The console's language: PAL's SDK alone has it.
+"OSGetLanguage",
+"OSSetLanguage",

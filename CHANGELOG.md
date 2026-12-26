@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Super Monkey Ball (Europe) can be built, and plays. It is described by its likeness to the USA disc, as other unlisted releases are: no wider picture, pictures between frames or motion control for it yet.
+- Discs of other regions: more of what the game needs is found by where it stands in the program, so more of them build, and with working saves.
+- Games in PAL picture sizes no longer show a solid colour now and then, as at the start or while a stage loads.
 - Less work for the processor: models that don't change are prepared once and kept, instead of anew for each picture. The pictures are the same.
 - The first time you start the game, its language is your system's, if your disc has it. It was always English. A language you have chosen stays.
 - Android: with nothing set, the picture is drawn at the game's own size and frame rate, which asks far less of the phone. Both can be raised in the settings menu; what you have set stays.
