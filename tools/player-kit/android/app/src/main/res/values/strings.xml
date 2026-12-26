@@ -132,6 +132,7 @@
     <string name="p_no_steps">No build steps for %1$s. Reinstall the app.</string>
     <string name="p_check_failed">The disc check failed (%1$s). See the troubleshooting log.</string>
     <string name="p_app_is_for">This app is for:</string>
+    <string name="p_other_disc">This is another game\'s disc (%1$s). This app plays %2$s: choose its disc image.</string>
     <string name="p_another_game">This is %1$s (%2$s), another game.</string>
     <string name="p_a_disc">a disc</string>
     <string name="p_download_for">This download is for %1$s.</string>
@@ -300,6 +301,7 @@
         <item>@string/p_no_steps</item>
         <item>@string/p_check_failed</item>
         <item>@string/p_app_is_for</item>
+        <item>@string/p_other_disc</item>
         <item>@string/p_another_game</item>
         <item>@string/p_a_disc</item>
         <item>@string/p_download_for</item>

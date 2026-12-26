@@ -86,8 +86,13 @@ constexpr const char* kNoControllers = "None connected: the touch controls (if t
 constexpr const char* kNoControllers = "None connected: a keyboard plays the first controller port.";
 #endif
 constexpr const char* kFill = "Fill the screen";
+#if defined(QILIN_ANDROID)
+constexpr const char* kAutoScale = "Auto (the console's own size: %ux)";
+constexpr const char* kAutoScaleSays = "Auto is the console's own size. The GPU's work grows with the square.";
+#else
 constexpr const char* kAutoScale = "Auto (the screen's size: %ux now)";
 constexpr const char* kAutoScaleSays = "Auto follows the screen's height. The GPU's work grows with the square.";
+#endif
 #else
 constexpr const char* kClose = "Close (Esc)";
 constexpr const char* kFrameTimes = "Frame times (F3)";
