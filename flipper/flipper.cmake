@@ -406,6 +406,9 @@ if(BUILD_TESTING)
     target_include_directories(flipper_card_test PRIVATE ${avf_src} host/include)
     target_link_libraries(flipper_card_test PRIVATE qilin_dol qilin_rt qilin_warnings)
     add_test(NAME flipper_card_test COMMAND flipper_card_test)
+    if(WIN32)
+        add_test(NAME flipper_card_deep_test COMMAND flipper_card_test --deep)  # a data folder past Windows' usual length limit
+    endif()
     # What a release's region changes (50 Hz, its refresh, a save's letters), without a disc.
     add_executable(flipper_region_test flipper/tests/region_test.cpp)
     target_include_directories(flipper_region_test PRIVATE ${avf_src} host/include)

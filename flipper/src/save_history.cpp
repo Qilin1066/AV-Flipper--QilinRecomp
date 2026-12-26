@@ -192,7 +192,7 @@ bool read_request(const fs::path& request, fs::path& backup, std::string& error,
     }
     if (name.empty() || name.find_first_of(std::string_view("\r\n\0", 3)) != std::string::npos) return fail(error, "invalid restore request");
     try {
-        backup = folder / "save-backups" / qilin::native_path(name);
+        backup = folder / "save-backups" / qilin::native_path(name).make_preferred();  // (written with "/", which parts nothing in a card_data_folder)
     } catch (const std::system_error& e) {
         return fail(error, "invalid UTF-8 in restore request", e.code());
     } catch (const std::runtime_error&) {
@@ -285,14 +285,46 @@ bool make_snapshot(const fs::path& folder, const fs::path& file, fs::path& dir, 
 }
 }  // namespace
 
-bool backup_save(const fs::path& folder, const fs::path& file, std::string& error) {
+fs::path card_data_folder(const fs::path& folder) {
+#if defined(_WIN32)
+    // (120 characters are room for "save-backups", the card, a save's name, ".history" and a backup's own name.)
+    const auto long_form = [](const fs::path& p) { return p.native().starts_with(L"\\\\?\\") || p.native().starts_with(L"\\\\.\\"); };
+    if (long_form(folder)) return folder;
+    std::error_code ec;
+    fs::path whole = fs::absolute(folder, ec);
+    if (ec) return folder;
+    if (long_form(whole)) return whole;  // (libc++'s lexically_normal would take its beginning off)
+    whole = whole.lexically_normal().make_preferred();
+    const std::wstring& name = whole.native();
+    if (name.size() < 140) return folder;
+    return name.starts_with(L"\\\\") ? L"\\\\?\\UNC\\" + name.substr(2) : L"\\\\?\\" + name;
+#else
+    return folder;
+#endif
+}
+
+namespace {
+// `file`, named in the user folder as the caller gave it, in the one used here.
+fs::path within(const fs::path& user, const fs::path& folder, const fs::path& file) {
+    const fs::path relative = file.lexically_relative(user);
+    if (user == folder || relative.empty() || *relative.begin() == "..") return file;  // (in it already, or somewhere else)
+    return folder / relative;
+}
+}  // namespace
+
+bool backup_save(const fs::path& user, const fs::path& its_file, std::string& error) {
+    const fs::path folder = card_data_folder(user);
+    const fs::path file = within(user, folder, its_file);
     fs::path dir, created;
     if (!make_snapshot(folder, file, dir, created, error)) return false;
     prune(folder, dir);
     return true;
 }
 
-bool move_save_history(const fs::path& folder, const fs::path& from, const fs::path& to, std::string& error) {
+bool move_save_history(const fs::path& user, const fs::path& its_from, const fs::path& its_to, std::string& error) {
+    const fs::path folder = card_data_folder(user);
+    const fs::path from = within(user, folder, its_from);
+    const fs::path to = within(user, folder, its_to);
     const fs::path old_relative = from.lexically_relative(folder), new_relative = to.lexically_relative(folder);
     if (!on_a_card(old_relative) || !on_a_card(new_relative) || !plain_path(folder, old_relative) || !plain_path(folder, new_relative))
         return fail(error, "invalid save path");
@@ -330,7 +362,8 @@ bool move_save_history(const fs::path& folder, const fs::path& from, const fs::p
     return true;
 }
 
-std::vector<SaveBackup> save_backups(const fs::path& folder) {
+std::vector<SaveBackup> save_backups(const fs::path& user) {
+    const fs::path folder = card_data_folder(user);
     std::vector<SaveBackup> out;
     const fs::path root = folder / "save-backups";
     std::error_code ec;
@@ -399,7 +432,9 @@ std::vector<SaveBackup> save_backups(const fs::path& folder) {
     return out;
 }
 
-bool request_save_restore(const fs::path& folder, const fs::path& backup, std::string& error) {
+bool request_save_restore(const fs::path& user, const fs::path& its_backup, std::string& error) {
+    const fs::path folder = card_data_folder(user);
+    const fs::path backup = within(user, folder, its_backup);
     fs::path relative, target;
     if (!backup_paths(folder, backup, relative, target, error)) return false;
     // A card B save with no card B in (taken out from the menu: card-b.removed) made a new card B at
@@ -577,7 +612,8 @@ void remove_cut_short_backups(const fs::path& folder) {
 }
 }  // namespace
 
-bool apply_save_restore(const fs::path& folder, std::string& error) {
+bool apply_save_restore(const fs::path& user, std::string& error) {
+    const fs::path folder = card_data_folder(user);
     remove_cut_short_backups(folder);
     error.clear();
     // First what a start before took up and didn't finish, then the request chosen since, if any.
