@@ -31,7 +31,7 @@ The Windows download was tried on 23 December 2026 as a player gets it (the laun
 
 Since then (e5c1eeb, 4e73a9f, and the Android work after them):
 
-- **A lost device** (`draw_again` in `main.cpp`): the window, the device and the renderer are made again and the game goes on. `AVF_TEST_DEVICE_LOST=<seconds of game time>` takes a frame's answer for a lost device. Only that has been tried, on Windows; no driver has really stopped.
+- **A lost device** (`draw_again` in `main.cpp`): the window, the device and the renderer are made again and the game goes on. `AVF_TEST_DEVICE_LOST=<seconds of game time>` takes a frame's answer for a lost device. Until a card can be drawn with again the window waits and can be closed (`Display::wait_for_card`); `QILIN_TEST_NO_CARD=<n>` answers the first `n` looks for one with no. Only that has been tried, on Windows; no driver has really stopped.
 - **Memory cards in the menu** (`cards_section` in `menu.cpp`, the card's side in `card.cpp`): tested on Windows. On Android, Export and Import go through the system's file picker (`Picker` in `menu.cpp`, `GameActivity.startActivityForResult`): it compiles; nobody has run it.
 - **Pictures from the menu** (`pictures_section` in `menu.cpp`): screenshots and F9's captures are encoded and written on one background thread (`shot_writer_`). On Android they are written to the app's own `sharing` folder and copied to where the file picker says (`share_next_picture`, `take_picked_file`): nobody has run that on a phone.
 - **The phone's kept objects** (`ObjectCache.java`, used by `DeviceBuild.compileAndLink`): the class is tested on a desktop JVM; no phone has built with it.

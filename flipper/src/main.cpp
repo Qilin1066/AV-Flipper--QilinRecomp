@@ -1248,8 +1248,8 @@ int main(int argc, char** argv) {
     // host::DeviceLost on this thread, which ends the loop's pass; here the game is parked at its
     // next retrace, a save under way let finish first, everything that drew made again on a new
     // device, and the game goes on. Its textures are decoded again; pictures it had copied from the
-    // EFB before are gone until it copies them again. Lost again and again (kLosses in two minutes),
-    // or no device to be had: the player is told, and the program ends.
+    // EFB before are gone until it copies them again. While no card is there, the window waits
+    // for one. Lost again and again (kLosses in two minutes): the player is told, and the program ends.
     constexpr size_t kLosses = 3;
     std::vector<std::chrono::steady_clock::time_point> losses;
     uint32_t drawing_again_at = 0;  // the retrace it went on at
@@ -1284,11 +1284,27 @@ int main(int argc, char** argv) {
         // (One that takes longer is made now: the program may end below. Its callback still comes in its time.)
         if (avf::game_parked()) avf::card_finish_now();
         drop_frames();
-        remember_window_size();  // (the window made again as large; saved with the settings as ever)
         pipelines_of = nullptr;  // (its pipelines stay as last saved: the driver that lost them isn't asked for more)
         if (menu) menu->restart_if_waiting();  // (the player asked for one: the program started next has a device of its own)
         menu.reset();
         renderer.reset();
+        // The driver may be away for a while (being updated): the window waits for it, and can be closed.
+        if (display && losses.size() < kLosses) {
+            main_doing("waiting for a graphics card after the device was lost");
+            unsigned told = 0;
+            const auto waited = display->wait_for_card([&](unsigned none_yet) {
+                drop_frames();
+                g_main_passes.fetch_add(1, std::memory_order_relaxed);
+                if (none_yet && !std::exchange(told, none_yet)) rt::log("no graphics card can be drawn with just now: the game waits until one can");
+                return g_host_quit.load() == 0;
+            });
+            if (waited == qilin::host::Display::CardWait::Closed) {
+                rt::log("closed, or asked to end, while waiting for the graphics driver");
+                for (;; SDL_Delay(20)) leave("the game ends here (saves are kept)");  // (doesn't return, once the memory card is quiet)
+            }
+            if (waited == qilin::host::Display::CardWait::None) rt::log("no graphics card in 90 seconds");
+        }
+        remember_window_size();  // (the window made again as large; saved with the settings as ever)
         if (display) display->leave_pads();  // (the players keep their controllers and places)
         display.reset();
         static const std::string told = std::string("The graphics driver stopped, and ") + avf::game().title +
@@ -1307,7 +1323,6 @@ int main(int argc, char** argv) {
         // No device, or one lost as it is made: the end, by rt::fatal; the player sees why.
         if (windowed) rt::on_fatal([](const char*) { SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, avf::game().title, avf::text::say(told).c_str(), nullptr); });
 #endif
-        std::this_thread::sleep_for(std::chrono::seconds(1));  // (a driver starting again needs a moment)
         start_drawing(true);
         avf::gx::textures_lost();  // (after it, so that no frame bringing the textures anew is dropped before frames are taken again)
 #if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
