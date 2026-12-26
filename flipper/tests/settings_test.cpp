@@ -866,7 +866,7 @@ int main(int argc, char** argv) {
     {
         // Saving: the first start is known; a file that says the same isn't written again; one edited
         // meanwhile by somebody else is kept beside it.
-        const auto dir = std::filesystem::temp_directory_path() / "avf_settings_kept_test";
+        const auto dir = (std::filesystem::temp_directory_path() / "avf_settings_kept_test").concat("-" + std::to_string(std::random_device{}()));
         std::filesystem::remove_all(dir);
         std::filesystem::create_directories(dir);
         std::vector<std::string> problems;

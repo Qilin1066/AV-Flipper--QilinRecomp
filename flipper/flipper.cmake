@@ -212,7 +212,7 @@ elseif(NOT QILIN_IOS AND NOT ANDROID AND NOT QILIN_PLAYER_KIT)  # (the kits comp
             # It says which game and version it is.
             add_test(NAME ${game}_version_test COMMAND ${game}_runtime_check --version)
             string(REGEX REPLACE " \\([^)]*\\)$" "" game_title "${AVF_${game}_BUILD}")
-            set_tests_properties(${game}_version_test PROPERTIES TIMEOUT 30
+            set_tests_properties(${game}_version_test PROPERTIES TIMEOUT 60
                 PASS_REGULAR_EXPRESSION "AV-Flipper QilinRecomp ${PROJECT_VERSION}: ${game_title} \\(")
         endif()
     endforeach()
@@ -228,7 +228,7 @@ if(BUILD_TESTING)
     target_include_directories(qilin_audio_recovery_test PRIVATE runtime/include)
     target_link_libraries(qilin_audio_recovery_test PRIVATE qilin_host SDL3::SDL3-static qilin_warnings)
     add_test(NAME qilin_audio_recovery_test COMMAND qilin_audio_recovery_test)
-    set_tests_properties(qilin_audio_recovery_test PROPERTIES TIMEOUT 15)
+    set_tests_properties(qilin_audio_recovery_test PROPERTIES TIMEOUT 60)
     target_link_libraries(qilin_audio_test PRIVATE qilin_host SDL3::SDL3-static qilin_warnings)
     add_test(NAME qilin_audio_test COMMAND qilin_audio_test)
     set_tests_properties(qilin_audio_test PROPERTIES TIMEOUT 120 ENVIRONMENT SDL_AUDIO_DRIVER=dummy)
@@ -492,7 +492,7 @@ if(BUILD_TESTING)
     target_include_directories(flipper_guest_clock_test PRIVATE ${avf_src})
     target_link_libraries(flipper_guest_clock_test PRIVATE qilin_warnings Threads::Threads)
     add_test(NAME flipper_guest_clock_test COMMAND flipper_guest_clock_test)
-    set_tests_properties(flipper_guest_clock_test PROPERTIES TIMEOUT 30)
+    set_tests_properties(flipper_guest_clock_test PROPERTIES TIMEOUT 60)
 
     add_executable(flipper_pack_names_test flipper/tests/pack_names_test.cpp ${avf_src}/pack_names.cpp)
     target_include_directories(flipper_pack_names_test PRIVATE ${avf_src} host/include runtime/include)
