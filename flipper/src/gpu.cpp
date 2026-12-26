@@ -927,7 +927,7 @@ void decode(Cpu& c, const uint8_t* data, size_t size, size_t& used, bool in_disp
 uint8_t g_outgoing[256];
 size_t g_outgoing_size = 0;
 
-void send_burst(Cpu& c, const uint8_t* burst);
+unsigned send_run(Cpu& c, const uint8_t* bursts, unsigned n);
 void hand_over();
 void consume(Cpu& c, const uint8_t* bytes, size_t n);
 
@@ -975,14 +975,18 @@ void pipe_write(Cpu& c, uint32_t value, unsigned size) {
     else rt::pipe_put8(pipe, value);
     rt::pipe_end(c, pipe);
 }
-// The whole bursts gathered go, one by one; the rest stays (cpu.hpp, g_pipe_bytes: a write, or a
-// run of them, can end past a burst's end). Nothing under send_burst writes to the pipe: it
-// queues the bytes, or decodes them, and neither runs the game's code.
+// The whole bursts gathered go, those that lie in a row in memory together; the rest stays (cpu.hpp,
+// g_pipe_bytes: a write, or a run of them, can end past a burst's end). Nothing under send_run
+// writes to the pipe: it queues the bytes, or decodes them, and neither runs the game's code.
 void send_bursts(Cpu& c) {
     const unsigned n = rt::g_pipe_fill & ~31u, rest = rt::g_pipe_fill & 31u;
-    rt::g_pipe_fill = 0;  // (what a report made under send_burst finds)
-    for (unsigned at = 0; at < n; at += 32) send_burst(c, rt::g_pipe_bytes + at);
-    std::memcpy(rt::g_pipe_bytes, rt::g_pipe_bytes + n, rest);
+    if (n == 0) return;
+    rt::g_pipe_fill = 0;  // (what a report made under send_run finds)
+    for (unsigned at = 0; at < n;) at += send_run(c, rt::g_pipe_bytes + at, n - at);
+    // (32 bytes whatever the rest is, a few bytes as a rule: a size known here takes no call. They
+    // are in the buffer, and past the first 32, which they go to.)
+    static_assert((sizeof rt::g_pipe_bytes - 1) / 32 * 32 + 32 <= sizeof rt::g_pipe_bytes);
+    std::memcpy(rt::g_pipe_bytes, rt::g_pipe_bytes + n, 32);
     rt::g_pipe_fill = rest;
 }
 
@@ -1000,6 +1004,29 @@ constexpr uint32_t next_write_pointer(uint32_t pointer, uint32_t base, uint32_t 
 static_assert(next_write_pointer(0x00100000u, 0x00100000u, 0x00100FE0u) == 0x00100020u);
 static_assert(next_write_pointer(0x00100FC0u | kFifoWrapped, 0x00100000u, 0x00100FE0u) == (0x00100FE0u | kFifoWrapped));
 static_assert(next_write_pointer(0x00100FE0u, 0x00100000u, 0x00100FE0u) == (0x00100000u | kFifoWrapped));  // the end block, then wrap
+
+// Of `n` bytes of whole bursts at `pointer`, those that go to memory in a row: up to the block at the
+// end pointer, that one included, after which the pointer wraps.
+constexpr uint32_t burst_run(uint32_t pointer, uint32_t end, uint32_t n) {
+    const uint32_t w = pointer & kFifoAddress;
+    return w <= end ? std::min(n, end - w + 32) : n;
+}
+// (a run's pointer, from its last burst's, is what its bursts one by one come to)
+static_assert([] {
+    constexpr uint32_t kBase = 0x00100000u, kEnd = kBase + 5 * 32;
+    for (const uint32_t wrapped : {0u, kFifoWrapped})
+        for (uint32_t first = 0; first < 8; ++first)  // (from past the end too, where it never wraps)
+            for (uint32_t n = 32; n <= 128; n += 32) {
+                uint32_t each = (kBase + first * 32) | wrapped, run = each;
+                for (uint32_t i = 0; i < n; i += 32) each = next_write_pointer(each, kBase, kEnd);
+                for (uint32_t at = 0; at < n;) {
+                    const uint32_t m = burst_run(run, kEnd, n - at);
+                    run = next_write_pointer(run + m - 32, kBase, kEnd), at += m;
+                }
+                if (each != run) return false;
+            }
+    return true;
+}());
 
 // CP control bit 4 links the command processor to the CPU's FIFO: then the
 // GPU reads what the pipe writes. Unlinked (a CPU FIFO that isn't the GP's: a
@@ -1144,37 +1171,59 @@ void run_gp_fifo(Cpu& c) {
     g_gpu_due = time_base() + kGpuLate;  // (its own time: hold_for_gpu)
 }
 
-void send_burst(Cpu& c, const uint8_t* burst) {
-    // The burst goes to memory at the PI's write pointer, which wraps at the end.
+// (One burst, as nearly every time, without a call: a plain loop over them became one to memcpy again.)
+inline void copy_bursts(uint8_t* to, const uint8_t* bursts, unsigned n) {
+    std::memcpy(to, bursts, 32);
+    if (n > 32) std::memcpy(to + 32, bursts + 32, n - 32);
+}
+
+// Sends the first of `n` bytes of whole bursts, and says how many.
+unsigned send_run(Cpu& c, const uint8_t* bursts, unsigned n) {
+    // (One at a time where the decoder runs beside each, or the CP doesn't read them as they come.)
+    if (!g_gpu_threaded || (linked() && !direct())) n = 32;
+    // The bursts go to memory at the PI's write pointer, which wraps at the end.
     const uint32_t base = g_pi[kPiFifoBase] & kFifoAddress, end = g_pi[kPiFifoEnd] & kFifoAddress;
     if (end > base) {
-        const uint32_t w = g_pi[kPiFifoWrite] & kFifoAddress;
-        if (!gx::in_memory(w, 32)) rt::fatal(&c, "the CPU's FIFO writes to %08X, outside MEM1", w);
+        const uint32_t pointer = g_pi[kPiFifoWrite], w = pointer & kFifoAddress;
+        n = burst_run(pointer, end, n);
+        if (!gx::in_memory(w, n)) [[unlikely]] {
+            n = 32;  // (up to memory's end, a burst at a time)
+            if (!gx::in_memory(w, 32)) rt::fatal(&c, "the CPU's FIFO writes to %08X, outside MEM1", w);
+        }
         if (g_pipe_moved) [[unlikely]] {
             g_pipe_moved = false;
             if (linked()) gpu_reads_fifo(base);
             else before_list(base);
         }
-        std::memcpy(rt::guest_ptr(0x80000000u | w), burst, 32);
-        g_pi[kPiFifoWrite] = next_write_pointer(g_pi[kPiFifoWrite], base, end);
+        copy_bursts(rt::guest_ptr(0x80000000u | w), bursts, n);
+        g_pi[kPiFifoWrite] = next_write_pointer(pointer + n - 32, base, end);
     }
-    if (!linked()) return;  // the GPU doesn't see it (yet)
+    if (!linked()) return n;  // the GPU doesn't see it (yet)
     // Linked, the GP FIFO's write pointer follows the CPU's; the read pointer too when it's direct.
     const bool now = direct();
     set_cp_pair(kCpWrite, g_pi[kPiFifoWrite] & kFifoAddress);
     if (!now) {  // the CP isn't reading, or has older commands to read first
         set_cp_pair(kCpDistance, cp_pair(kCpDistance) + 32);
-        return run_gp_fifo(c);
+        run_gp_fifo(c);
+        return n;
     }
     set_cp_pair(kCpRead, cp_pair(kCpWrite));
     g_gp_fifo_base.store(base, std::memory_order_relaxed), g_gp_fifo_end.store(end, std::memory_order_relaxed);
-    g_forwarded.store(g_forwarded.load(std::memory_order_relaxed) + 32, std::memory_order_relaxed);
-    if (!g_gpu_threaded) return consume(c, burst, 32);
+    g_forwarded.store(g_forwarded.load(std::memory_order_relaxed) + n, std::memory_order_relaxed);
+    if (!g_gpu_threaded) {
+        consume(c, bursts, 32);
+        return n;
+    }
     // To the GPU thread, a few bursts at a time: a fight's frame is 13,000 of
     // them, and each trip takes the queue's lock and may wake the thread.
     g_guest_cpu.store(&c, std::memory_order_relaxed);
-    std::memcpy(g_outgoing + g_outgoing_size, burst, 32);
-    if ((g_outgoing_size += 32) == sizeof g_outgoing) hand_over();
+    for (unsigned at = 0; at < n;) {
+        const unsigned m = std::min(n - at, static_cast<unsigned>(sizeof g_outgoing - g_outgoing_size));  // (both whole bursts)
+        copy_bursts(g_outgoing + g_outgoing_size, bursts + at, m);
+        at += m;
+        if ((g_outgoing_size += m) == sizeof g_outgoing) hand_over();
+    }
+    return n;
 }
 
 // The guest's bursts not yet in the GPU thread's queue go there now: when
