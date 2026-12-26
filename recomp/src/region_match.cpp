@@ -366,6 +366,31 @@ uint32_t as_progressive(uint32_t w) {
     return (w & ~0xFFFEu) | shift << 11 | first << 6 | last << 1;
 }
 
+// PAL's SDK also has OSGet/SetLanguage, beside the sound mode's (OSRtc.c): each takes the SRAM and gives it back
+// with the very calls the sound mode's makes, and of its settings (+0x11 to +0x13) touches the language's byte alone.
+bool is_language(const Dol& dol, const Function& f, bool sets, const Program& program, const std::map<std::string_view, uint32_t>& at) {
+    const auto place = [&](std::string_view name) {
+        const auto it = at.find(name);
+        return it == at.end() ? 0u : it->second;
+    };
+    const int sound = program.at(place("OSGetSoundMode"));
+    const uint32_t scb = place("Scb"), off = place("OSDisableInterrupts"), on = place("OSRestoreInterrupts");
+    if (sound < 0 || !scb || !off || !on || f.words < 20 || f.words > 48) return false;
+    const auto& calls = program.functions[size_t(sound)].calls;
+    // (disable, restore where the SRAM is locked already, and the unlock: the setter has one more)
+    if (calls.size() != 3 || calls[0] != off || calls[1] != on || f.calls.size() != (sets ? 4u : 3u) || !std::ranges::equal(calls, std::span(f.calls).first(3)) ||
+        (sets && f.calls[3] != calls[2]) || std::ranges::find(f.refs, scb) == f.refs.end())
+        return false;
+    unsigned loads = 0, stores = 0;
+    for (uint32_t a = f.address; a < f.address + 4 * f.words; a += 4) {
+        const uint32_t w = dol.u32(a), op = w >> 26, ra = w >> 16 & 31, offset = w & 0xFFFFu;
+        if ((op != 34 && op != 38) || ra == 1) continue;  // lbz, stb
+        if (offset != 0x12) return false;
+        ++(op == 34 ? loads : stores);
+    }
+    return loads > 0 && (stores > 0) == sets;
+}
+
 bool runs_without(std::string_view name) { return name == "GXLoadPosMtxImm" || name == "C_MTXLightPerspective"; }
 
 // The game's own places (game_*) by what they are for. The game can't run without the first kind; one
@@ -628,6 +653,127 @@ std::map<std::string_view, Where> find_places(const Shapes& known, const std::ve
     for (const auto& [p, to] : changed)
         if (std::ranges::count(changed, to, &std::pair<const Place*, uint32_t>::second) == 1) set(*p, to, How::calls);
 
+    // ---- by the order a library is linked in ----
+    // The linker keeps an object file's functions in their order, so where a routine's neighbours are is where it is.
+    // Not a function that another routine's code or instructions are known to be.
+    const auto can_be = [&](const Place& p, const Shape& shape, uint32_t address) {
+        if (!free_function(address)) return false;
+        const Function& here = program.functions[size_t(program.at(address))];
+        return here.words <= 2 * shape.words + 8 && shape.words <= 2 * here.words + 8 && !another(names, here.strict, p.name) && !another(loose_names, here.loose, p.name);
+    };
+    const auto replaced = [&](const Place& p) {
+        const PlanRow* row = row_of(known_plan, p.address);
+        return p.code && !at[p.name].address && !p.name.starts_with("game_") && !runs_without(p.name) && row && row->plan == "replace";
+    };
+    // OSInit: what __start calls next after DBInit, beside a neighbour it has in the known build.
+    if (const Place* init = own.place("OSInit"); init && replaced(*init))
+        if (const int n = program.at(at["__start"].address), f = number_of(known, init->address); n >= 0 && f >= 0 && at["DBInit"].address) {
+            const auto& calls = program.functions[size_t(n)].calls;
+            const auto db = std::ranges::find(calls, at["DBInit"].address);
+            const auto user = std::ranges::find(calls, at["__init_user"].address);
+            if (db != calls.end() && user != calls.end() && user - db > 1 && can_be(*init, known.functions[size_t(f)], db[1])) {
+                const int here = program.at(db[1]);
+                const auto beside = [&](int step) {
+                    const int k = f + step;
+                    return k >= 0 && size_t(k) < known.functions.size() && known.functions[size_t(k)].order == known.functions[size_t(f)].order + static_cast<uint32_t>(step) &&
+                           m.to[size_t(k)] == here + step;
+                };
+                if (beside(-1) || beside(1)) set(*init, db[1], How::calls);
+            }
+        }
+    // The one function between two that lie around the routine in a known build, by all of them alike.
+    std::vector<std::pair<const Place*, uint32_t>> between;
+    for (const Place& p : own.places) {
+        if (!replaced(p)) continue;
+        uint32_t one = 0;
+        bool differ = false;
+        const auto look = [&](const Shapes& s, const Match& by, uint32_t address) {
+            const int f = number_of(s, address);
+            if (f < 1 || size_t(f) + 1 >= s.functions.size()) return;
+            const Shape &before = s.functions[size_t(f) - 1], &shape = s.functions[size_t(f)], &after = s.functions[size_t(f) + 1];
+            const int from = by.to[size_t(f) - 1], to = by.to[size_t(f) + 1];
+            if (before.order + 1 != shape.order || shape.order + 1 != after.order || from < 0 || to != from + 2 || !by.strict[size_t(f) - 1] || !by.strict[size_t(f) + 1]) return;
+            const uint32_t a = program.functions[size_t(from) + 1].address;
+            if (!can_be(p, shape, a)) return;
+            differ |= one && a != one;
+            one = a;
+        };
+        look(known, m, p.address);
+        for (const Other& o : others)
+            if (const Place* q = o.build->place(p.name)) look(*o.shapes, o.match, q->address);
+        if (one && !differ) between.emplace_back(&p, one);
+    }
+    for (const auto& [p, to] : between)
+        if (std::ranges::count(between, to, &std::pair<const Place*, uint32_t>::second) == 1) set(*p, to, How::calls);
+    // As many functions between the nearest two that are known as there: each is the one in its turn, if it calls
+    // what that one calls. And a routine with no room left for it was not linked: every function there is another.
+    std::map<uint32_t, int> placed;  // the known build's places, by address: the function here
+    for (const Place& p : own.places)
+        if (p.code && at[p.name].address) placed[p.address] = program.at(at[p.name].address);
+    const auto here_of = [&](size_t f) {
+        const auto it = placed.find(known.functions[f].address);
+        return it != placed.end() ? it->second : m.to[f];
+    };
+    std::vector<std::pair<const Place*, uint32_t>> in_turn;
+    for (const Place& p : own.places) {
+        const int number = number_of(known, p.address);
+        if (!replaced(p) || number < 0) continue;
+        const size_t f = static_cast<size_t>(number);
+        constexpr size_t kMost = 6;
+        const auto anchor = [&](int step) -> std::optional<size_t> {
+            for (size_t k = f, steps = 0; steps < kMost; ++steps) {
+                if (step < 0 ? k == 0 : k + 1 >= known.functions.size()) return std::nullopt;
+                const size_t next = step < 0 ? k - 1 : k + 1;
+                if (known.functions[next].order != known.functions[k].order + static_cast<uint32_t>(step)) return std::nullopt;
+                if (here_of(next) >= 0) return next;
+                k = next;
+            }
+            return std::nullopt;
+        };
+        const auto before = anchor(-1), after = anchor(1);
+        if (!before || !after) continue;
+        const int from = here_of(*before), to = here_of(*after);
+        if (to <= from || to - from > static_cast<int>(2 * kMost)) continue;
+        // Known to be another: a function of a game that hasn't the routine, the same code.
+        const auto another_here = [&](int n) {
+            if (m.from[size_t(n)] >= 0 || taken.contains(program.functions[size_t(n)].address)) return true;
+            return std::ranges::any_of(others, [&](const Other& o) {
+                const int g = o.match.from[size_t(n)];
+                return g >= 0 && o.match.strict[size_t(g)] && std::ranges::find(o.build->not_linked, p.name) != o.build->not_linked.end();
+            });
+        };
+        bool all_others = true;
+        for (int n = from + 1; n < to; ++n) all_others = all_others && another_here(n);
+        if (all_others) {
+            // (Not if something that is the same code still calls a function where that one called it.)
+            bool called = false;
+            for (size_t c = 0; c < known.functions.size(); ++c) {
+                const auto calls = known.addresses.subspan(known.functions[c].calls, known.functions[c].call_count);
+                called |= m.to[c] >= 0 && m.strict[c] && std::ranges::find(calls, p.address) != calls.end();
+            }
+            if (!called) at[p.name].how = How::left_out;
+            continue;
+        }
+        if (static_cast<size_t>(to - from) != *after - *before) continue;
+        const int n = from + static_cast<int>(f - *before);
+        const Function& here = program.functions[size_t(n)];
+        const Shape& shape = known.functions[f];
+        if (another_here(n) || !can_be(p, shape, here.address) || here.calls.size() != shape.call_count) continue;
+        const auto calls = known.addresses.subspan(shape.calls, shape.call_count);
+        unsigned with = 0;
+        bool against = false;
+        for (size_t k = 0; k < calls.size(); ++k) {
+            const int callee = number_of(known, calls[k]);
+            const int now = callee < 0 ? -1 : here_of(size_t(callee));
+            if (now < 0) continue;
+            against |= program.functions[size_t(now)].address != here.calls[k];
+            ++with;
+        }
+        if (with >= 2 && !against) in_turn.emplace_back(&p, here.address);
+    }
+    for (const auto& [p, to] : in_turn)
+        if (std::ranges::count(in_turn, to, &std::pair<const Place*, uint32_t>::second) == 1) set(*p, to, How::calls);
+
     // Two data that are one here: a witness was read wrongly.
     for (const Place& p : own.places)
         for (const Place& q : own.places)
@@ -677,6 +823,7 @@ Found describe(const Build& known, const Shapes& shapes, const std::vector<PlanR
         }
     // A library routine the linker left out here: its neighbours follow one another with nothing between.
     const auto linker_left_out = [&](const Place& p) {
+        if (found.at(p.name).how == How::left_out) return true;
         const Shape* s = shape_at(shapes, p.address);
         if (!p.code || !s) return false;
         // (Not if something that is the same code still calls a function where that one called it.)
@@ -783,6 +930,9 @@ Found describe(const Build& known, const Shapes& shapes, const std::vector<PlanR
             const int n = program.at(address);
             if (n >= 0 && m.from[size_t(n)] < 0 && program.functions[size_t(n)].words >= 8) here.insert(address);
         };
+        if (name == "OSGetLanguage" || name == "OSSetLanguage")
+            for (const Function& f : program.functions)
+                if (is_language(dol, f, name == "OSSetLanguage", program, at)) candidate(f.address);
         if (const std::string_view ntsc = name == "OSGetEuRgb60Mode" ? "OSGetProgressiveMode" : name == "OSSetEuRgb60Mode" ? "OSSetProgressiveMode" : ""; !ntsc.empty())
             for (const Build& other : builds()) {
                 const Place* p = other.place(ntsc);

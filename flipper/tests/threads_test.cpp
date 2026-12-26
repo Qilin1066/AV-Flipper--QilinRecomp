@@ -87,6 +87,8 @@ constexpr uint32_t kLCStoreBlocks = 0x80005120u;
 constexpr uint32_t kLCLoadBlocks = 0x80005130u;
 constexpr uint32_t kGetEuRgb60Mode = 0x80005140u;
 constexpr uint32_t kSetEuRgb60Mode = 0x80005150u;
+constexpr uint32_t kGetLanguage = 0x80005160u;
+constexpr uint32_t kSetLanguage = 0x80005170u;
 constexpr uint32_t kMapPages = 0x80005820u, kProtectPages = 0x80005830u;
 constexpr uint32_t kPageTableInit = 0x80005800u, kGetResetSwitchState = 0x80005810u,
                    kDCInvalidateRange = 0x801D39A0u;
@@ -117,6 +119,8 @@ constexpr qilin::Place kAdded[] = {
     {"LCLoadBlocks", kLCLoadBlocks, true},
     {"OSGetEuRgb60Mode", kGetEuRgb60Mode, true},
     {"OSSetEuRgb60Mode", kSetEuRgb60Mode, true},
+    {"OSGetLanguage", kGetLanguage, true},
+    {"OSSetLanguage", kSetLanguage, true},
 };
 struct Named {
     uint32_t address;
@@ -157,6 +161,8 @@ constexpr Named kNamed[] = {
     {kLCLoadBlocks, "LCLoadBlocks"},
     {kGetEuRgb60Mode, "OSGetEuRgb60Mode"},
     {kSetEuRgb60Mode, "OSSetEuRgb60Mode"},
+    {kGetLanguage, "OSGetLanguage"},
+    {kSetLanguage, "OSSetLanguage"},
 };
 
 // Guest memory the tests use (MEM1, clear of the addresses the OS fixes).
@@ -508,6 +514,8 @@ const rt::FunctionEntry kFunctions[] = {  // sorted at start-up
     STUB(kLCLoadBlocks),
     STUB(kGetEuRgb60Mode),
     STUB(kSetEuRgb60Mode),
+    STUB(kGetLanguage),
+    STUB(kSetLanguage),
 };
 #undef STUB
 
@@ -1132,12 +1140,17 @@ void test_sram(Cpu& c) {
     os(c, kSetEuRgb60Mode, 1);  // bit 6 of +0x11, not one of the flags at +0x13
     note(std::to_string(os(c, kGetEuRgb60Mode)) + " " + std::to_string(*rt::guest_ptr(sram + 0x11)) + " " + std::to_string(*rt::guest_ptr(sram + 0x13)));
     os(c, kSetEuRgb60Mode, 0);
+    os(c, kSetLanguage, 3);  // the byte at +0x12, under the checksum too
+    sum = 0;
+    for (uint32_t a = sram + 0x0C; a < sram + 0x14; a += 2) sum = uint16_t(sum + rt::peek16(a));
+    note(std::to_string(os(c, kGetLanguage)) + " " + std::to_string(*rt::guest_ptr(sram + 0x12)) + (sum == rt::peek16(sram) ? " checksum" : " bad checksum"));
+    os(c, kSetLanguage, 0);
     os(c, kLockSram);  // written in place by the game: the settings file still hears of it
     avf::g_game_set_stereo.store(-1);
     rt::poke8(sram + 0x13, 4);
     os(c, kUnlockSram, 1);
     note(std::to_string(avf::g_game_set_stereo.load()));
-    expect("SRAM: the sound mode, the lock, the checksum, 60 Hz", {"1", "0", "off", "locked", "checksum", "on", "1 64 0", "1"});
+    expect("SRAM: the sound mode, the lock, the checksum, 60 Hz, the language", {"1", "0", "off", "locked", "checksum", "on", "1 64 0", "3 3 checksum", "1"});
 }
 
 // OSTicksToCalendarTime and OSGetTime: dates from the time base, which

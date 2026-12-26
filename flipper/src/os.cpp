@@ -175,6 +175,12 @@ void OSSetProgressiveMode(Cpu& c) {
 }
 void OSGetEuRgb60Mode(Cpu& c) { c.r[3] = (*rt::guest_ptr(kSramDisplay) >> 6) & 1; }
 void OSSetEuRgb60Mode(Cpu& c) { set_sram_flag(kSramDisplay, 0x40, c.r[3] & 1); }
+void OSGetLanguage(Cpu& c) { c.r[3] = *rt::guest_ptr(kSram + 0x12); }  // PAL's (builds.hpp has the codes)
+void OSSetLanguage(Cpu& c) {  // (for this run: the player's choice is in the settings)
+    if (*rt::guest_ptr(kSram + 0x12) == static_cast<uint8_t>(c.r[3])) return;
+    rt::poke8(kSram + 0x12, static_cast<uint8_t>(c.r[3]));
+    commit_settings();
+}
 void OSGetWirelessID(Cpu& c) { c.r[3] = rt::peek16(kSram + 0x30 + 2 * (c.r[3] & 3)); }  // (channel)
 void OSSetWirelessID(Cpu& c) { rt::poke16(kSram + 0x30 + 2 * (c.r[3] & 3), static_cast<uint16_t>(c.r[4])); }
 
@@ -737,6 +743,8 @@ const build::Native kReplacements[] = {
     {"OSSetProgressiveMode", OSSetProgressiveMode},
     {"OSGetEuRgb60Mode", OSGetEuRgb60Mode},
     {"OSSetEuRgb60Mode", OSSetEuRgb60Mode},
+    {"OSGetLanguage", OSGetLanguage},
+    {"OSSetLanguage", OSSetLanguage},
     {"OSGetWirelessID", OSGetWirelessID},
     {"OSSetWirelessID", OSSetWirelessID},
     // OSTime.c

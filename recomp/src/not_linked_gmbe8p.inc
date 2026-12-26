@@ -104,3 +104,6 @@
 // Different code from the native fast paths' (80003350, 80106B60): lifted.
 "__fill_mem",
 "strlen",
+// The console's language: PAL's SDK alone has it.
+"OSGetLanguage",
+"OSSetLanguage",
