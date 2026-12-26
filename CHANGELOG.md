@@ -2,41 +2,38 @@
 
 ## [Unreleased]
 
-- Windows: the start is a little shorter. The graphics driver is loaded while the window is made, not after it (0.13 s on the computer this was measured on).
-- "Previous saves": after the clock of your computer was ahead and then set right, the copies made since are listed under the date they were made on. They stood under a date still to come.
-- The launcher's download line and building time are wholly in German, French, Spanish and Italian: the time left and the seconds were in English.
-- "The image is damaged" is said only when the image is. A full drive or a folder that can't be written to is named for what it is.
-- Windows: with a very long folder path, the launcher finds the files of a disc's folder, on a network drive too.
-- Windows: when the connection breaks off during an update or another download, the launcher goes on from there. It took what had come for the whole file, refused it and began again from the start.
-- An update that was cut off is finished at a later start, once the new version's own files are seen to be whole, and its folder (over 1 GB, beside the game's) goes. The old launcher stayed with the new version, and the folder stayed for good.
-- An update that is cut off (the power, Task Manager) always leaves a "Play ..." file to start. In one short moment there was none.
-- Mac: the game draws again. A name in the shader is a reserved word to Apple's Metal, which refused the whole shader. Tested with the drawing tests on an Apple M1.
-- Mac: textures seen from far away use the level of detail the game asks for, and the texture LOD bias setting works. Metal ignored both. Tested with the drawing tests on an Apple M1.
-- The launcher's Update button finishes (launcher 43): the new version was put in place, but the launcher then stayed at "Unpacking and installing..." for good. 0.1.0 and 0.1.1 still do that when they update to this version: end the launcher (on Windows with Task Manager; restarting the computer does it too), then start it again, and the new version is there.
-- Files of up to 100 MB that earlier versions could leave in the data folder, when the game ended while it saved its compiled shaders, are removed.
-- Memory cards: a save another program (a virus scanner, a cloud folder) holds as the game starts is waited for, and if it stays held the game says which file it is. No second save is made beside it any more, and none is imported beside it.
-- Memory cards: where a card's folder has two copies of one save, the game uses the one written last, says so once, and the settings menu shows which copy is used and which isn't. While the newer copy can't be read, the older one isn't played in its place.
-- Memory cards: while another region's copy of a save is held by another program, your disc's own save is still seen.
+- Sound: on a Bluetooth headset whose microphone is in use, and other devices of a low sample rate, music and voices no longer have a harsh hiss or ringing over them. Every other device sounds exactly as before.
+- "Previous saves" lists each copy under the date it was made on, also after your computer's clock was ahead and then set right.
+- Memory cards: a save that another program (a virus scanner, a cloud folder) holds as the game starts is waited for. If it stays held, the game says which file it is, and no second save is made beside it.
+- Memory cards: of two copies of one save the game uses the one written last and says so once; the settings menu shows which it is. The older one isn't played while the newer can't be read.
+- Memory cards: while another region's copy of a save is held by another program, your disc's own save is still found.
 - A save put back from the save history is the one the game plays, also when the card has another copy of it.
-- Sound: on a device of a low rate (a Bluetooth headset while its microphone is in use, some old or simple devices), music and voices no longer have a harsh ringing over them. Tones such a device can't play came back as false ones; they are now taken out first. Every other device gets exactly the sound it did.
-- The download has the full licence texts of the Vulkan headers beside the page that names them.
-- Android: when the phone runs short of memory and ends the recompiler or the linker, the build starts that step again, up to twice, instead of stopping.
-- Android: when the app was ended in the middle of a copy or a build, it says so the next time it opens.
-- Android: a game that isn't whole on the storage is built again instead of being called ready.
-- Android: in split screen or an upright window the touch buttons are as wide as a thumb, where they had shrunk to half of that; the size you chose for them counts there too.
-- Memory cards: a file in the card's folder that can't be read at all (no right to it, a damaged disk) no longer keeps the game from making or importing saves. A message names the file and says to move it away.
-- Windows: with the data folder deep in other folders (about 200 characters and more), the game's memory cards and their previous saves work. The saves couldn't be written there.
-- Memory cards: when this disc's own save is held by another program and the game plays another region's save in its place, a message says so and names both.
-- Android: after Stop, the next build begins once the stopped program has really ended.
-- Android: a second tap on Play while the game's screen opens no longer ends the game that is starting.
-- Android: when the game is opened from the recent apps after it was removed, or after an update that needs a new build, the app's own screen comes up and says what to do. An error in Android's own words came up instead.
-- Android: when the device doesn't give the app its shared storage, the app says that your game is on it. It asked for the game again, as if you had never added it.
-- Android: when an SD card or a USB drive is taken out during a copy, the app says in plain words what to do.
+- Memory cards: a file in the card's folder that can't be read (no right to it, a damaged disk) no longer keeps the game from making or importing saves. A message names the file and says to move it away.
+- Memory cards: when your disc's own save is held and the game plays another region's in its place, a message names both.
 - Settings menu, Game page: "Disc speed" makes the loading shorter: the console's own speed (as it comes), 2x, 4x, 8x, or as fast as your device reads. At the fastest, Super Monkey Ball loads what it needs at its start in 0.8 s instead of 2.9 s, and the files of its first stages in 0.4 s instead of 1.5 s. In `<game>.ini`: `[console] disc_speed`.
-- Android: a saves file that was cut off while it was copied is refused, also when the cut lies exactly between two files, and nothing is changed. It was taken for a whole one, and only the saves before the cut came back. A file with a damaged name in it gets the same message.
-- Windows: a file whose name holds half a character (Windows allows it, other programs rarely make one) no longer ends the program when it lies beside a disc.
-- A `gamecontrollerdb.txt` saved in Windows' Notepad as "Unicode" is read. No layout was found in it, and one saved as "UTF-8 with BOM" lost its first.
-- Android: the phone's screen is asked for the rate of the game's pictures where the frame rate is the game's own, 60 or a number of yours. A 90 Hz screen can then show each for the same time, and one at 120 Hz needn't refresh twice for each.
+- The launcher's download line and building time are wholly in German, French, Spanish and Italian. The time left was in English.
+- The launcher calls a disc image damaged only when it is. A full drive or a folder that can't be written to is named for what it is.
+- Windows: a download or update in the launcher that breaks off goes on where it stopped. It began again from the start.
+- The launcher finishes an update that was cut off (a power cut, say) the next time you start it, and its leftover folder of over 1 GB is removed. A "Play ..." file to start is always there.
+- The launcher's Update button finishes. 0.1.0 and 0.1.1 still stay at "Unpacking and installing..." when updating to this version, though it is in place by then: end the launcher (on Windows with Task Manager, or restart the computer) and start it again.
+- Windows: the game starts a little sooner.
+- Windows: the launcher finds a disc's files in a very deep folder, on a network drive too.
+- Windows: memory cards and their previous saves work with the data folder deep in other folders (about 200 characters and more). The saves couldn't be written there.
+- Windows: a file with half a character in its name (rare) no longer ends the program when it lies beside a disc.
+- Mac: Apple's Metal accepts the game's shader again. It had refused it, and nothing was drawn.
+- Mac: textures seen from far away have the detail the game asks for, and the texture LOD bias setting works. Metal ignored both.
+- Android: when memory is short and Android ends a part of the build, that part is started again, up to twice, instead of the whole build stopping.
+- Android: a copy or a build that was cut off is told of when you next open the app.
+- Android: after a phone went off during a build, a game that isn't whole is built again instead of being called ready.
+- Android: in split screen or an upright window the touch buttons are as wide as a thumb, at the size you chose. They had shrunk to half of that.
+- Android: after Stop, the next build begins once the stopped one has really ended.
+- Android: a second tap on Play while the game opens no longer closes it.
+- Android: plain messages, with what to do, when the game has to be built first, when an SD card or USB drive is taken out during a copy, and when the phone doesn't give the app its storage. In that case the app asked for the game again; it now says that your game is still there.
+- Android: a saves file that was cut off while it was copied is always refused, and your saves stay as they are. One cut exactly between two files was taken for whole, and only the saves before the cut came back.
+- Android: the screen is asked for the rate of the game's pictures (with the frame rate at the game's own, 60 or a number of yours). A 90 Hz screen can then show each for the same time.
+- Leftover files of up to 100 MB in the data folder, from a game that ended while it saved its compiled shaders, are removed.
+- The download has the full licence texts of the Vulkan headers.
+- A `gamecontrollerdb.txt` saved in Windows' Notepad is read in full. One saved as "Unicode" gave no layouts, one saved as "UTF-8 with BOM" lost its first.
 
 ## [0.1.1] - 2026-12-25
 
@@ -113,8 +110,8 @@ The first release, an early test version.
 - The Android APK is always signed, so that it installs: with the release key, or as a test build with the building computer's own.
 - Pictures between frames: a model stretched at an angle to its own axes keeps its size as it turns. Its matrix was blended number by number, which shrinks what turns between two of the game's frames (by 1% at 16 degrees, by half at 120); it is now split into a rotation and a stretch, as in Mario Kart: Double Dash, where players saw it on the karts' wheels. Not seen in the four games here.
 - A wide picture and pictures between frames for all four games. The F-Zero games' own 16:9 picture is used from 16:9 on.
-- Motion control for both Super Monkey Balls: tilting a controller with motion sensors, or the phone, tilts the stage. Off until it is switched on in the settings menu's Controls page, with its strength, either direction turned over, and a level position set by a button. A stick that is pushed wins; one that is worn and rests a little off its middle is ignored. Tested with made-up controllers only, not yet with a real one or a phone.
-- Steering wheels and pedals for F-Zero GX and AX, also ones that aren't a controller to the system: the axes and buttons are assigned in the Controls page. Tested with a made-up wheel only, not yet with a real one.
+- Motion control for both Super Monkey Balls: tilting a controller with motion sensors, or the phone, tilts the stage. Off until it is switched on in the settings menu's Controls page, with its strength, either direction turned over, and a level position set by a button. A stick that is pushed wins; one that is worn and rests a little off its middle is ignored.
+- Steering wheels and pedals for F-Zero GX and AX, also ones that aren't a controller to the system: the axes and buttons are assigned in the Controls page.
 - Force feedback for F-Zero AX on such a wheel, off until it is switched on in the Controls page, with its strength and a switch for wheels that push the other way. Start weak, and use the switch if the wheel is pushed the wrong way.
 - F-Zero GX's staff roll shows the pictures of a cup's races.
 - Music that a busy PC interrupted goes on as it should, in all four games: it could stop for good in the Super Monkey Balls and stutter to its end in the F-Zeros.
