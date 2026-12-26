@@ -124,11 +124,11 @@ target_link_libraries(qilin_dol PRIVATE qilin_warnings)
 # points nowhere) so its test programs stay out of the build; its CHD library
 # is never built (nothing links it). Runtime code: no std::format.
 include(FetchContent)
-include(cmake/pinned_sources.cmake)  # (qilin_download: tried again where a server refuses, as FetchContent's own isn't)
+include(cmake/pinned_sources.cmake)  # (qilin_fetch_file: tried again where a server refuses, as FetchContent's own isn't)
 set(chdr_archive ${CMAKE_BINARY_DIR}/_deps/libchdr-93d8c239.tar.gz)
 set(chdr_sha256 f38fb1b3e907c8927271a57ad6e3c02347eaa2d5803f910880b4b3c3021b3657)
 if(NOT FETCHCONTENT_SOURCE_DIR_LIBCHDR)
-    qilin_download(https://github.com/rtissera/libchdr/archive/93d8c239ff0d4e8d7722985992649fce12d2463b.tar.gz
+    qilin_fetch_file(https://github.com/rtissera/libchdr/archive/93d8c239ff0d4e8d7722985992649fce12d2463b.tar.gz
                    ${chdr_archive} ${chdr_sha256})
 endif()
 FetchContent_Declare(libchdr
@@ -147,7 +147,7 @@ set(BUILD_SHARED_LIBS ${qilin_saved_shared})
 set(bzip2_archive ${CMAKE_BINARY_DIR}/_deps/bzip2-1.0.8.tar.gz)
 set(bzip2_sha256 ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269)
 if(NOT FETCHCONTENT_SOURCE_DIR_BZIP2)
-    qilin_download(https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz ${bzip2_archive} ${bzip2_sha256})
+    qilin_fetch_file(https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz ${bzip2_archive} ${bzip2_sha256})
 endif()
 FetchContent_Declare(bzip2
     URL ${bzip2_archive}
@@ -185,7 +185,7 @@ set(QILIN_DISC_LIBRARIES qilin_compressed ${QILIN_DECOMPRESSORS})
 # downloads' LICENSES folder (libchdr's LICENSE.txt, the LZMA SDK's LICENSE and
 # miniz's notice at the top of miniz.c are in ${libchdr_SOURCE_DIR}).
 set(QILIN_ZSTD_LICENSE "${CMAKE_BINARY_DIR}/_deps/zstd-LICENSE.txt")
-qilin_download(https://raw.githubusercontent.com/facebook/zstd/v1.5.7/LICENSE "${QILIN_ZSTD_LICENSE}"
+qilin_fetch_file(https://raw.githubusercontent.com/facebook/zstd/v1.5.7/LICENSE "${QILIN_ZSTD_LICENSE}"
                7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8)
 
 add_library(qilin_disc STATIC disc/src/container.cpp disc/src/disc.cpp disc/src/file.cpp disc/src/image_check.cpp disc/src/tools.cpp)
@@ -385,9 +385,6 @@ if(BUILD_TESTING)
     add_test(NAME qilin_session_end_test COMMAND qilin_session_end_test)
     set_tests_properties(qilin_session_end_test PROPERTIES TIMEOUT 60)
     # A download tried again, its SHA-256 checked, and a clear stop after the last try (local files only).
-    add_test(NAME qilin_download_test COMMAND ${CMAKE_COMMAND} "-DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/download-test"
-             -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/download_test.cmake")
-    set_tests_properties(qilin_download_test PROPERTIES TIMEOUT 60)
     add_test(NAME qilin_cache_file_test COMMAND qilin_cache_file_test)
     add_executable(qilin_window_watch_test host/tests/window_watch_test.cpp)
     target_include_directories(qilin_window_watch_test PRIVATE host/include)
@@ -579,6 +576,9 @@ if(BUILD_TESTING)
     target_link_libraries(qilin_fp_eval PRIVATE qilin_rt qilin_warnings)
     find_package(Python3 COMPONENTS Interpreter)
     if(Python3_FOUND)
+        # The pinned files' downloads, against a server of the test's own: refused, wrong, gone.
+        add_test(NAME qilin_fetch_file_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/fetch_file_test.py --cmake ${CMAKE_COMMAND})
+        set_tests_properties(qilin_fetch_file_test PROPERTIES TIMEOUT 300)
         add_test(NAME qilin_fp_check COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/recomp/tests/fp/fp_check.py
                  $<TARGET_FILE:qilin_fp_eval> --cases 40000)
         # Every function the runtime replaces is described for each game, and its plan replaces it.

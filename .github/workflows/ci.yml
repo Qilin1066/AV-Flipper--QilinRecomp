@@ -323,7 +323,7 @@ jobs:
         shell: pwsh
         run: |
           $name = "llvm-mingw-$env:LLVM_MINGW-ucrt-x86_64"
-          Invoke-WebRequest -UseBasicParsing -MaximumRetryCount 3 -RetryIntervalSec 10 -Uri "https://github.com/mstorsjo/llvm-mingw/releases/download/$env:LLVM_MINGW/$name.zip" -OutFile llvm-mingw.zip
+          Invoke-WebRequest -UseBasicParsing -MaximumRetryCount 6 -RetryIntervalSec 10 -Uri "https://github.com/mstorsjo/llvm-mingw/releases/download/$env:LLVM_MINGW/$name.zip" -OutFile llvm-mingw.zip
           $hash = (Get-FileHash -Algorithm SHA256 llvm-mingw.zip).Hash.ToLowerInvariant()
           if ($hash -ne $env:LLVM_MINGW_SHA256) { throw "the download isn't the release expected (its SHA-256 is $hash)" }
           Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -340,9 +340,13 @@ jobs:
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
           $ninja = (Join-Path $vs "Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe").Replace("\", "/")
           $bin = "$PWD/toolchain/llvm-mingw-$env:LLVM_MINGW-ucrt-x86_64/bin".Replace("\", "/")
-          cmake -S . -B build -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninja" -DCMAKE_BUILD_TYPE=Release -DQILIN_NATIVE=OFF -DQILIN_WERROR=ON `
-            "-DCMAKE_C_COMPILER=$bin/x86_64-w64-mingw32-clang.exe" "-DCMAKE_CXX_COMPILER=$bin/x86_64-w64-mingw32-clang++.exe" `
-            "-DCMAKE_RC_COMPILER=$bin/x86_64-w64-mingw32-windres.exe" -DCMAKE_EXE_LINKER_FLAGS=-static
+          foreach ($pause in 20, 60, 0) {   # (again where a download was refused)
+            cmake -S . -B build -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninja" -DCMAKE_BUILD_TYPE=Release -DQILIN_NATIVE=OFF -DQILIN_WERROR=ON `
+              "-DCMAKE_C_COMPILER=$bin/x86_64-w64-mingw32-clang.exe" "-DCMAKE_CXX_COMPILER=$bin/x86_64-w64-mingw32-clang++.exe" `
+              "-DCMAKE_RC_COMPILER=$bin/x86_64-w64-mingw32-windres.exe" -DCMAKE_EXE_LINKER_FLAGS=-static
+            if ($LASTEXITCODE -eq 0 -or $pause -eq 0) { break }
+            Start-Sleep -Seconds $pause
+          }
       - name: Build
         run: cmake --build build --parallel 4
       - name: Test
@@ -354,11 +358,15 @@ jobs:
         run: |
           $bin = "$PWD/toolchain/llvm-mingw-$env:LLVM_MINGW-ucrt-x86_64/bin".Replace("\", "/")
           $ninja = (Select-String -LiteralPath build/CMakeCache.txt -Pattern "^CMAKE_MAKE_PROGRAM:[A-Z]+=(.*)$").Matches[0].Groups[1].Value
-          cmake -S . -B build-avx2 -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninja" -DCMAKE_BUILD_TYPE=Release -DQILIN_VULKAN=OFF -DQILIN_NATIVE=OFF -DQILIN_WERROR=ON `
-            "-DCMAKE_C_COMPILER=$bin/x86_64-w64-mingw32-clang.exe" "-DCMAKE_CXX_COMPILER=$bin/x86_64-w64-mingw32-clang++.exe" `
-            "-DCMAKE_RC_COMPILER=$bin/x86_64-w64-mingw32-windres.exe" -DCMAKE_EXE_LINKER_FLAGS=-static `
-            -DCMAKE_C_FLAGS=-march=x86-64-v3 -DCMAKE_CXX_FLAGS=-march=x86-64-v3 `
-            "-DCMAKE_C_FLAGS_RELEASE=-O2 -DNDEBUG" "-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG"
+          foreach ($pause in 20, 60, 0) {   # (again where a download was refused)
+            cmake -S . -B build-avx2 -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninja" -DCMAKE_BUILD_TYPE=Release -DQILIN_VULKAN=OFF -DQILIN_NATIVE=OFF -DQILIN_WERROR=ON `
+              "-DCMAKE_C_COMPILER=$bin/x86_64-w64-mingw32-clang.exe" "-DCMAKE_CXX_COMPILER=$bin/x86_64-w64-mingw32-clang++.exe" `
+              "-DCMAKE_RC_COMPILER=$bin/x86_64-w64-mingw32-windres.exe" -DCMAKE_EXE_LINKER_FLAGS=-static `
+              -DCMAKE_C_FLAGS=-march=x86-64-v3 -DCMAKE_CXX_FLAGS=-march=x86-64-v3 `
+              "-DCMAKE_C_FLAGS_RELEASE=-O2 -DNDEBUG" "-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG"
+            if ($LASTEXITCODE -eq 0 -or $pause -eq 0) { break }
+            Start-Sleep -Seconds $pause
+          }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build build-avx2 --parallel 4 --target qilin_seqtest qilin_difftest qilin_tests
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -377,7 +385,7 @@ jobs:
       - name: The NDK, ninja and ccache
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build ccache
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > /dev/null
+          bash tools/player-kit/try-again.sh "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > /dev/null
       - name: Cache compiled files
         uses: actions/cache@v4
         with:
