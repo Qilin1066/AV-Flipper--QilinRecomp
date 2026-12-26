@@ -7,10 +7,10 @@
 - Pictures of many small parts take less work: a test picture of 1,080 parts, each with its own material and place, is prepared in 12 to 21% less time.
 - The first time you start the game, its language is your system's, if your disc has it. It was always English. A language you have chosen stays.
 - Android: with nothing set, the picture is drawn at the game's own size and frame rate, which asks far less of the phone. Both can be raised in the settings menu; what you have set stays.
-- Phones and tablets: a new installation pauses the game when a call or another app comes over it. The setting is in the menu, as before.
+- Android: a new installation pauses the game while another app is in front: in split screen, under the notifications, on a call's screen. It goes on when you are back. "Pause when another app is in front" in the menu turns this on or off.
 - Steam Deck: in game mode the game starts full screen. Its small window was enlarged and blurred.
 - When the game stops with an error, the launcher offers "Save crash report": one file with the logs and your newest F9 capture, to send with a report. Nothing is sent by itself.
-- Android: another game's disc image is refused after its first bytes, with its name. It was copied whole first.
+- Android: another game's disc image (.iso, .rvz) is refused after its first bytes, with the code on its disc. It was copied whole first.
 - Sound: on a Bluetooth headset whose microphone is in use, and other devices of a low sample rate, music and voices no longer have a harsh hiss or ringing over them. Every other device sounds exactly as before.
 - "Previous saves" lists each copy under the date it was made on, also after your computer's clock was ahead and then set right.
 - Memory cards: a save that another program (a virus scanner, a cloud folder) holds as the game starts is waited for. If it stays held, the game says which file it is, and no second save is made beside it.
