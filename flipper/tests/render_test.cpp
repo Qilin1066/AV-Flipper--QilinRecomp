@@ -5618,9 +5618,105 @@ int picture_dff(host::Gpu& gpu, const char* path, const char* out, unsigned loop
     return 0;
 }
 
+// The pipe in runs, as lifted code writes it (cpu.hpp: pipe_at to pipe_end, up to 128 bytes at a
+// time), into a FIFO of eight bursts, so that a run's bursts often go round its end. After each run
+// the FIFO, its write pointer and wrap flag and the bytes left over are what sending burst by burst
+// would leave. First unlinked, then linked with the CP not reading (the distance counts them, and
+// all of it is decoded once it reads), then reading: decoded as they come. The commands are all
+// tokens, 5 bytes each: a burst lost, doubled or out of place ends the decoder at a byte that is no
+// command, and the last token sent whole is the one read.
+void pipe_in_runs(rt::Cpu& c) {
+    constexpr uint32_t kBase = 0x00740000u, kSize = 8 * 32, kWrapped = 0x04000000u;
+    const auto range = [](uint32_t address) -> const avf::MmioRange& {
+        for (const avf::MmioRange& r : avf::g_mapped)
+            if (address >= r.begin && address < r.end) return r;
+        rt::fatal(nullptr, "render_test: register %08X isn't mapped", address);
+    };
+    const auto pi = [&](unsigned off, uint32_t v) { range(0xCC003000u).write(c, 0xCC003000u + off, v, 4); };
+    const auto cp = [&](unsigned off, uint32_t v) { range(0xCC000000u).write(c, 0xCC000000u + off, v, 2); };
+    const auto cp2 = [&](unsigned off, uint32_t v) { cp(off, v & 0xFFFF), cp(off + 2, v >> 16); };
+    const auto cp_pair = [&](unsigned off) { return range(0xCC000000u).read(c, 0xCC000000u + off, 2) | range(0xCC000000u).read(c, 0xCC000002u + off, 2) << 16; };
+    uint32_t seed = 4711;
+    const auto next = [&](uint32_t below) { return ((seed = seed * 1664525u + 1013904223u) >> 8) % below; };
+    enum { kUnlinked, kWaiting, kReading };
+    for (const int way : {kUnlinked, kWaiting, kReading}) {
+        std::vector<uint8_t> memory(kSize, 0xEE);
+        std::memset(rt::guest_ptr(0x80000000u | kBase), 0xEE, kSize);
+        uint32_t at = 5 * 32, wrapped = 0;  // (the first run may reach the end already)
+        cp(2, 0);
+        cp2(0x20, kBase), cp2(0x24, kBase + kSize - 32), cp2(0x30, 0), cp2(0x34, kBase + at), cp2(0x38, kBase + at);
+        cp(2, way == kUnlinked ? 0u : way == kWaiting ? 0x10u : 0x11u);
+        pi(0x0C, kBase), pi(0x10, kBase + kSize - 32), pi(0x14, kBase + at);
+        rt::g_pipe_fill = 0;
+        std::vector<uint8_t> sent;  // since the way began
+        size_t gone = 0, given = 0; // of it: in whole bursts, and to the decoder
+        uint8_t command[5] = {};
+        const auto byte = [&] {  // (a token's two bytes are no commands by themselves)
+            const size_t k = sent.size() % 5;
+            if (k == 0) command[0] = 0x61, command[1] = 0x47, command[2] = 0x5A, command[3] = uint8_t(0x51 + next(15)), command[4] = uint8_t(0x51 + next(15));
+            sent.push_back(command[k]);
+            return uint32_t{command[k]};
+        };
+        const auto last_token_is_read = [&] {
+            avf::sync_decoder();
+            avf::g_time += 1'000'000, avf::g_poll_pe();
+            const size_t whole = given / 5 * 5;
+            return whole == 0 || range(0xCC001000u).read(c, 0xCC00100Eu, 2) == (uint32_t{sent[whole - 2]} << 8 | sent[whole - 1]);
+        };
+        bool bytes = true, pointer = true, rest = true, distance = true, decoded = true;
+        unsigned over_end = 0, together = 0;
+        const uint64_t before = avf::gpu_given();
+        for (int run = 0; run < 3000 || sent.size() % 160 != 0; ++run) {  // (up to a whole burst and a whole token)
+            unsigned left = next(4) == 0 ? rt::kPipeRun : 1 + next(rt::kPipeRun);
+            if (run >= 3000) left = std::min(rt::kPipeRun, unsigned(160 - sent.size() % 160));
+            uint8_t* pipe = rt::pipe_at();
+            while (left) {
+                const unsigned size = left >= 4 && next(4) != 0 ? 4 : left >= 2 && next(2) ? 2 : 1;
+                uint32_t v = 0;
+                for (unsigned k = 0; k < size; ++k) v = v << 8 | byte();
+                if (size == 4) rt::pipe_put32(pipe, v);
+                else if (size == 2) rt::pipe_put16(pipe, v);
+                else rt::pipe_put8(pipe, v);
+                left -= size;
+            }
+            rt::pipe_end(c, pipe);
+            const bool last = run >= 2999 && sent.size() % 160 == 0;
+            unsigned bursts = 0;
+            for (; sent.size() - gone >= 32; gone += 32, ++bursts) {
+                std::copy_n(sent.begin() + std::ptrdiff_t(gone), 32, memory.begin() + at);
+                if ((at += 32) == kSize) at = 0, wrapped = kWrapped, over_end += sent.size() - gone >= 64;
+            }
+            together += bursts > 1;
+            bytes &= std::memcmp(rt::guest_ptr(0x80000000u | kBase), memory.data(), kSize) == 0;
+            pointer &= range(0xCC003000u).read(c, 0xCC003014u, 4) == ((kBase + at) | wrapped);
+            rest &= rt::g_pipe_fill == sent.size() - gone && std::memcmp(rt::g_pipe_bytes, sent.data() + gone, sent.size() - gone) == 0;
+            if (way == kWaiting) {
+                distance &= cp_pair(0x30) == gone - given && cp_pair(0x34) == kBase + at;
+                if (gone - given + 160 > kSize || last) {  // (no room for another run: the CP reads, then waits again)
+                    cp(2, 0x11), cp(2, 0x10);
+                    given = gone;
+                    distance &= cp_pair(0x30) == 0 && cp_pair(0x38) == kBase + at;
+                    decoded &= last_token_is_read();
+                }
+            } else if (way == kReading) {
+                given = gone;
+                distance &= cp_pair(0x30) == 0 && cp_pair(0x34) == kBase + at && cp_pair(0x38) == kBase + at;
+                if (next(8) == 0 || last) decoded &= last_token_is_read();
+            }
+        }
+        const std::string name = way == kUnlinked ? "pipe in runs, unlinked: " : way == kWaiting ? "pipe in runs, the CP waiting: " : "pipe in runs, the CP reading: ";
+        check(over_end > 100 && together > 1000, name + std::to_string(together) + " runs of several bursts, " + std::to_string(over_end) + " of them round the FIFO's end");
+        check(bytes && pointer, name + "the FIFO's bytes, its write pointer and its wrap flag");
+        check(rest, name + "the bytes short of a burst stay");
+        check(distance && decoded && avf::gpu_given() - before == given, name + "the CP's pointers, and every burst decoded once, in order");
+    }
+    cp(2, 0);
+    rt::g_pipe_fill = 0;
+}
+
 // avf_render_test --pipe [bench]: stores of every size to the write-gather pipe, at any address
 // in its block, through the stores lifted code makes (cpu.hpp), reach the CPU's FIFO in memory as
-// their bytes in order, bursts crossed or not. With bench, what a word store costs.
+// their bytes in order, bursts crossed or not; then in runs (pipe_in_runs). With bench, what a word store costs.
 int pipe_bytes(bool bench) {
     constexpr uint32_t kFifo = 0x00700000u;
     avf::init_gpu();
@@ -5644,6 +5740,7 @@ int pipe_bytes(bool bench) {
     }
     const bool same = std::memcmp(rt::guest_ptr(0x80000000u + kFifo), want.data(), want.size()) == 0;
     check(same, "pipe: " + std::to_string(want.size()) + " bytes of byte, half-word and word stores reach the FIFO in order");
+    pipe_in_runs(c);
     if (bench) {  // as lifted code stores, and the slow branch called directly
         constexpr uint32_t kStores = 20'000'000;
         for (int round = 0; round < 3; ++round) {
@@ -5656,7 +5753,10 @@ int pipe_bytes(bool bench) {
                         double(t1 - t0) / kStores, double(t2 - t1) / kStores);
         }
     }
-    return g_failures ? 1 : 0;
+    std::puts(g_failures ? "FAILED" : "all passed");
+    rt::flush_log();
+    std::fflush(nullptr);
+    std::_Exit(g_failures ? 1 : 0);  // (the GPU thread is detached and waiting)
 }
 
 // avf_render_test --render-dff <file.dff> <out.ppm> [loops]: avf --render-dff without the game (main.cpp's,
