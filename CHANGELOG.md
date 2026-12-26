@@ -32,6 +32,7 @@
 - Android: a saves file that was cut off while it was copied is refused, also when the cut lies exactly between two files, and nothing is changed. It was taken for a whole one, and only the saves before the cut came back. A file with a damaged name in it gets the same message.
 - Windows: a file whose name holds half a character (Windows allows it, other programs rarely make one) no longer ends the program when it lies beside a disc.
 - A `gamecontrollerdb.txt` saved in Windows' Notepad as "Unicode" is read. No layout was found in it, and one saved as "UTF-8 with BOM" lost its first.
+- Android: the phone's screen is asked for the rate of the game's pictures where the frame rate is the game's own, 60 or a number of yours. A 90 Hz screen can then show each for the same time, and one at 120 Hz needn't refresh twice for each.
 
 ## [0.1.1] - 2026-12-25
 

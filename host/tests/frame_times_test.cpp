@@ -113,6 +113,12 @@ int main() {
         (void)got;
     }
 
+    // What a phone's screen is asked for (pacing.hpp).
+    {
+        using qilin::host::wished_refresh;
+        check(wished_refresh(false, 0, 60000.0 / 1001) == 60 && wished_refresh(false, 90, 50) == 50, "the game's own rate: its own, whatever the player's number says");
+        check(wished_refresh(true, 0, 59.94) == 0 && wished_refresh(true, 90, 59.94) == 90, "between frames: the player's number, or no wish");
+    }
     // The retrace rate for a display (pacing.hpp): the console's own 59.94 Hz unless the display's
     // refresh is a whole multiple of it to within half a percent, when the display's is followed.
     {
