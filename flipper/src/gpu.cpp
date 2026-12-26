@@ -713,6 +713,15 @@ constexpr std::array<uint8_t, 256> kCommands = [] {
     return t;
 }();
 
+// The BP registers whose writes count though the value is there already: the copies, the draw done and its
+// tokens, the TMEM loads, the textures' invalidation, what a frame's end is foretold from, and the write mask.
+constexpr std::array<bool, 256> kBpActs = [] {
+    std::array<bool, 256> t{};
+    for (unsigned reg = 0x43; reg < 0x70; ++reg) t[reg] = true;
+    t[0xFE] = true;
+    return t;
+}();
+
 // An XF load reaching past XF's registers (0x1057): the words there are dropped. Said once.
 void xf_past_end(uint32_t address, uint32_t words) {
     static bool said = false;
@@ -841,8 +850,10 @@ void decode(Cpu& c, const uint8_t* data, size_t size, size_t& used, bool in_disp
                     if (n == 0) return stop();
                     break;
                 }
-                g_bp_from[p[n + 1]] = in_display_list ? g_dl_address + uint32_t(at + n) : 0;
-                on_bp(c, p[n + 1], be32(p + n + 1) & 0xFFFFFFu);
+                const uint32_t w = be32(p + n + 1), reg = w >> 24, value = w & 0xFFFFFFu;
+                g_bp_from[reg] = in_display_list ? g_dl_address + uint32_t(at + n) : 0;
+                // (What a game's material code writes is mostly there already: nothing to do, then.)
+                if (g_bp[reg] != value || g_bp[0xFE] || kBpActs[reg]) on_bp(c, reg, value);
                 n += 5;
             } while (!dff && n < left && p[n] == 0x61);
             break;
