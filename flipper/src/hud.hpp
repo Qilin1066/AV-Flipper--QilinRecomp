@@ -98,5 +98,8 @@ bool anchor_of(Place p, float left, float right, float x0, float x1, bool follow
 // widened by `widening` (its aspect nearer the viewport's times the widening
 // than the viewport's own).
 bool was_widened(float p00, float p11, float width, float height, float widening);
+// Whether what is drawn through such a perspective projection, its matrix's load tagged `tag`, may be placed as
+// a flat part: by its primitives, joined into draws as they come (the recorder keeps no run of those).
+bool by_primitives(uint32_t tag, float p00, float p11, float width, float height);
 
 }  // namespace avf::hud

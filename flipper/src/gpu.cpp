@@ -529,7 +529,7 @@ LoadedDff load_dff(const char* dff_path) {
 void replay_dff(const char* dff_path, unsigned loops, const std::function<void(gx::Frame&)>& draw) {
     const LoadedDff dff = load_dff(dff_path);
     Cpu c = rt::new_cpu();
-    gx::set_rendering(true);
+    gx::set_rendering(true, true);
     {
         std::vector<uint8_t> start;
         const auto bp = [&](uint32_t reg, uint32_t value) {
@@ -570,9 +570,9 @@ int bench_recording(const char* dff_path, unsigned times) {
     const LoadedDff dff = load_dff(dff_path);
     const std::vector<uint8_t>& commands = dff.commands;
     Cpu c = rt::new_cpu();
-    gx::set_rendering(true);  // frames are queued (and taken back below), as when drawing
+    gx::set_rendering(true, true);  // frames are queued (and taken back below), as when drawing
     std::vector<double> ms;
-    uint64_t draws = 0, vertices = 0, states = 0, state_bytes = 0, hashed_before = 0, hash_ns_before = 0;
+    uint64_t draws = 0, vertices = 0, states = 0, state_bytes = 0, hashed_before = 0, hash_ns_before = 0, frames = 0;
     for (unsigned i = 0; i < times + 5; ++i) {
         if (i == 5)  // five to warm the caches up, not counted
             hashed_before = gx::recorder_stats().hashed_bytes.load(), hash_ns_before = gx::recorder_stats().hash_ns.load();
@@ -583,21 +583,27 @@ int bench_recording(const char* dff_path, unsigned times) {
         decode(c, commands.data(), commands.size(), used, false);
         const uint64_t t1 = gx::now_ns();
         while (auto f = gx::next_frame(0)) {
-            if (i >= 5) draws += f->draws.size(), vertices += f->vertices.size() + f->small.size() + f->tiny.size() + f->ground.size() + f->lit.size(), states += f->states.size(), state_bytes += f->states.blocks() * gx::States::kBlock;
+            if (i >= 5) ++frames, draws += f->draws.size(), vertices += f->vertices.size() + f->small.size() + f->tiny.size() + f->ground.size() + f->lit.size(), states += f->states.size(), state_bytes += f->states.blocks() * gx::States::kBlock;
             gx::recycle_frame(std::move(f));
         }
         if (i >= 5) ms.push_back(double(t1 - t0) / 1e6);
     }
+    // (A log of several frames: the times too are one frame's.)
+    if (const uint64_t n = frames / times; n > 1) {
+        std::printf("%llu frames in the log\n", static_cast<unsigned long long>(n));
+        for (double& v : ms) v /= double(n);
+    }
+    frames = std::max<uint64_t>(1, frames);
     std::sort(ms.begin(), ms.end());
     double sum = 0;
     for (double v : ms) sum += v;
     std::printf("recording %s, %u times: median %.3f ms, fastest %.3f, slowest %.3f, mean %.3f; "
                 "%llu draws, %llu vertices and %llu states (%llu KB) a frame, %llu KB of textures checked (%.3f ms)\n",
                 dff_path, times, ms[ms.size() / 2], ms.front(), ms.back(), sum / double(ms.size()),
-                static_cast<unsigned long long>(draws / times), static_cast<unsigned long long>(vertices / times),
-                static_cast<unsigned long long>(states / times), static_cast<unsigned long long>(state_bytes / times / 1024),
-                static_cast<unsigned long long>((gx::recorder_stats().hashed_bytes.load() - hashed_before) / times / 1024),
-                double(gx::recorder_stats().hash_ns.load() - hash_ns_before) / 1e6 / times);
+                static_cast<unsigned long long>(draws / frames), static_cast<unsigned long long>(vertices / frames),
+                static_cast<unsigned long long>(states / frames), static_cast<unsigned long long>(state_bytes / frames / 1024),
+                static_cast<unsigned long long>((gx::recorder_stats().hashed_bytes.load() - hashed_before) / frames / 1024),
+                double(gx::recorder_stats().hash_ns.load() - hash_ns_before) / 1e6 / double(frames));
     return 0;
 }
 
@@ -719,6 +725,7 @@ void decode(Cpu& c, const uint8_t* data, size_t size, size_t& used, bool in_disp
     const auto stop = [&] { used = at; };
     // AVF_DFF: each top-level command is seen by dff_after until the capture is written.
     const bool dff = g_dff && !in_display_list;
+    unsigned run_of = 8;  // a display list's: the format of the primitives being passed one by one, 8 after any other command
     while (at < size) {
         const uint8_t* p = data + at;
         const size_t left = size - at;
@@ -850,6 +857,21 @@ void decode(Cpu& c, const uint8_t* data, size_t size, size_t& used, bool in_disp
                         vertex, g_cpmem[0x50], g_cpmem[0x60], g_cpmem[0x70 + (op & 7)], g_cpmem[0x80 + (op & 7)],
                         g_cpmem[0x90 + (op & 7)]);
             if (left < 3 + bytes) return stop();
+            if (in_display_list && run_of != (op & 7u)) {  // where a run of primitives begins: whole, if the recorder kept it
+                gx::RunDrawn run;
+                if (!g_dff_recording && gx::record_kept_run(regs(), p, left, uint32_t(g_dl_address + at), g_primitive_serial + 1, run)) {
+                    LastPrimitive& l = g_last_primitive;
+                    l.op = run.last_op, l.count = run.last_count, l.size = vertex, l.vcd_lo = g_cpmem[0x50], l.vcd_hi = g_cpmem[0x60];
+                    l.vat[0] = g_cpmem[0x70 + (op & 7)], l.vat[1] = g_cpmem[0x80 + (op & 7)], l.vat[2] = g_cpmem[0x90 + (op & 7)];
+                    g_primitive_serial += run.primitives;
+                    g_stats.draws += run.primitives;
+                    g_stats.vertices += run.vertices;
+                    at += run.bytes;
+                    run_of = 8;
+                    continue;
+                }
+                run_of = op & 7u;
+            }
             {  // (member by member, as CpWrite: a whole one made on the stack and copied in stalled on its byte store)
                 LastPrimitive& l = g_last_primitive;
                 l.op = op, l.count = count, l.size = vertex, l.vcd_lo = g_cpmem[0x50], l.vcd_hi = g_cpmem[0x60];
@@ -876,6 +898,7 @@ void decode(Cpu& c, const uint8_t* data, size_t size, size_t& used, bool in_disp
         default: bad_command(c, data, at, left, in_display_list);
         }
         at += n;
+        if (op < 0x80) run_of = 8;
         if (dff && g_dff->state < 2) dff_after(p, n);
     }
     used = at;

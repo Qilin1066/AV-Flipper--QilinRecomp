@@ -113,6 +113,13 @@ void set_scene_depth(float depth);
 // Such a sprite pairs and moves by the middle of its corners. From its hooks, before it starts; they
 // must last.
 void set_sprites(std::span<const uint32_t> callers);
+inline std::span<const uint32_t> g_sprites;
+// Whether a load's tag is one of theirs.
+inline bool sprite(uint32_t tag) {
+    for (const uint32_t lr : g_sprites)
+        if (tag == ((lr & ~3u) | 2u)) return true;
+    return false;
+}
 
 // Whether state `state` of `f` draws the 3D scene (FSR 3's, renderer.cpp): a perspective
 // projection (the HUD and menus are orthographic).

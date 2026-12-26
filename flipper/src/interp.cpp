@@ -413,7 +413,6 @@ constexpr float kJump = 1.0f / 128.0f;
 constexpr float kSpot = 1.0f / 32.0f;     // units: this near is the same spot (what taking the view off rounds by, and more)
 constexpr float kTurned = 0.5f;           // the likeness (Blender::pair) after a turn of 75 degrees
 constexpr float kStandsStill = 0.9999f;   // and after one of 1 degree
-std::span<const uint32_t> g_sprites;     // set_sprites
 std::atomic<float> g_scene_depth{0.0f};  // set_scene_depth: where a game's far plane says nothing of its scenes
 // The depth those shares are of, given a view's projection (GX's six numbers); 0: not known.
 float depth_of(bool has_projection, const float projection[6]) {
@@ -432,13 +431,10 @@ void Blender::middles(const gx::Frame& f, std::vector<Middle>& out) {
     out.clear();
     if (g_sprites.empty()) return;
     out.resize(f.loads.size());
-    const auto sprite = [&](uint32_t load) {
-        return load < f.loads.size() && std::any_of(g_sprites.begin(), g_sprites.end(), [&](uint32_t lr) { return f.loads[load].tag == ((lr & ~3u) | 2u); });
-    };
     for (const gx::Draw& d : f.draws) {
         if (d.state >= f.state_info.size()) continue;
         const uint32_t load = f.state_info[d.state].load[0];
-        if (!sprite(load)) continue;
+        if (load >= f.loads.size() || !sprite(f.loads[load].tag)) continue;  // (never a kept run: recorder.cpp)
         Middle& m = out[load];
         const auto add = [&](const auto& vertices) {
             for (uint32_t i = 0; i < d.index_count; ++i) {
