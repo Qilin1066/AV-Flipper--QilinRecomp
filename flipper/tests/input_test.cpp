@@ -55,6 +55,22 @@ int main() {
     const avf::BoundControls two = bind_player(d.players[1], none);
     check(one.has_keys && !two.has_keys && none.empty(), "by default the keyboard plays the first port alone");
 
+    {  // a controller without a stick or triggers
+        const auto play = [&](avf::PadShape shape, uint32_t buttons) {
+            std::vector<std::string> unnamed;
+            avf::BoundControls b = bind_player(d.players[1], unnamed);
+            avf::fit_controls(b, shape);
+            host::PadState p;
+            p.connected = true, p.buttons = buttons;
+            uint8_t clicks = 0;
+            return avf::map_gc_pad(b, p, {}, 15, 50, clicks);
+        };
+        const GcPad stickless = play({false, true}, host::kPadLeft), whole = play({}, host::kPadLeft);
+        check(stickless.stick_x < -50 && stickless.buttons == 0 && whole.buttons == avf::kGcLeft && whole.stick_x == 0, "an arcade stick's lever is the stick");
+        const GcPad right = play({true, false}, host::kPadRB), left = play({true, false}, host::kPadLB);
+        check((right.buttons & avf::kGcR) && right.r > 100 && left.buttons == avf::kGcZ, "a single Joy-Con's right shoulder button is R, its left one Z");
+    }
+
     std::set<std::string> down;
     avf::KeySource keys;
     keys.key_down = [&](int code) { return code >= 0 && down.count(names[size_t(code)]) != 0; };
