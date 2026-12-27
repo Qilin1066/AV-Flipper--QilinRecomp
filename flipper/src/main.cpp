@@ -1153,13 +1153,8 @@ int main(int argc, char** argv) {
     bool was_between = false, was_unlimited = false;
     double shown_phase = 1.0;
     uint8_t trigger_clicks[avf::kPlayers] = {};
-    bool wait_control_release = false;
-    // Every button let go but a stick or trigger still off centre after the menu: whether so, and since
-    // when. One that rests there (drift past the threshold, a trigger resting at mid-range) stops
-    // holding the gate after a moment. (A flag and a time, not a std::optional: GCC's
-    // -Wmaybe-uninitialized can't follow an optional's value across the loop's passes.)
-    bool analog_waiting = false;
-    std::chrono::steady_clock::time_point analog_wait_since{};
+    avf::LetGo let_go;  // after the menu: what is held then isn't the game's
+    bool reset_hangs = false;
     uint64_t sequence = 0, shown = 0;
     // The wait for a frame to draw ends at VI's next retrace too, which is then shown at once: a
     // retrace while the main thread waited showed its picture only when a frame came or the wait
@@ -1557,7 +1552,7 @@ int main(int argc, char** argv) {
             menu->tick();
 #if defined(QILIN_ANDROID)
             // The touch controller gives the game nothing while the menu is up, nor until it is let go after.
-            avf::android_touch::update_ui(menu->is_active(), menu->is_active() || wait_control_release);
+            avf::android_touch::update_ui(menu->is_active(), menu->is_active() || let_go.waiting());
 #endif
             // A save the host couldn't write (card.cpp): why, on screen, as the game says only that it failed.
             if (const std::string problem = avf::take_card_problem(); !problem.empty()) menu->notify(problem);
@@ -1577,8 +1572,7 @@ int main(int argc, char** argv) {
             if (menu->take_reload_textures()) apply_texture_packs(true);  // (read now; drawn from once the menu closes)
             qilin::host::rest_screen(menu->is_open() || focus_paused);  // (the game and its sound wait: the screen may go off)
             if (menu->is_open()) {  // the game is parked: the last picture, with the menu over it
-                wait_control_release = true;
-                analog_waiting = false;
+                let_go.ask();
                 let_go_controls();
                 if (menu->trying_rumble()) {
                     for (unsigned p = 0; p < avf::kPlayers; ++p) display->rumble_pad(int(p), settings.players[p].rumble);
@@ -1611,7 +1605,7 @@ int main(int argc, char** argv) {
                 focus_paused = away;
                 avf::request_focus_pause(away);
                 if (audio) audio->set_paused(away);
-                wait_control_release = true, analog_waiting = false;
+                let_go.ask();
                 rt::log(away ? "the window lost the focus: the game is paused (pause_unfocused)" : "the window has the focus: the game goes on");
             }
             if (focus_paused && avf::game_parked()) {
@@ -1735,26 +1729,17 @@ int main(int argc, char** argv) {
             }
             any = any || reset;
             // After the menu: nothing reaches the game until everything is let go (the press that closed it).
-            // A stick or trigger still off centre holds the gate too, but only for 1.5 s of wall time after
-            // the last button is let go: one that rests off centre (drift past the threshold, a trigger
-            // resting at mid-range) would otherwise keep every control from the game until the menu reopened.
-            if (wait_control_release) {
-                using clock = std::chrono::steady_clock;
-                constexpr auto kAnalogWait = std::chrono::milliseconds(1500);
-                bool open = !any;
-                if (!open || !analog) {
-                    analog_waiting = false;
-                } else {
-                    const clock::time_point at = clock::now();
-                    if (!analog_waiting) analog_waiting = true, analog_wait_since = at;
-                    open = at - analog_wait_since >= kAnalogWait;
-                    if (open) rt::log("controls: a stick or trigger still rests off centre after the menu: the game reads it again");
-                }
-                if (open) wait_control_release = false, analog_waiting = false;
+            // Only for so long (LetGo): a stick that rests off centre, or a key that hangs, would otherwise keep
+            // every control from the game until the menu reopened. The reset button alone is never taken so.
+            if (let_go.waiting()) {
+                (void)let_go.look(any || analog, SDL_GetTicks());
+                if (!let_go.waiting() && (any || analog)) rt::log("controls: one is still held after the menu: the game reads it as it is");
+                reset_hangs = reset;
             }
-            if (wait_control_release) reset = false;
+            reset_hangs = reset_hangs && reset;
+            if (let_go.waiting() || reset_hangs) reset = false;
             // Motion control and a wheel's axes, which are never at rest to be waited for: once the gate is open.
-            if (display && !wait_control_release && settings.motion && avf::game().motion_steers && avf::build::hand_described()) {
+            if (display && !let_go.waiting() && settings.motion && avf::game().motion_steers && avf::build::hand_described()) {
                 const bool steers = avf::game().motion_steers();
                 for (unsigned p = 0; p < avf::kPlayers; ++p) {
                     // Set level: by a player's own controller, or by a key for everybody.
@@ -1775,7 +1760,7 @@ int main(int argc, char** argv) {
                     else stick_wins[p] = false;
                 }
             }
-            if (display && !wait_control_release) {
+            if (display && !let_go.waiting()) {
                 const avf::WheelState wheel = avf::read_wheel(settings.wheel, [&](const std::string& device, unsigned axis, int& value) {
                     return display->joystick_axis(device, axis, value);
                 });
@@ -1784,7 +1769,7 @@ int main(int argc, char** argv) {
             }
             if (display && arcade) {  // the cabinet's wheel motor, on the player's wheel
                 std::optional<float> force;
-                if (settings.wheel.force_feedback && !wait_control_release) {
+                if (settings.wheel.force_feedback && !let_go.waiting()) {
                     const avf::triforce::Outputs out = avf::triforce::outputs();
                     const uint64_t at = SDL_GetTicks();
                     if (out.packets != force_packets) force_packets = out.packets, force_at = at;
@@ -1802,7 +1787,7 @@ int main(int argc, char** argv) {
                 world.player = g.player_position && g.player_position(world.at[0], world.at[1]);
             }
             for (unsigned p = 0; p < avf::kPlayers; ++p) {
-                if (wait_control_release) pads[p] = avf::GcPad{pads[p].connected, 0, 0, 0, 0, 0, 0, 0};
+                if (let_go.waiting()) pads[p] = avf::GcPad{pads[p].connected, 0, 0, 0, 0, 0, 0, 0};
                 avf::apply_input_script(scripts[p], now, pads[p], &world);
                 if (p == 0) avf::latency::sample(pads[p], now);  // AVF_LATENCY: the probe's press
                 avf::set_gc_pad(int(p), pads[p]);
@@ -1817,7 +1802,7 @@ int main(int argc, char** argv) {
 #if defined(QILIN_ANDROID)
                 avf::android_touch::apply(made);
 #endif
-                if (wait_control_release) at_cabinet = {}, cabinet_ramp = {};
+                if (let_go.waiting()) at_cabinet = {}, cabinet_ramp = {};
                 avf::set_cabinet(avf::merge_cabinet(at_cabinet, avf::cabinet_from_pad(made)));
             }
         };

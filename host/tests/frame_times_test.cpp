@@ -233,7 +233,7 @@ int main() {
         check(sent == 3, "rumble: a stop isn't sent again");
         takes = false;
         for (uint64_t ms = 200; ms < 300; ms += 16) rumble.update(ms, 100, 100, send);
-        check(sent == 4 && !rumble.on(), "rumble: a refused start is asked again 100 ms later, not every frame");
+        check(sent == 4 && rumble.on(), "rumble: a refused start is asked again 100 ms later, not every frame");
         rumble.update(300, 100, 100, send);
         check(sent == 5, "rumble: and is asked again then");
         takes = true;

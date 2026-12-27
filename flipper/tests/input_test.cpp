@@ -193,6 +193,19 @@ int main() {
         check(avf::gc_rumble_wanted(2) && !avf::gc_rumble_wanted(0) && !avf::gc_rumble_wanted(7), "rumble is per port");
         avf::gc_rumble(2, false);
         check(!avf::gc_rumble_wanted(2), "and stops");
+        avf::gc_rumble(2, true), avf::gc_rumble(2, false);
+        const bool knock = avf::gc_rumble_wanted(2);
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        check(knock && !avf::gc_rumble_wanted(2), "a knock begun and ended between two looks is felt, and ends");
+        avf::LetGo l;
+        check(!l.look(true, 5), "nothing to let go: the game has all");
+        l.ask();
+        const bool held = l.look(true, 100) && l.look(true, 900), last = l.look(false, 950);
+        check(held && last && !l.look(true, 960), "the press that closed the menu isn't the game's");
+        l.ask();
+        check(l.look(true, 1000) && l.look(true, 2400) && l.look(true, 2500) && !l.look(true, 2510), "a key that hangs is taken as it is after a moment");
+        l.ask(), (void)l.look(true, 3000), l.ask();
+        check(l.look(true, 9000) && l.waiting(), "the moment begins when the menu has closed");
 
         // Presses between two reads (consume_gc_pad, PADRead's): a quick tap seen by the main thread
         // and let go before the game's next read still reaches that read, once.
