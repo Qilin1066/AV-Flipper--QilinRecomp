@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "interp.hpp"
+#include "video.hpp"
 #include "builds.hpp"
 
 // Only the Blender is exercised: no game matrix loader is installed.
@@ -595,9 +596,27 @@ void still_frames() {
 
 }  // namespace
 
+// Frames a couple of milliseconds early or late by turns: the times the pictures go by keep to the game's beat.
+void cadence() {
+    namespace ip = avf::interp;
+    const double tick = avf::tick_ns(), base = 1e9;
+    ip::restart_cadence();
+    double worst = 0;
+    for (int i = 0; i < 60; ++i) {
+        const double ideal = base + double(i) * tick, jitter = i % 2 ? 2e6 : -2e6;
+        const uint64_t timed = ip::frame_arrived(uint64_t(ideal + jitter));
+        if (i >= 40) worst = std::max(worst, std::fabs(double(timed) - ideal));
+    }
+    check(worst < 0.4e6, "the times keep to the beat within 0.4 ms where the frames are 2 ms off");
+    const auto late = uint64_t(base + 80 * tick);
+    check(ip::frame_arrived(late) == late, "after a stall a frame is timed from its arrival");
+    ip::restart_cadence();
+}
+
 int main() {
     qilin::set_running_build(qilin::pinned_build());  // (the places of GEZE8P, the build these tests are written for: builds.cpp)
     texture_materials();
+    cadence();
     changed_texgen();
     many_models();
     mirrored_camera();

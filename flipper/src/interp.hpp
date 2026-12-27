@@ -102,6 +102,12 @@ bool unlimited();
 // phases are the n even steps k/n. Exactly 1 (the newest frame's own picture)
 // once the next frame is half a tick late (a load, a stall).
 double phase(uint64_t arrived_ns, uint64_t now_ns);
+// A frame was taken at `now_ns`: the time phase() is to go by for it. On the game's beat (within a quarter tick of
+// where the one before says) it is that beat's, following the frames' own times slowly: a frame recorded a
+// millisecond early or late moved every picture until the next by as much. Off it (the first, after a stall, two
+// at once) it is `now_ns`. restart_cadence: none before.
+uint64_t frame_arrived(uint64_t now_ns);
+void restart_cadence();
 
 // How deep a game's scenes are, in its units, for the rules that tell a cut or a jump from movement
 // (interp.cpp): from its hooks, before it starts. Not said, a view's far plane is taken, which is

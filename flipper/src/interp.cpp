@@ -1394,10 +1394,24 @@ bool between_frames() {
 bool unlimited() { return supported() && FrameRate(g_rate.load(std::memory_order_relaxed)) == FrameRate::unlimited; }
 bool custom() { return supported() && FrameRate(g_rate.load(std::memory_order_relaxed)) == FrameRate::custom; }
 void set_delay(double delay) { g_delay.store(std::clamp(delay, 0.0, 1.0), std::memory_order_relaxed); }
+// The frames' beat (main thread): the time the last one was timed from (0: none).
+static double g_timed = 0;
+void restart_cadence() { g_timed = 0; }
+uint64_t frame_arrived(uint64_t now_ns) {
+    const double now = double(now_ns);
+    if (g_timed > 0) {
+        const double tick = tick_ns(), due = g_timed + tick, early = now - due;
+        if (std::fabs(early) < tick / 4) return uint64_t(g_timed = due + early / 16);  // (it follows the frames' clock over a quarter second or so)
+    }
+    g_timed = now;
+    return now_ns;
+}
 double phase(uint64_t arrived_ns, uint64_t now_ns) {
     double p = now_ns > arrived_ns ? double(now_ns - arrived_ns) / tick_ns() : 0.0;
-    if (p > 1.5) return 1.0;  // the next frame is late: the newest as it is, not carried on further
     const double delay = g_delay.load(std::memory_order_relaxed);
+    // The next frame is late: the picture stays where the last one went, the furthest it is carried on (the newest
+    // itself with the whole delay). Going back to the newest frame's own picture would move everything back: a jerk.
+    if (p > 1.5) return 2.0 - delay;
     p += 1.0 - delay;
     if (const FrameRate r = FrameRate(g_rate.load(std::memory_order_relaxed)); r == FrameRate::display || r == FrameRate::custom) {
         // Presents at n times the game's rate (within half a percent): n even steps.

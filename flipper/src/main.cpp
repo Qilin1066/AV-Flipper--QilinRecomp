@@ -74,6 +74,7 @@
 #include "qilin/host/paths.hpp"
 #include "qilin/host/player_language.hpp"
 #include "qilin/path.hpp"
+#include "qilin/rt/pause.hpp"
 #include "qilin/rt/file.hpp"
 #include "qilin/rt/options.hpp"
 #include "qilin/rt/report.hpp"
@@ -377,13 +378,13 @@ constexpr uint64_t kPresentSlackNs = 250'000;
 // every quarter of a millisecond: one that comes is handed back at once (null: the time came), so
 // that its arrival is timed as before. On Windows the slices are a high-resolution waitable timer's
 // (Windows 10 1803 on; within about 0.1 ms, where a plain sleep ends on the 1 ms tick), elsewhere
-// OS sleeps; the last 0.3 ms is yielded. A present on time to a fraction of a millisecond is a
+// OS sleeps; the last 0.3 ms is spun (yielded, the core may come back milliseconds late). A present on time to a fraction of a millisecond is a
 // picture whose phase is what is seen, not one up to 2 ms off.
 static std::unique_ptr<avf::gx::Frame> present_wait_until(uint64_t target_ns) {
     const auto now_ns = [] {
         return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
     };
-    constexpr uint64_t kSliceNs = 250'000, kYieldNs = 300'000;
+    constexpr uint64_t kSliceNs = 250'000, kSpinNs = 300'000;
 #if defined(_WIN32)
     struct Timer {
         HANDLE h = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
@@ -395,11 +396,11 @@ static std::unique_ptr<avf::gx::Frame> present_wait_until(uint64_t target_ns) {
 #endif
     for (uint64_t now = now_ns(); now < target_ns; now = now_ns()) {
         if (auto f = avf::gx::next_frame_us(0)) return f;
-        if (now + kYieldNs >= target_ns) {
-            std::this_thread::yield();
+        if (now + kSpinNs >= target_ns) {
+            qilin::rt::cpu_pause();
             continue;
         }
-        const uint64_t slice = std::min(kSliceNs, target_ns - kYieldNs - now);
+        const uint64_t slice = std::min(kSliceNs, target_ns - kSpinNs - now);
 #if defined(_WIN32)
         LARGE_INTEGER due;
         due.QuadPart = -static_cast<LONGLONG>(std::max<uint64_t>(1, slice / 100));
@@ -1160,6 +1161,8 @@ int main(int argc, char** argv) {
         return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
     };
     uint64_t arrived_ns = 0, next_present_ns = 0;
+    uint64_t waiting_since = 0;                        // when the waiting frame was taken
+    qilin::host::SeenAt seen_at;                       // the vblank each picture between takes
     uint32_t vi_xfb = 0, vi_h = 0;
     bool was_between = false, was_unlimited = false;
     double shown_phase = 1.0;
@@ -1351,7 +1354,7 @@ int main(int argc, char** argv) {
         look_up_controls();
         xfb_frame.clear();
         newest_xfb = 0, newest_foretold = vi_pending = was_between = was_unlimited = false;
-        arrived_ns = next_present_ns = 0;
+        avf::interp::restart_cadence(), arrived_ns = next_present_ns = 0, seen_at.forget();
         drawing_again_at = avf::frame_count();
         if (audio && !focus_paused) audio->set_paused(false);
         avf::request_background_pause(false);
@@ -1406,7 +1409,7 @@ int main(int argc, char** argv) {
                     if (c.to_xfb) xfb_frame[c.dest & 0x1FFFFFFFu] = taken, newest_xfb = c.dest, newest_foretold = f->foretold;
                 if (was_between) {
                     renderer->render_held(std::move(f));
-                    arrived_ns = clock_ns();
+                    arrived_ns = avf::interp::frame_arrived(clock_ns());
                 } else {
                     renderer->render(*f);
                     renderer->keep_for_motion(std::move(f));
@@ -1522,7 +1525,7 @@ int main(int argc, char** argv) {
                     renderer->forget_textures();
                     avf::gx::set_rendering(true);
                     avf::gx::textures_lost();  // (after it: draw_again)
-                    arrived_ns = next_present_ns = 0, vi_pending = newest_foretold = false;
+                    avf::interp::restart_cadence(), seen_at.forget(), arrived_ns = next_present_ns = 0, vi_pending = newest_foretold = false;
                 }
             }
             if (display->in_background()) {
@@ -1890,7 +1893,7 @@ int main(int argc, char** argv) {
         if (between != was_between) {
             // (The frames held before are no history for the pictures to come, nor are their times.)
             renderer->discard_held();
-            arrived_ns = next_present_ns = 0;
+            avf::interp::restart_cadence(), arrived_ns = next_present_ns = 0, seen_at.forget();
             vi_pending = false;
             rt::log(between ? "frame rate: pictures between the game's frames (%s)" : "frame rate: the game's own%s",
                     !between ? "" : avf::interp::unlimited() ? "unlimited, no vsync" : avf::interp::custom() ? "a number of the player's own" : "the display's refresh rate");
@@ -1937,6 +1940,9 @@ int main(int argc, char** argv) {
                 if (!f->confirming) ++taken;  // (AVF_LATENCY numbers the passes' frames)
                 main_doing("drawing a frame of the game (the GPU, or compiling a pipeline new to this run)");
                 const avf::held::Wait drawing("the main thread", "a frame of the game to be drawn (above: what for)");
+                // Timed from when it was taken, and held to the game's beat (interp.hpp's frame_arrived).
+                const uint64_t came = !between || f->confirming ? 0 : avf::interp::frame_arrived(waiting_since ? waiting_since : clock_ns());
+                waiting_since = 0;
                 avf::enhance::frame_taken(f->serial);  // (its shape: 4:3, or wide with a scene in it)
                 for (const auto& c : f->copies)
                     if (c.to_xfb) xfb_frame[c.dest & 0x1FFFFFFFu] = taken, newest_xfb = c.dest, newest_foretold = f->foretold;
@@ -1944,7 +1950,7 @@ int main(int argc, char** argv) {
                     avf::gx::Frame* kept = f.get();
                     renderer->render_held(std::move(f));
                     avf::latency::frame_drawn(taken);
-                    arrived_ns = clock_ns(), frame_came = true;
+                    if (came) arrived_ns = came, frame_came = true;
                     if (kept->captured) rt::log("AVF_DFF: no picture of the captured frame while pictures between frames are on (frame_rate)");
                     continue;
                 }
@@ -2070,6 +2076,7 @@ int main(int argc, char** argv) {
         showing.emplace("the main thread", "the picture to be shown");
         if (newest && vi_xfb && !cpu_xfb) {
             const bool vsynced = display->sdl_window() && display->picture().vsync;
+            const qilin::host::SeenAt seen_before = seen_at;  // (a pass that shows nothing takes no vblank)
             uint64_t now = clock_ns(), seen = now;
             // A rate of the player's own below the display's is paced by the clock below, vsync or not.
             const bool clocked = avf::interp::custom() && (display_hz <= 0 || present_hz < display_hz - 0.5);
@@ -2078,7 +2085,8 @@ int main(int argc, char** argv) {
             } else if (vsynced && !clocked) {
                 // The present itself waits for the display; the picture is seen at the next vblank.
                 uint64_t vblank = 0, period = 0;
-                if (avf::display_vblank(vblank, period)) seen = qilin::host::next_vblank(now, vblank, period);
+                if (display->picture().variable_refresh && display_hz > 0) seen = seen_at.at_once(now, uint64_t(1e9 / display_hz));  // (the display follows the pictures)
+                else if (avf::display_vblank(vblank, period)) seen = seen_at(qilin::host::next_vblank(now, vblank, period), period);
             } else {
                 // No vsync, or no window, or a rate of the player's own: a clock at the display's rate
                 // (the game's own if that isn't known) or the player's.
@@ -2087,14 +2095,22 @@ int main(int argc, char** argv) {
                 // Until the present: a frame that comes meanwhile is drawn at once (the pass again,
                 // the present still at its time), and the input is looked at before the retrace.
                 if (input_due > now && input_due < next_present_ns) {
-                    if ((waiting_frame = avf::gx::next_frame_us((input_due - now) / 1000))) continue;
+                    if ((waiting_frame = avf::gx::next_frame_us((input_due - now) / 1000))) {
+                        waiting_since = clock_ns();
+                        continue;
+                    }
                     sample_late();
                     now = clock_ns();
                 }
                 if (now + kPresentSlackNs < next_present_ns &&
-                    (waiting_frame = avf::gx::next_frame_us((next_present_ns - kPresentSlackNs - now) / 1000)))
+                    (waiting_frame = avf::gx::next_frame_us((next_present_ns - kPresentSlackNs - now) / 1000))) {
+                    waiting_since = clock_ns();
                     continue;
-                if ((waiting_frame = present_wait_until(next_present_ns))) continue;
+                }
+                if ((waiting_frame = present_wait_until(next_present_ns))) {
+                    waiting_since = clock_ns();
+                    continue;
+                }
                 seen = next_present_ns;
                 next_present_ns += period;
                 uint64_t vblank = 0, refresh = 0;  // (with vsync, a clocked present is seen at the vblank after it)
@@ -2112,10 +2128,16 @@ int main(int argc, char** argv) {
             } else {
                 shown_phase = phase;
             }
-            if (!x) continue;  // (no picture of it yet)
+            if (!x) {  // (no picture of it yet)
+                seen_at = seen_before;
+                continue;
+            }
             renderer->set_shown(x);  // (kept for the menu and a capture: renderer.hpp)
             if (!display->present_image(x->image, x->view, x->width, x->height, avf::enhance::shown_aspect(),
-                                        vi_h ? vi_h : x->height / renderer->scale())) continue;
+                                        vi_h ? vi_h : x->height / renderer->scale())) {
+                seen_at = seen_before;
+                continue;
+            }
             avf::latency::waited_for_gpu(display->waited_ns());
             avf::latency::presented(taken);  // (blended or whole, the newest frame is in it)
             if ((avf::latency::checking() || avf::latency::hashing()) && !display->sdl_window()) {
