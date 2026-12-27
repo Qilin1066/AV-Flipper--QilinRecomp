@@ -55,7 +55,7 @@ set(QILIN_POST_SOURCES ${CMAKE_BINARY_DIR}/_deps/qilin_post)
 qilin_fetch_pinned_sources(${CMAKE_CURRENT_SOURCE_DIR}/host/shaders/post/third_party.txt ${QILIN_POST_SOURCES})
 
 add_library(qilin_host STATIC host/src/vulkan.cpp host/src/display.cpp host/src/post.cpp host/src/fsr_constants.cpp
-            host/src/capture.cpp host/src/audio.cpp host/src/thread_priority_desktop.cpp host/src/wasapi.cpp host/src/paths.cpp host/src/image.cpp
+            host/src/capture.cpp host/src/audio.cpp host/src/thread_priority_desktop.cpp host/src/wasapi.cpp host/src/paths.cpp host/src/image.cpp host/src/png_read.cpp host/src/png_write.cpp
             host/src/session_end.cpp)
 target_include_directories(qilin_host PUBLIC host/include PRIVATE ${QILIN_POST_SOURCES} runtime/include)  # (qilin/path.hpp)
 target_include_directories(qilin_host PRIVATE runtime/include)  # (qilin/rt/thread.hpp, which needs nothing linked)
@@ -362,6 +362,11 @@ if(BUILD_TESTING)
     target_link_libraries(qilin_png_fuzz_test PRIVATE qilin_host SDL3::SDL3-static qilin_warnings)
     add_test(NAME qilin_png_fuzz_test COMMAND qilin_png_fuzz_test)
     set_tests_properties(qilin_png_fuzz_test PROPERTIES TIMEOUT 300)
+    # The PNG reader and writer (image.hpp) against SDL's, with whole and damaged files.
+    add_executable(qilin_image_test host/tests/image_test.cpp)
+    target_link_libraries(qilin_image_test PRIVATE qilin_host SDL3::SDL3-static qilin_warnings)
+    add_test(NAME qilin_image_test COMMAND qilin_image_test)
+    set_tests_properties(qilin_image_test PROPERTIES TIMEOUT 60)
     # Frame times, the retrace rate a display is followed at, the next vblank, the surround decoder;
     # and a stick's dead zone and the press thresholds (no window, no GPU).
     add_executable(qilin_frame_times_test host/tests/frame_times_test.cpp)

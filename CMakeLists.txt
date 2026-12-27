@@ -414,6 +414,11 @@ if(BUILD_TESTING)
     set_tests_properties(qilin_fine_condition_test PROPERTIES TIMEOUT 60)
 
     # The file thread the settings are written on in play (file_worker.hpp).
+    # The F9 archive and its PNGs (capture.hpp).
+    add_executable(qilin_capture_test host/tests/capture_test.cpp host/src/capture.cpp host/src/png_write.cpp)
+    target_include_directories(qilin_capture_test PRIVATE host/include)
+    target_link_libraries(qilin_capture_test PRIVATE qilin_warnings Threads::Threads)
+    add_test(NAME qilin_capture_test COMMAND qilin_capture_test)
     add_executable(qilin_file_worker_test host/tests/file_worker_test.cpp)
     target_include_directories(qilin_file_worker_test PRIVATE host/include)
     target_link_libraries(qilin_file_worker_test PRIVATE qilin_rt qilin_warnings Threads::Threads)
