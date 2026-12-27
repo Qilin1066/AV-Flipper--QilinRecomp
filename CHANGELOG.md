@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Skip the gamma calculation when copying a picture at gamma 1.0.
+
 - PNG textures and captures work in long Windows paths.
 - Android: choose where each touch control sits before playing.
 - On iPad, Low Power Mode can reduce optional frames.
