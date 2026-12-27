@@ -321,7 +321,7 @@ void choose_menu_language(unsigned setting) {
     text::g_language.store(language.value_or(text::Language::English), std::memory_order_relaxed);
 }
 
-Menu::Menu(host::Display& display, Settings& settings, std::filesystem::path folder)
+Menu::Menu(host::Display& display, Settings& settings, std::filesystem::path folder, VkPipelineCache pipeline_cache)
     : display_(display), s_(settings), folder_(std::move(folder)) {
     auto* window = static_cast<SDL_Window*>(display.sdl_window());
     // Without a window, only for a script (AVF_MENU, --offscreen: menu.hpp), drawn into the offscreen picture.
@@ -369,6 +369,7 @@ Menu::Menu(host::Display& display, Settings& settings, std::filesystem::path fol
     ii.Instance = gpu.instance;
     ii.PhysicalDevice = gpu.physical;
     ii.Device = gpu.device;
+    ii.PipelineCache = pipeline_cache;
     ii.QueueFamily = gpu.family;
     ii.Queue = gpu.queue;
     ii.DescriptorPoolSize = IMGUI_IMPL_VULKAN_MINIMUM_SAMPLED_IMAGE_POOL_SIZE;

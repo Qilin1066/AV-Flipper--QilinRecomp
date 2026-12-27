@@ -2,7 +2,9 @@
 // on the main thread.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <span>
 
@@ -21,8 +23,24 @@ struct EfbTraffic {
 
 class Renderer {
 public:
+    struct WindowCache {
+        WindowCache() = default;
+        ~WindowCache();
+        WindowCache(const WindowCache&) = delete;
+        WindowCache& operator=(const WindowCache&) = delete;
+
+        VkDevice device = VK_NULL_HANDLE;
+        VkPipelineCache handle = VK_NULL_HANDLE;
+        std::filesystem::path path;
+        size_t bytes = 0;
+    };
+
+    // The display uses this for the startup menu while the disc is being opened.
+    static std::unique_ptr<WindowCache> load_window_cache(qilin::host::Gpu& gpu);
+
     // `scale`: the EFB's resolution as a multiple of the console's 640x528. `msaa`: set_msaa's.
-    Renderer(qilin::host::Gpu& gpu, unsigned scale, unsigned anisotropy = 1, unsigned msaa = 1);
+    Renderer(qilin::host::Gpu& gpu, unsigned scale, unsigned anisotropy = 1, unsigned msaa = 1,
+             std::unique_ptr<WindowCache> window_cache = {});
     // Good on a lost device too (host::DeviceLost, which any call that draws may throw on a thread
     // that asked for it: the renderer then draws no more, and is to be destroyed).
     ~Renderer();

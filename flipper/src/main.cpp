@@ -828,6 +828,7 @@ int main(int argc, char** argv) {
     SDL_SetHint(SDL_HINT_APP_NAME, avf::game().window_title);
     // The picture's shape (enhance.hpp: the cameras' aspect widened); 4:3 by default.
     float aspect = 4.0f / 3.0f;
+    std::unique_ptr<avf::Renderer::WindowCache> window_cache;
     std::unique_ptr<avf::Renderer> renderer;
     std::unique_ptr<avf::Menu> menu;
     constexpr int kOffscreenW = 1280, kOffscreenH = 960;
@@ -855,15 +856,14 @@ int main(int argc, char** argv) {
             if (const char* backend = SDL_GetCurrentVideoDriver()) rt::log("SDL video driver: %s", backend);
             if (const SDL_DisplayMode* m = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(w)))
                 rt::log("display: %dx%d at %.2f Hz%s", m->w, m->h, double(m->refresh_rate), settings.variable_refresh ? " (variable refresh)" : "");
-            menu = std::make_unique<avf::Menu>(*display, settings, data);
+            window_cache = avf::Renderer::load_window_cache(display->gpu());
+            display->set_pipeline_cache(window_cache->handle);
+            menu = std::make_unique<avf::Menu>(*display, settings, data, window_cache->handle);
             if (menu->ok()) {
                 menu->set_starting(!again);
                 menu->tick();
                 display->present_again();  // Give the window a picture before the disc is opened, and the renderer and audio start.
             }
-        } else if (offscreen && std::getenv("AVF_MENU")) {  // a scripted menu, drawn into the offscreen picture (menu.hpp)
-            menu = std::make_unique<avf::Menu>(*display, settings, data);
-            if (!menu->ok()) menu.reset();
         }
     };
     // With a window, it comes before the disc: the drive the image is on may be asleep, and for the
@@ -1001,9 +1001,14 @@ int main(int argc, char** argv) {
         else rt::log("frame rate: the game's own (pictures between frames aren't in this build)");
         if (scale_override) scale = static_cast<unsigned>(std::clamp(*scale_override, 1, 8));
         rt::log("initialising the renderer on %s", display->device_name().c_str());
-        renderer = std::make_unique<avf::Renderer>(display->gpu(), scale, settings.anisotropy, settings.msaa);
+        renderer = std::make_unique<avf::Renderer>(display->gpu(), scale, settings.anisotropy, settings.msaa,
+                                                   std::move(window_cache));
         pipelines_of = renderer.get();
         display->set_pipeline_cache(renderer->pipeline_cache());  // (the window's own pipelines kept with the game's)
+        if (offscreen && std::getenv("AVF_MENU")) {
+            menu = std::make_unique<avf::Menu>(*display, settings, data, renderer->pipeline_cache());
+            if (!menu->ok()) menu.reset();
+        }
         if (!again) {
             static void (*before)() = nullptr;  // (an arcade game's, set above)
             before = avf::g_before_exit;
@@ -1337,6 +1342,7 @@ int main(int argc, char** argv) {
         menu.reset();
         if (display) display->set_pipeline_cache(VK_NULL_HANDLE);
         renderer.reset();
+        window_cache.reset();
         between_load.reset();
         between_ns_before = between_timed_before = 0;
         // The driver may be away for a while (being updated): the window waits for it, and can be closed.

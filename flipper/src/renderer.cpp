@@ -1173,6 +1173,7 @@ struct Renderer::Impl {
     // low priority would be the drawing thread's wait.
     VkPipelineCache own_cache = VK_NULL_HANDLE;
     std::filesystem::path own_cache_path;
+    std::unique_ptr<Renderer::WindowCache> window_cache;
     static inline thread_local bool tl_shared_cache = false;  // this thread builds into pipeline_cache
     size_t cache_saved_at = 0;  // pipelines (both kinds) when the cache was last written
     uint64_t draws_specialized = 0, draws_total = 0;
@@ -2860,7 +2861,7 @@ struct Renderer::Impl {
     // Where this graphics card's cache is: <name>.bin, or <name>-<maker>-<card>.bin where that file holds
     // another card's. It stays for that one: a laptop's two cards, or one chosen in the menu, threw each
     // other's away, and the stutter of a first start came back. Another driver's of this card is written over.
-    std::filesystem::path cache_file(const char* name) const {
+    static std::filesystem::path cache_file(const host::Gpu& gpu, const char* name) {
         const std::filesystem::path usual = host::user_folder() / (std::string(name) + ".bin");
         char head[64];  // the seal's 32 bytes, if any, and the driver's header: its length, its version, the maker, the card
         size_t have = 0;
@@ -2875,7 +2876,7 @@ struct Renderer::Impl {
         return host::user_folder() / own;
     }
     // A pipeline cache as `path` has it (none there, or another device's or driver's: empty).
-    VkPipelineCache load_cache(const std::filesystem::path& path) {
+    static VkPipelineCache load_cache(const host::Gpu& gpu, const std::filesystem::path& path, size_t& bytes) {
         std::vector<char> data;
         if (FILE* f = path.empty() ? nullptr : rt::open_file(path, "rb")) {
             char buf[65536];
@@ -2899,21 +2900,33 @@ struct Renderer::Impl {
             ci.pInitialData = nullptr;
             check(vkCreatePipelineCache(gpu.device, &ci, nullptr, &cache), "vkCreatePipelineCache");
         }
-        if (!path.empty()) cache_bytes[path] = ci.initialDataSize;
+        bytes = ci.initialDataSize;
         return cache;
     }
 
     // The pipeline cache, from disk if there (the driver checks it's its own
     // and ignores it otherwise), the workers and the saver.
+    static bool pipeline_cache_enabled() {
+        const char* value = std::getenv("AVF_UBERSHADER");
+        return !value || !*value || *value == '0';
+    }
     void start_specialization() {
-        if (const char* u = std::getenv("AVF_UBERSHADER"); u && *u && *u != '0') specialize = Specialize::kOff;
+        if (!pipeline_cache_enabled()) specialize = Specialize::kOff;
         if (const char* s = std::getenv("AVF_SPECIALIZE_SYNC"); s && *s && *s != '0') specialize = Specialize::kSync;
         if (specialize != Specialize::kOff) {
-            cache_path = cache_file("pipelines");
-            own_cache_path = cache_file("pipelines-own");
+            cache_path = cache_file(gpu, "pipelines");
+            own_cache_path = window_cache ? window_cache->path : cache_file(gpu, "pipelines-own");
         }
-        pipeline_cache = load_cache(cache_path);
-        own_cache = load_cache(own_cache_path);
+        size_t bytes = 0;
+        pipeline_cache = load_cache(gpu, cache_path, bytes);
+        if (!cache_path.empty()) cache_bytes[cache_path] = bytes;
+        if (window_cache) {
+            own_cache = window_cache->handle;
+            bytes = window_cache->bytes;
+        } else {
+            own_cache = load_cache(gpu, own_cache_path, bytes);
+        }
+        if (!own_cache_path.empty()) cache_bytes[own_cache_path] = bytes;
         if (specialize == Specialize::kAsync) {
             // Leave a core each for the game and the drawing thread; at most 8.
             const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
@@ -2967,7 +2980,7 @@ struct Renderer::Impl {
         if (saver.joinable()) saver.join();  // writes the cache and the keys a last time
         for (auto& [k, p] : specialized) vkDestroyPipeline(gpu.device, p, nullptr);
         vkDestroyPipelineCache(gpu.device, pipeline_cache, nullptr);
-        vkDestroyPipelineCache(gpu.device, own_cache, nullptr);
+        if (!window_cache) vkDestroyPipelineCache(gpu.device, own_cache, nullptr);
     }
     VkPipeline clear_pipeline(unsigned mask, bool depth) {  // (into the EFB: its samples)
         return plain_drawn(clear_key(mask, depth, samples));
@@ -5279,7 +5292,21 @@ Renderer::BlendStates Renderer::blend_states() const {
     return {impl_->blend_new, impl_->blend_waits, impl_->foretold_in_all, impl_->stalls};
 }
 void Renderer::set_specialization(bool on) { impl_->specialize_on = on; }
-Renderer::Renderer(host::Gpu& gpu, unsigned scale, unsigned anisotropy, unsigned msaa) : impl_(std::make_unique<Impl>(gpu, scale)) {
+Renderer::WindowCache::~WindowCache() {
+    if (handle) vkDestroyPipelineCache(device, handle, nullptr);
+}
+
+std::unique_ptr<Renderer::WindowCache> Renderer::load_window_cache(host::Gpu& gpu) {
+    auto cache = std::make_unique<WindowCache>();
+    cache->device = gpu.device;
+    if (Impl::pipeline_cache_enabled()) cache->path = Impl::cache_file(gpu, "pipelines-own");
+    cache->handle = Impl::load_cache(gpu, cache->path, cache->bytes);
+    return cache;
+}
+
+Renderer::Renderer(host::Gpu& gpu, unsigned scale, unsigned anisotropy, unsigned msaa,
+                   std::unique_ptr<WindowCache> window_cache) : impl_(std::make_unique<Impl>(gpu, scale)) {
+    impl_->window_cache = std::move(window_cache);
     impl_->wanted_samples = msaa;  // (create keeps what the device has of it)
     impl_->create();
     impl_->set_anisotropy(anisotropy);
