@@ -20,6 +20,8 @@
 
 #include "menu_text.hpp"
 #include "settings.hpp"
+#include "qilin/host/file_worker.hpp"
+#include "qilin/rt/file.hpp"
 #include "qilin/host/joystick.hpp"
 #include "qilin/host/pad.hpp"
 
@@ -724,6 +726,7 @@ int main(int argc, char** argv) {
         // %LOCALAPPDATA%; this test has no UTF-8 manifest.)
         std::filesystem::path dir = std::filesystem::temp_directory_path() / u8"avf_settings_test_設定_Ærø";
         dir += "-" + std::to_string(std::random_device{}());  // this run's own: runs at once can't share it
+        qilin::host::file_writes().wait();
         std::filesystem::remove_all(dir);
         std::filesystem::create_directories(dir);
         const avf::Settings s = avf::load_settings(dir);
@@ -732,6 +735,21 @@ int main(int argc, char** argv) {
         changed.look = host::Look::crt;
         changed.players[1].controls[avf::kCtlA] = {{Binding::kKey, 0, "Q"}};
         const avf::Settings again = avf::save_settings(dir, changed) ? avf::load_settings(dir) : s;
+        {   // The last good copy, for a file a power cut emptied; a file the player removed is still the defaults.
+            const auto waited = [] { qilin::host::file_writes().wait(); };
+            const auto same_text = [](const avf::Settings& a, const avf::Settings& b) { return avf::settings_text(a) == avf::settings_text(b); };
+            waited();
+            check(std::filesystem::exists(dir / "avf.ini.good"), "a file that read whole is kept as the last good one");
+            const std::string whole = avf::settings_text(changed);
+            const std::string holed = whole.substr(0, 4096) + std::string(whole.size() - 4096, '\0'), cut = whole.substr(0, whole.find("[player1]") - 7);
+            for (const std::string& left : {std::string(), std::string(4096, '\0'), std::string("\r\n"), holed, cut}) {
+                check(qilin::rt::write_file_atomically(dir / "avf.ini", left), "an emptied file");
+                std::vector<std::string> told;
+                check(same_text(avf::load_settings(dir, &told), changed) && told.size() == 1 && same_text(avf::load_settings(dir), changed),
+                      "an emptied or cut avf.ini is read from its last good copy, and written back");
+                waited();
+            }
+        }
         check(again.look == host::Look::crt && same(again, changed), "saving, then loading, keeps a change");
         check(!std::filesystem::exists(dir / "avf.ini.tmp"), "the temporary file is gone");
         {
@@ -843,6 +861,7 @@ int main(int argc, char** argv) {
                       "avf.ini in UTF-16 or with CR line ends is read, and left as it is");
             }
         }
+        qilin::host::file_writes().wait();
         std::filesystem::remove_all(dir);
     }
     {
@@ -867,6 +886,7 @@ int main(int argc, char** argv) {
         // Saving: the first start is known; a file that says the same isn't written again; one edited
         // meanwhile by somebody else is kept beside it.
         const auto dir = (std::filesystem::temp_directory_path() / "avf_settings_kept_test").concat("-" + std::to_string(std::random_device{}()));
+        qilin::host::file_writes().wait();
         std::filesystem::remove_all(dir);
         std::filesystem::create_directories(dir);
         std::vector<std::string> problems;
@@ -888,6 +908,7 @@ int main(int argc, char** argv) {
         { std::ofstream(file, std::ios::binary) << edited; }
         s.volume = 31;
         check(avf::save_settings(dir, s) && text_of(file) == avf::settings_text(s) && text_of(aside) == edited, "a file edited while the game ran is kept as avf.ini.edited");
+        qilin::host::file_writes().wait();
         std::filesystem::remove_all(dir);
     }
     {

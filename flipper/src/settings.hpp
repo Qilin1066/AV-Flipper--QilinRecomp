@@ -280,6 +280,14 @@ void log_settings(const Settings& s);  // that, in the log, unless it is as it w
 // Without it (the tests): avf.ini.
 void set_settings_name(const char* exe);
 const std::string& settings_name();  // "fzerogx.ini"
+// The same on the file thread (qilin/host/file_worker.hpp), for a save asked for in play (F3, F11,
+// closing the menu, the game's own console settings): a copy of `s` now; of several waiting, only
+// the newest is written. A failure is logged and said on screen (the worker's notes, shown by the menu).
+void save_settings_later(const std::filesystem::path& folder, const Settings& s);
+// What such a note begins with, the file's path after it.
+inline constexpr char kSettingsNotSaved[] = "\x01settings:";
+// Waits for those, then saves here: for a caller that must know the file was written (a restart).
+bool save_settings_after_others(const std::filesystem::path& folder, const Settings& s);
 std::filesystem::path settings_file(const std::filesystem::path& folder);
 
 }  // namespace avf

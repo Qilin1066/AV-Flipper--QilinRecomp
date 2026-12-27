@@ -42,6 +42,7 @@
 #include "save_history.hpp"
 #include "video.hpp"
 #include "qilin/host/capture.hpp"
+#include "qilin/host/file_worker.hpp"
 #include "qilin/host/image.hpp"
 #include "qilin/host/linux_pads.hpp"
 #include "qilin/host/pacing.hpp"
@@ -552,11 +553,17 @@ void Menu::notify(const std::string& text, uint64_t ms) {
     banner_until_ = SDL_GetTicks() + ms;
 }
 
-bool Menu::save() {
+// Written on the file thread unless `wait`: this one reads input and presents the picture, and the
+// write's sync (10-150 ms on a hard disk, more on a busy one) stopped the game each time.
+bool Menu::save(bool wait) {
     s_.fullscreen = display_.fullscreen();
     remember_window(display_, s_);
     log_settings(s_);
-    if (!save_settings(folder_, s_)) {
+    if (!wait) {
+        save_settings_later(folder_, s_);
+        return true;
+    }
+    if (!save_settings_after_others(folder_, s_)) {
         const std::string where = qilin::utf8_path(settings_file(folder_));
         qilin::rt::log("the settings can't be saved to %s", where.c_str());
         // On screen too: a full disk, or the file held by a sync client or a virus scanner, and the player thought the
@@ -778,6 +785,12 @@ void Menu::tick() {
     take_picked_file();
 #endif
     say_pictures();
+    for (const std::string& note : host::file_writes().take_notes()) {  // (settings that couldn't be written)
+        if (note.starts_with(kSettingsNotSaved))
+            notify(filled("The settings couldn't be saved to {0}: they last until the game closes. Change one again to retry.", {note.substr(sizeof kSettingsNotSaved - 1)}));
+        else
+            notify(note);
+    }
     ImGuiIO& io = ImGui::GetIO();
     if (open_ && capture_ >= 0) capture_wheel();
     if (open_ && capture_ >= 0) {
@@ -2289,7 +2302,7 @@ void Menu::cards_section() {
         // next save writes that over the change made here: the one written over is in the history.)
         ImGui::TextWrapped("The game reads its save when it starts: restart it to play the changed save, before the game saves again.");
         if (ImGui::Button("Restart the game")) {
-            if (save()) restart_game();
+            if (save(true)) restart_game();
         }
     }
 #if !defined(QILIN_ANDROID)  // (the app's own folder, which no other app shows)
@@ -2390,7 +2403,7 @@ void Menu::game_page() {
             ImGui::TextWrapped("%s", backups[i].label.c_str());
             if (ImGui::Button("Restore and restart")) {
                 // (Saved as closing the menu saves them, the window's size too: only its full screen was.)
-                if (!save()) restore_note_ = "Settings could not be saved; restore was not queued.";
+                if (!save(true)) restore_note_ = "Settings could not be saved; restore was not queued.";
                 else if (request_save_restore(folder_, backups[i].file, restore_note_)) restart_game();
             }
             ImGui::PopID();

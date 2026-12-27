@@ -413,6 +413,13 @@ if(BUILD_TESTING)
     add_test(NAME qilin_fine_condition_test COMMAND qilin_fine_condition_test)
     set_tests_properties(qilin_fine_condition_test PROPERTIES TIMEOUT 60)
 
+    # The file thread the settings are written on in play (file_worker.hpp).
+    add_executable(qilin_file_worker_test host/tests/file_worker_test.cpp)
+    target_include_directories(qilin_file_worker_test PRIVATE host/include)
+    target_link_libraries(qilin_file_worker_test PRIVATE qilin_rt qilin_warnings Threads::Threads)
+    add_test(NAME qilin_file_worker_test COMMAND qilin_file_worker_test)
+    set_tests_properties(qilin_file_worker_test PROPERTIES TIMEOUT 60)
+
     # The runtime's file helpers and option parsing (saves, settings, frame dumps, AVF_* values).
     add_executable(qilin_rt_file_test runtime/tests/file_options_test.cpp)
     target_link_libraries(qilin_rt_file_test PRIVATE qilin_rt qilin_warnings)

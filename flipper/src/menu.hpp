@@ -98,7 +98,7 @@ public:
     }
     // The settings as the menu has them saved now, the menu left as it is (the app sent to the
     // background, where the system may end it without another word).
-    void save_now() { save(); }
+    void save_now() { save(true); }
     // Until the game's first picture: "Starting..." in the middle of the black window, with the
     // seconds so far (the main loop presents it a few times a second). The first start can take
     // a minute or more on a busy PC, and a window with nothing in it looked like a hang. The
@@ -130,7 +130,7 @@ private:
     void copy_details();
     void toggle();
     void close();
-    bool save();  // false (and said) if the settings file couldn't be written
+    bool save(bool wait = false);  // on the file thread, or here and at once; then false (and said) if the settings file couldn't be written
     void draw_menu();
     void controls_page();
     void motion_section();   // the Controls page's: Super Monkey Ball's motion control

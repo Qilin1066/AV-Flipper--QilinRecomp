@@ -18,11 +18,13 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
 
 #include "qilin/host/cache_file.hpp"
+#include "qilin/host/file_worker.hpp"
 #include "qilin/host/joystick.hpp"
 #include "qilin/host/pad.hpp"
 #include "qilin/path.hpp"
@@ -1260,6 +1262,23 @@ bool save_settings(const std::filesystem::path& folder, const Settings& s) {
     return true;
 }
 
+void save_settings_later(const std::filesystem::path& folder, const Settings& s) {
+    qilin::host::file_writes().post(
+        [folder, copy = s]() -> std::string {
+            if (save_settings(folder, copy)) return {};
+            const std::string where = qilin::utf8_path(settings_file(folder));
+            qilin::rt::log("the settings can't be saved to %s", where.c_str());
+            // (On screen too: a full disk, or the file held by a sync client or a virus scanner.)
+            return kSettingsNotSaved + where;  // (the menu says it in its own language)
+        },
+        qilin::host::kSettingsFileSlot);
+}
+
+bool save_settings_after_others(const std::filesystem::path& folder, const Settings& s) {
+    qilin::host::file_writes().wait();  // (an older copy waiting isn't written after this one)
+    return save_settings(folder, s);
+}
+
 std::string settings_text_from_file(const std::string& bytes) {
     std::string text;
     const bool le = bytes.starts_with("\xFF\xFE"), be = bytes.starts_with("\xFE\xFF");
@@ -1305,6 +1324,24 @@ std::string settings_text_from_file(const std::string& bytes) {
     return out;
 }
 
+namespace {
+std::filesystem::path good_copy(const std::filesystem::path& file) {
+    std::filesystem::path copy = file;
+    copy += ".good";
+    return copy;
+}
+// What a power cut or a full disk leaves of a file: nothing, blanks, or zeros. (Lines that merely don't read
+// are the player's, and are told of one by one.)
+bool emptied(const std::string& raw) { return raw.find_first_not_of(std::string_view("\0 \t\r\n", 5)) == std::string::npos; }
+// A part of the file lost that way: zeros in it (text has none, but for a file kept as UTF-16, which begins with
+// its mark), or the last good copy cut short within a line.
+bool torn(const std::string& raw, const std::string& good) {
+    const bool wide = raw.starts_with("\xFF\xFE") || raw.starts_with("\xFE\xFF");
+    if (!wide && raw.contains('\0')) return true;
+    return good.size() > raw.size() && !raw.ends_with('\n') && good.starts_with(raw);
+}
+}  // namespace
+
 Settings load_settings(const std::filesystem::path& folder, std::vector<std::string>* problems) {
     const std::filesystem::path file = settings_file(folder);
     // Far larger than any settings file, so another file under its name, or a damaged one: read, each of
@@ -1333,11 +1370,29 @@ Settings load_settings(const std::filesystem::path& folder, std::vector<std::str
     const int read_errno = errno;
     if (read) {
         saw(file, raw);
+        // An emptied file read as "every setting at its default", and the next save made that last. The copy of
+        // the last file that read whole is taken instead.
+        if (std::string last; emptied(raw) || raw.contains('\0') || !raw.ends_with('\n')) {
+            Settings s;
+            std::string error;
+            if (qilin::rt::read_file(good_copy(file), last) && !emptied(last) && (emptied(raw) || torn(raw, last)) &&
+                parse_settings(settings_text_from_file(last), s, error)) {
+                const bool kept = save_settings(folder, s);
+                qilin::rt::log("settings: %s was empty or cut short: the last good copy is used%s", qilin::utf8_path(file).c_str(), kept ? " and written back" : "");
+                if (problems) problems->push_back(settings_name() + " was damaged (a power cut or a full disk): the settings are those of its last good copy.");
+                return s;
+            }
+        }
         const std::string text = settings_text_from_file(raw);
         Settings s;
         std::string error;
         if (parse_settings(text, s, error)) {
             qilin::rt::log("settings: read %s", qilin::utf8_path(file).c_str());
+            if (!emptied(raw))  // (on the file thread: the start doesn't wait for a disk's sync)
+                qilin::host::file_writes().post([copy = good_copy(file), raw = std::move(raw)]() -> std::string {
+                    if (std::string there; !qilin::rt::read_file(copy, there) || there != raw) (void)qilin::rt::write_file_atomically(copy, raw);
+                    return {};
+                });
             return s;
         }
         // A mistake in the file (an edit, a setting from another version) needn't stop the game: the

@@ -82,6 +82,7 @@
 #include "texture.hpp"
 #include "qilin/host/audio.hpp"
 #include "qilin/host/display.hpp"
+#include "qilin/host/file_worker.hpp"
 #include "qilin/host/motion.hpp"
 #include "qilin/host/pacing.hpp"
 #include "qilin/host/power_saving.hpp"
@@ -913,6 +914,8 @@ int main(int argc, char** argv) {
         };
         rt::on_end([] { qilin::host::g_force_guard.end(); });
     }
+    // Settings still waiting to be written are, also where the program ends in the middle of play.
+    avf::g_before_exit_files = [] { (void)qilin::host::file_writes().wait(std::chrono::seconds(10)); };
     avf::build::check_described();
 
     // No settings yet: the game in the computer's own language, if this disc has it.
@@ -1217,8 +1220,7 @@ int main(int argc, char** argv) {
         start_over();
         // The window's size and place kept for the next start.
         remember_window_size();
-        if (window_moved && !(menu && menu->is_open()) && !avf::save_settings(data, settings))
-            rt::log("the settings can't be saved");
+        if (window_moved && !(menu && menu->is_open())) avf::save_settings_later(data, settings);  // (before_exit waits for it)
         // The menu's changes saved, as its own Close saves them: the menu's Quit and the window
         // closed with the menu open lost them.
         if (menu && menu->is_open()) menu->close_now();
@@ -1423,13 +1425,13 @@ int main(int argc, char** argv) {
             if (sound_changed) {
                 settings.sound = unsigned(stereo);
                 rt::log("the game changed the console's sound mode: %s (saved)", settings.sound ? "stereo" : "mono");
-                if (!avf::save_settings(data, settings)) rt::log("the settings can't be saved");
+                avf::save_settings_later(data, settings);  // (on the file thread: this one presents)
             }
             const int pal60 = avf::g_game_set_eurgb60.exchange(-1, std::memory_order_relaxed);  // (a PAL build's 50 or 60 Hz)
             if (pal60 >= 0 && settings.eu_rgb60 != (pal60 != 0)) {
                 settings.eu_rgb60 = pal60 != 0;
                 rt::log("the game changed the console's video mode: %s (saved)", settings.eu_rgb60 ? "60 Hz (EuRGB60)" : "50 Hz");
-                if (!avf::save_settings(data, settings)) rt::log("the settings can't be saved");
+                avf::save_settings_later(data, settings);  // (on the file thread: this one presents)
             }
         }
         if (display) {
@@ -1543,7 +1545,7 @@ int main(int argc, char** argv) {
         // Full screen as last left (F11, Alt+Enter), kept for the next start.
         if (display && display->take_fullscreen_changed() && display->fullscreen() != settings.fullscreen) {
             settings.fullscreen = display->fullscreen();
-            if (!avf::save_settings(data, settings)) rt::log("the settings can't be saved");
+            avf::save_settings_later(data, settings);  // (on the file thread: this one presents)
         }
         if (menu) {
 #if defined(QILIN_ANDROID)
@@ -1763,7 +1765,7 @@ int main(int argc, char** argv) {
                     if (pressed) {
                         settings.players[p].motion_level = avf::motion_level(*up);
                         rt::log("motion control: player %u's level set", p + 1);
-                        if (!avf::save_settings(data, settings)) rt::log("the settings can't be saved");
+                        avf::save_settings_later(data, settings);  // (on the file thread: this one presents)
                     }
 #if defined(QILIN_ANDROID)
                     if (p == 0 && avf::android_touch::stick_held()) continue;  // (it is added at PADRead)
