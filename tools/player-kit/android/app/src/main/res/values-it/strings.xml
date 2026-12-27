@@ -10,6 +10,7 @@
     <string name="use_touch">Usa i comandi touch</string>
     <string name="touch_size">Dimensione dei comandi touch: %1$d%%</string>
     <string name="touch_opacity">Opacità dei comandi touch: %1$d%%</string>
+    <string name="touch_buzz">Senti ogni pressione</string>
     <string name="remove_game">Rimuovi un gioco…</string>
     <string name="remove_game_text">La copia del disco e la compilazione vengono tolte da questo dispositivo (circa %1$d MB). I salvataggi restano.</string>
     <string name="remove">Rimuovi</string>

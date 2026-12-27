@@ -13,6 +13,7 @@
     <string name="use_touch">Use touch controls</string>
     <string name="touch_size">Size of the touch controls: %1$d%%</string>
     <string name="touch_opacity">Strength of the touch controls: %1$d%%</string>
+    <string name="touch_buzz">Feel each press</string>
     <string name="remove_game">Remove a game…</string>
     <string name="remove_game_text">Its disc copy and its build are taken off this device (about %1$d MB). Its saves are kept.</string>
     <string name="remove">Remove</string>

@@ -220,6 +220,9 @@ public final class LauncherActivity extends Activity {
         touch.setOnCheckedChangeListener((button, checked) -> preferences.edit().putBoolean("touch", checked).apply());
         percent(view, preferences, "touchSize", R.string.touch_size, 50, 150);
         percent(view, preferences, "touchOpacity", R.string.touch_opacity, 20, 100);
+        CheckBox buzz = new CheckBox(this); buzz.setText(R.string.touch_buzz);
+        buzz.setChecked(preferences.getBoolean("touchBuzz", false)); view.addView(buzz);
+        buzz.setOnCheckedChangeListener((button, checked) -> preferences.edit().putBoolean("touchBuzz", checked).apply());
         Button help = new Button(this); help.setText(R.string.help); help.setAllCaps(false); view.addView(help);
         help.setOnClickListener(v -> message(getString(R.string.help_title),
             getString(DeviceBuild.installed(this) ? R.string.help_builder : R.string.help_personal) + "\n\n" + getString(R.string.help_controls)));
@@ -439,7 +442,8 @@ public final class LauncherActivity extends Activity {
                     current.startActivity(new Intent(current, GameActivity.class).putExtra(GameActivity.GAME, game)
                         .putExtra(GameActivity.TOUCH, controls.getBoolean("touch", touchDefault(current)))
                         .putExtra(GameActivity.TOUCH_SIZE, controls.getInt("touchSize", 100))
-                        .putExtra(GameActivity.TOUCH_OPACITY, controls.getInt("touchOpacity", 100)));
+                        .putExtra(GameActivity.TOUCH_OPACITY, controls.getInt("touchOpacity", 100))
+                        .putExtra(GameActivity.TOUCH_BUZZ, controls.getBoolean("touchBuzz", false)));
                 }
             });
         }, "game-start").start();

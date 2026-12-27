@@ -10,6 +10,7 @@
     <string name="use_touch">Touch-Steuerung verwenden</string>
     <string name="touch_size">Größe der Touch-Steuerung: %1$d%%</string>
     <string name="touch_opacity">Deckkraft der Touch-Steuerung: %1$d%%</string>
+    <string name="touch_buzz">Jeden Druck spüren</string>
     <string name="remove_game">Spiel entfernen…</string>
     <string name="remove_game_text">Die Kopie der Disc und das Erstellte werden von diesem Gerät entfernt (etwa %1$d MB). Die Spielstände bleiben.</string>
     <string name="remove">Entfernen</string>

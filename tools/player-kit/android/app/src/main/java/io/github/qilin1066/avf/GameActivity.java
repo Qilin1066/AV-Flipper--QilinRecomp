@@ -29,7 +29,8 @@ public final class GameActivity extends SDLActivity {
     // The game to start (DeviceRecipe.games) and whether the touch controls are shown, from LauncherActivity:
     // this process never reads the launcher's settings file (each process holds its own copy of one).
     static final String GAME = "io.github.qilin1066.avf.game", TOUCH = "io.github.qilin1066.avf.touch",
-        TOUCH_SIZE = "io.github.qilin1066.avf.touchSize", TOUCH_OPACITY = "io.github.qilin1066.avf.touchOpacity";  // (percent)
+        TOUCH_SIZE = "io.github.qilin1066.avf.touchSize", TOUCH_OPACITY = "io.github.qilin1066.avf.touchOpacity",  // (percent)
+        TOUCH_BUZZ = "io.github.qilin1066.avf.touchBuzz";
     // How long the game's own ending (its last save written) is waited for when the screen closes,
     // before the process ends. LauncherActivity waits longer for the process (DeviceBuild.endGameProcess).
     static final long EXIT_WAIT_MS = 5000;
@@ -110,7 +111,8 @@ public final class GameActivity extends SDLActivity {
         boolean enabled = getIntent().getBooleanExtra(TOUCH, true);
         nativeConfigure(enabled);
         lookAtPower();
-        controls = new TouchControls(this, enabled, getIntent().getIntExtra(TOUCH_SIZE, 100), getIntent().getIntExtra(TOUCH_OPACITY, 100));
+        controls = new TouchControls(this, enabled, getIntent().getIntExtra(TOUCH_SIZE, 100), getIntent().getIntExtra(TOUCH_OPACITY, 100),
+            getIntent().getBooleanExtra(TOUCH_BUZZ, false));
         if (mSurface!=null) mSurface.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override public void surfaceCreated(SurfaceHolder holder) { askPictureRate(); }  // (a new one after each time away)
             @Override public void surfaceChanged(SurfaceHolder holder,int format,int width,int height) {}

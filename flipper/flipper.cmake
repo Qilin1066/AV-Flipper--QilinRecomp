@@ -493,7 +493,7 @@ if(BUILD_TESTING)
     add_test(NAME flipper_pad_test COMMAND flipper_pad_test)
     # The Android touch controller's bridge (android_touch.cpp) without Android: what PADRead gets.
     add_executable(flipper_touch_test flipper/tests/touch_test.cpp ${avf_src}/android_touch.cpp)
-    target_include_directories(flipper_touch_test PRIVATE ${avf_src})
+    target_include_directories(flipper_touch_test PRIVATE ${avf_src} host/include)
     target_link_libraries(flipper_touch_test PRIVATE qilin_warnings)
     add_test(NAME flipper_touch_test COMMAND flipper_touch_test)
     # (With an ARAM block of its own: the real one is the audio layer's.)

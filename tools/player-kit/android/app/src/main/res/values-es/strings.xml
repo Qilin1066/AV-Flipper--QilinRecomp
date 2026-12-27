@@ -10,6 +10,7 @@
     <string name="use_touch">Usar los controles táctiles</string>
     <string name="touch_size">Tamaño de los controles táctiles: %1$d%%</string>
     <string name="touch_opacity">Opacidad de los controles táctiles: %1$d%%</string>
+    <string name="touch_buzz">Sentir cada pulsación</string>
     <string name="remove_game">Quitar un juego…</string>
     <string name="remove_game_text">La copia del disco y lo compilado se quitan de este dispositivo (unos %1$d MB). Las partidas se conservan.</string>
     <string name="remove">Quitar</string>

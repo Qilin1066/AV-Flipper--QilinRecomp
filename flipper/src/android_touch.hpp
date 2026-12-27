@@ -14,6 +14,7 @@ void apply(GcPad& pad);
 // for everything to be let go after it).
 void update_ui(bool settings, bool blocked);
 bool take_menu_request();  // the Settings button was touched since the last call
+bool enabled();            // the touch controls are switched on
 bool manual_held();        // a touch control is held (main.cpp's wait after the menu)
 bool stick_held();         // the touch stick is pushed (it wins over motion control)
 // The Java side's (JNI).

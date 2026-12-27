@@ -40,6 +40,7 @@
 #include <vector>
 
 #include "background.hpp"
+#include "tuning.hpp"
 #include "boot.hpp"
 #include "qilin/disc/disc.hpp"
 #include "audio.hpp"
@@ -85,6 +86,7 @@
 #include "qilin/host/file_worker.hpp"
 #include "qilin/host/motion.hpp"
 #include "qilin/host/pacing.hpp"
+#include "qilin/host/phone_motor.hpp"
 #include "qilin/host/power_saving.hpp"
 #include "qilin/host/screen_rest.hpp"
 #include "qilin/host/pad.hpp"
@@ -189,6 +191,7 @@ void catch_quit_signal(int number) {
 #endif
 
 bool g_display_locked = false;  // the retraces run at the display's refresh (or a whole fraction of it)
+double g_retrace_hz = 59.94;    // (the main thread's: report_timing)
 
 // Vblank steering (Beat the Beat's, Windows): with the retraces locked to the
 // display, nudge their speed (within 0.2%) so each frame is presented a few
@@ -266,6 +269,7 @@ void match_retrace_to_display(qilin::host::Display& display) {
     }
     const qilin::host::RetraceRate r = qilin::host::retrace_rate(n, d, display.picture().vsync, display.picture().variable_refresh, at50);
     g_display_locked = r.locked;
+    g_retrace_hz = r.hz();
     avf::g_display_hz.store(display_hz, std::memory_order_relaxed);
     const uint64_t key = uint64_t(r.num) << 32 | r.den;
     if (key == chosen) return;
@@ -465,7 +469,10 @@ static void report_timing(qilin::host::Display* display, avf::Menu* menu, qilin:
                           shown_fps, pairs.paired, pairs.loads, pairs.alone, pairs.jumped, pairs.cuts);
         else
             std::snprintf(c, sizeof c, "logic %u fps  shown %u fps", logic_fps, shown_fps);
-        menu->set_frame_details({a, b, c});
+        std::vector<std::string> lines{a, b, c};
+        if (const auto l = avf::what_limits(logic_fps, g_retrace_hz, gpu_ms, record, draw); l != avf::Limit::none)
+            lines.emplace_back(avf::limit_text(l));
+        menu->set_frame_details(std::move(lines));
     }
     static unsigned logic_sum = 0, shown_sum = 0;
     logic_sum += logic_fps, shown_sum += shown_fps;
@@ -1595,6 +1602,10 @@ int main(int argc, char** argv) {
                     display->rumble_off();
                 }
                 display->wheel_force_off();
+                if (menu->resting()) {  // nothing to show anew: until the next input, or the menu's next look
+                    display->rest(100);
+                    continue;
+                }
                 display->present_again();
                 // A scripted menu's picture (AVF_MENU's shot), beside AVF_DUMP's.
                 if (const std::string shot = menu->take_shot(); !shot.empty()) {
@@ -1626,7 +1637,7 @@ int main(int argc, char** argv) {
             if (focus_paused && avf::game_parked()) {
                 let_go_controls();
                 display->present_again();
-                SDL_Delay(50);
+                display->rest(500);  // (a still picture: twice a second, and at once when something comes)
                 continue;
             }
         }
@@ -1815,6 +1826,12 @@ int main(int argc, char** argv) {
                 avf::set_gc_pad(int(p), pads[p]);
                 if (display) display->rumble_pad(int(p), settings.players[p].rumble && avf::gc_rumble_wanted(int(p)));
             }
+#if defined(QILIN_ANDROID)
+            // Played by touch, without a controller: the phone's own motor.
+            if (display)
+                qilin::host::rumble_phone(!let_go.waiting() && avf::android_touch::enabled() && !display->pad_connected(0) && settings.players[0].rumble && avf::gc_rumble_wanted(0),
+                                          settings.rumble_strength);
+#endif
             if (arcade) {
                 // The first port's script and the touch controls, which make a GameCube controller, are
                 // read apart from pads[0]: that one has the player's own GameCube bindings in it too.
@@ -1858,7 +1875,7 @@ int main(int argc, char** argv) {
         // A frame rate of the player's own (custom) is the rate presents are made at instead.
         const double display_hz = present_hz_override > 0 ? present_hz_override : avf::g_display_hz.load(std::memory_order_relaxed);
         // (60 is each frame as it comes with the console's 60, and a rate of the player's own with PAL's 50.)
-        // While the phone saves its battery, no pictures between the game's beyond 60 a second: each of its own as it comes.
+        // While the phone saves its battery or is hot, no pictures between the game's beyond 60 a second: each of its own as it comes.
         const bool saving = avf::g_saves_power.load(std::memory_order_relaxed);
         const avf::FrameRate rate_now = saving && settings.frame_rate != avf::FrameRate::sixty && (settings.frame_rate != avf::FrameRate::custom || settings.frame_rate_hz > 60)
                                            ? avf::FrameRate::original : settings.frame_rate;
@@ -1979,9 +1996,11 @@ int main(int argc, char** argv) {
             static auto next_match = std::chrono::steady_clock::time_point{};
             if (const auto t = std::chrono::steady_clock::now(); t >= next_match) {
                 next_match = t + std::chrono::seconds(1);
-#if defined(QILIN_ANDROID)
+#if defined(QILIN_ANDROID) || defined(QILIN_IOS)
                 static unsigned looks = 0;
                 if (looks++ % 5 == 0) avf::g_saves_power.store(qilin::host::saves_power(), std::memory_order_relaxed);
+#endif
+#if defined(QILIN_ANDROID)
                 // (Twice the game's with FSR 3's frames between: made on a screen fast enough only.)
                 const bool generated = settings.fsr3_frame_generation && !saving && avf::fsr3_in_effect(settings, renderer->scale()) != avf::Fsr3::off;
                 wish_refresh(rate_now != avf::FrameRate::original,
