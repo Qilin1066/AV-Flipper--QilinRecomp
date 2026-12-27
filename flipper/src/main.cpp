@@ -972,6 +972,7 @@ int main(int argc, char** argv) {
         rt::log("initialising the renderer on %s", display->device_name().c_str());
         renderer = std::make_unique<avf::Renderer>(display->gpu(), scale, settings.anisotropy, settings.msaa);
         pipelines_of = renderer.get();
+        display->set_pipeline_cache(renderer->pipeline_cache());  // (the window's own pipelines kept with the game's)
         if (!again) {
             static void (*before)() = nullptr;  // (an arcade game's, set above)
             before = avf::g_before_exit;
@@ -1223,6 +1224,11 @@ int main(int argc, char** argv) {
         dump_writer.finish();
         if (menu) menu->finish_pending_capture(), menu->finish_screenshots();
         if (display) display->rumble_off(), display->wheel_force_end();
+        // Closed for the player now: the pipelines' last save goes on behind it.
+        if (audio) audio->set_paused(true);
+#if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
+        if (display && display->sdl_window()) SDL_HideWindow(static_cast<SDL_Window*>(display->sdl_window()));
+#endif
         avf::before_exit();
         qilin::rt::flush_log();
         std::fflush(nullptr);
@@ -1287,6 +1293,7 @@ int main(int argc, char** argv) {
         pipelines_of = nullptr;  // (its pipelines stay as last saved: the driver that lost them isn't asked for more)
         if (menu) menu->restart_if_waiting();  // (the player asked for one: the program started next has a device of its own)
         menu.reset();
+        if (display) display->set_pipeline_cache(VK_NULL_HANDLE);
         renderer.reset();
         // The driver may be away for a while (being updated): the window waits for it, and can be closed.
         if (display && losses.size() < kLosses) {
@@ -1468,6 +1475,7 @@ int main(int argc, char** argv) {
         if (display) {
             const avf::Background::Act act = background.look({display->in_background(), avf::card_saving(kCardQuietNs), avf::game_parked(), SDL_GetTicks()});
             if (act.enter) {  // (the menu's changes are saved already: put_away_step)
+                if (renderer) renderer->save_soon();
                 if (audio) audio->set_paused(true);
                 display->rumble_off();
                 display->wheel_force_off();
@@ -1572,6 +1580,7 @@ int main(int argc, char** argv) {
             if (menu->take_reload_textures()) apply_texture_packs(true);  // (read now; drawn from once the menu closes)
             qilin::host::rest_screen(menu->is_open() || focus_paused);  // (the game and its sound wait: the screen may go off)
             if (menu->is_open()) {  // the game is parked: the last picture, with the menu over it
+                if (renderer) renderer->save_soon();
                 let_go.ask();
                 let_go_controls();
                 if (menu->trying_rumble()) {
