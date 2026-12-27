@@ -162,6 +162,12 @@ struct Settings {
     unsigned msaa = 1;                // multisampling, samples a pixel: 1 (off, the console's), 2, 4 or 8
     unsigned draw_distance = 1;     // camera and object visibility multiplier
     int lod_bias = 0;                 // texture_lod_bias in quarters (-8 to 8: -2 to +2), added to each mipmapped texture's own
+    // The picture's colours in percent, 100 the game's own: brightness and contrast 50-150, gamma 50-200 (above 100
+    // lighter middle tones, black and white kept), saturation 0-200.
+    unsigned brightness = 100, contrast = 100, gamma = 100, saturation = 100;
+    // For eyes that see some colours alike: 0 off, 1 weak red (protan), 2 weak green (deutan), 3 weak blue (tritan), and
+    // how much of it, 0-100.
+    unsigned colour_aid = 0, colour_aid_strength = 100;
     bool true_color = true;           // 24-bit colour; false: the console's 18 bits, dithered (Original comparison)
     bool vsync = true;                // at the display's refresh (no tearing); off: the lowest latency
     FrameRate frame_rate = FrameRate::display;
@@ -181,7 +187,11 @@ struct Settings {
     bool texture_load = true;         // ... the replacements in textures/load drawn in their place
     // [sound]
     unsigned volume = 100;            // 0-100
+    bool muted = false;               // no sound at all, the volume kept
     bool mute_unfocused = false;
+    bool mono = false;                // both sides alike (one earbud, hearing on one side)
+    int balance = 0;                  // -100 (left only) to 100 (right only)
+    bool night = false;               // loud moments quieter, quiet ones louder
     qilin::host::SoundOutput sound_output = qilin::host::SoundOutput::stereo;
     std::string sound_device;         // the playback device by its name; empty: the system's default
     bool sound_exclusive = false;     // Windows: the device for the game alone (WASAPI exclusive mode); ignored elsewhere
@@ -195,6 +205,7 @@ struct Settings {
     // The console's reset button, held while one of these is (a pad's input on any controller).
     // None by default: a stray press throws away anything not yet saved.
     std::vector<Binding> reset;
+    std::vector<Binding> mute;        // the sound off and on again, at each press (any controller's; none by default)
     // Motion control (Super Monkey Ball): tilting the controller or the phone tilts the main stick.
     bool motion = false;
     unsigned motion_strength = 100;   // 50-400 percent: at 100 a tilt of kMotionDegrees is the stick all the way
@@ -223,6 +234,10 @@ void default_picture(Settings& s);
 // Those that cost the graphics card most, set at once: `slow`, for one that can hardly keep up, and else for
 // one with time to spare. The picture's shape, the HUD and the window stay as they are.
 void preset_picture(Settings& s, bool slow);
+// Between the two: twice the console's resolution, 4x filtering and 2x MSAA.
+void balanced_picture(Settings& s);
+// The least time from a press to the picture that shows it; how the picture is drawn stays.
+void least_delay(Settings& s);
 void set_original_display(Settings& s, bool original);
 // The picture as the display takes it.
 qilin::host::Picture picture_of(const Settings& s);

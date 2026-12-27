@@ -110,7 +110,9 @@ void need_format(const Gpu& gpu, VkFormat f, VkFormatFeatureFlags want, const ch
 struct Push {
     float lines[2];
     float scanlines, mask;
+    float rows[3][4], power;  // the player's colours (grade.glsl)
 };
+static_assert(sizeof(Push) == 68);
 
 VkShaderModule module(const Gpu& gpu, const uint32_t* words, size_t bytes) {
     VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -467,12 +469,13 @@ struct Display::Impl {
     VkDescriptorSet set = VK_NULL_HANDLE;
     VkSampler linear = VK_NULL_HANDLE, nearest = VK_NULL_HANDLE;
     VkFormat pipeline_format = VK_FORMAT_UNDEFINED;
-    VkPipeline pipelines[2] = {};  // by Look
+    VkPipeline pipelines[4] = {};  // by Look, then those with the player's colours (Picture::brightness and the rest)
+    Colours colours;               // ... as set_picture's (record)
     // The passes before the look, and a capture's own target (RGBA8 whatever the window's format) with its pipelines.
     Post post;
     VkPipelineCache pipeline_cache = VK_NULL_HANDLE;  // (set_pipeline_cache)
     Image shot;
-    VkPipeline shot_pipelines[2] = {};
+    VkPipeline shot_pipelines[4] = {};
 
     // What was shown last, for present_again.
     VkImage last_image = VK_NULL_HANDLE;  // null: the uploaded frame
@@ -535,10 +538,10 @@ struct Display::Impl {
         check(vkCreateSampler(gpu.device, &sci, nullptr, &nearest), "vkCreateSampler");
     }
 
-    void destroy_pipelines(VkPipeline* two) {
-        for (int i = 0; i < 2; ++i) {
-            if (two[i]) vkDestroyPipeline(gpu.device, two[i], nullptr);
-            two[i] = VK_NULL_HANDLE;
+    void destroy_pipelines(VkPipeline* four) {
+        for (int i = 0; i < 4; ++i) {
+            if (four[i]) vkDestroyPipeline(gpu.device, four[i], nullptr);
+            four[i] = VK_NULL_HANDLE;
         }
     }
 
@@ -549,7 +552,13 @@ struct Display::Impl {
         pipeline_format = format;
         build_pipelines(format, pipelines);
     }
-    void build_pipelines(VkFormat format, VkPipeline* out) {
+    // The look's pipeline of `of`, for `format`: those with the player's colours are made when first asked for.
+    VkPipeline look_of(VkPipeline* of, VkFormat format) {
+        const unsigned which = picture.look == Look::crt ? 1 : 0;
+        if (colours.any && !of[2]) build_pipelines(format, of + 2, true);
+        return of[which + (colours.any ? 2u : 0u)];
+    }
+    void build_pipelines(VkFormat format, VkPipeline* out, bool graded = false) {
         VkPipelineShaderStageCreateInfo stages[2]{{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
                                                   {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
         stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
@@ -557,6 +566,10 @@ struct Display::Impl {
         stages[0].pName = "main";
         stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
         stages[1].pName = "main";
+        const VkBool32 constant = graded;
+        const VkSpecializationMapEntry entry{0, 0, sizeof constant};
+        const VkSpecializationInfo constants{1, &entry, sizeof constant, &constant};
+        stages[1].pSpecializationInfo = &constants;
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
         ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -897,7 +910,7 @@ struct Display::Impl {
     // Record: the source ready to sample (uploading the frame if it's ours),
     // the passes on it, then the drawing into dst, left in final_layout.
     void record(VkImage dst, VkImageView dst_view, VkExtent2D dst_size, VkImageLayout final_layout, float aspect, uint32_t lines,
-                VkImage src, const VkPipeline* looks, bool with_overlay) {
+                VkImage src, VkPipeline look, bool with_overlay) {
         if (src == VK_NULL_HANDLE) {
             transition(cmd, frame.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             VkBufferImageCopy region{};
@@ -928,9 +941,11 @@ struct Display::Impl {
         const VkRect2D whole{{0, 0}, dst_size};
         vkCmdSetViewport(cmd, 0, 1, &vp);
         vkCmdSetScissor(cmd, 0, 1, &whole);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, looks[picture.look == Look::crt ? 1 : 0]);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, look);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, nullptr);
-        const Push p{{lines ? float(std::lround(lines * aspect)) : pic_w, lines ? float(lines) : pic_h}, picture.scanlines, picture.mask};
+        Push p{{lines ? float(std::lround(lines * aspect)) : pic_w, lines ? float(lines) : pic_h}, picture.scanlines, picture.mask, {}, colours.power};
+        for (size_t i = 0; i < 3; ++i)
+            for (size_t j = 0; j < 4; ++j) p.rows[i][j] = colours.rows[i][j];
         vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof p, &p);
         vkCmdDraw(cmd, 3, 1, 0, 0);
         if (overlay && with_overlay) {
@@ -1116,7 +1131,7 @@ Display::Display(const Options& options) : impl_(std::make_unique<Impl>()) {
     [[maybe_unused]] const bool full_screen = options.fullscreen || steam_game_mode();
     Impl& d = *impl_;
     d.options = options;
-    d.picture = options.picture;
+    d.picture = options.picture, d.colours = colours_of(d.picture);
     if (options.headless) {
         d.gpu = Gpu::create({}, false);
         d.target = Image::create(d.gpu, options.width, options.height, kFrameFormat,
@@ -1721,7 +1736,7 @@ bool Display::Impl::show(VkImage src, VkImageView view, uint32_t sw, uint32_t sh
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     check(vkBeginCommandBuffer(d.cmd, &bi), "vkBeginCommandBuffer");
     d.record(dst, dst_view, dst_size, d.window ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, aspect,
-             lines, src, d.pipelines, true);
+             lines, src, d.look_of(d.pipelines, d.pipeline_format), true);
     check(vkEndCommandBuffer(d.cmd), "vkEndCommandBuffer");
 
     VkCommandBufferSubmitInfo cbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
@@ -1900,7 +1915,7 @@ std::vector<uint8_t> Display::capture(uint32_t& width, uint32_t& height) {
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     check(vkBeginCommandBuffer(d.cmd, &bi), "vkBeginCommandBuffer");
     d.record(d.shot.image, d.shot.view, size, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, d.last_aspect, d.last_lines, d.last_image,
-             d.shot_pipelines, false);
+             d.look_of(d.shot_pipelines, kFrameFormat), false);
     check(vkEndCommandBuffer(d.cmd), "vkEndCommandBuffer");
     VkCommandBufferSubmitInfo cbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
     cbi.commandBuffer = d.cmd;
@@ -1916,7 +1931,7 @@ bool Display::fsr_available() const { return impl_->post.fsr_available(); }
 
 const std::string& Display::device_name() const { return impl_->gpu.name; }
 
-void Display::set_picture(const Picture& p) { impl_->picture = p; }
+void Display::set_picture(const Picture& p) { impl_->picture = p, impl_->colours = colours_of(p); }
 const Picture& Display::picture() const { return impl_->picture; }
 
 #if defined(QILIN_IOS) || defined(QILIN_ANDROID)

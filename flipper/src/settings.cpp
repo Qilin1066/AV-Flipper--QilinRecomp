@@ -221,6 +221,7 @@ constexpr const char* kFsr3Modes[] = {"off", "native", "quality", "balanced", "p
 constexpr const char* kFrameRates[] = {"original", "60", "display", "unlimited"};
 constexpr const char* kHuds[] = {"edges", "middle", "stretched"};
 constexpr const char* kHudPlacements[] = {"original", "custom"};
+constexpr const char* kColourAids[] = {"off", "protan", "deutan", "tritan"};
 constexpr const char* kOutputs[] = {"stereo", "surround", "device"};
 
 }  // namespace
@@ -321,6 +322,8 @@ void default_picture(Settings& s) {
     s.scaling = d.scaling, s.smooth = d.smooth, s.smaa = d.smaa, s.fsr = d.fsr, s.sharpness = d.sharpness;
     s.fsr3 = d.fsr3, s.fsr3_frame_generation = d.fsr3_frame_generation;
     s.look = d.look, s.scanlines = d.scanlines, s.mask = d.mask;
+    s.brightness = d.brightness, s.contrast = d.contrast, s.gamma = d.gamma, s.saturation = d.saturation;
+    s.colour_aid = d.colour_aid, s.colour_aid_strength = d.colour_aid_strength;
     s.scale = d.scale, s.anisotropy = d.anisotropy, s.msaa = d.msaa, s.draw_distance = d.draw_distance, s.lod_bias = d.lod_bias;
     s.true_color = d.true_color, s.vsync = d.vsync, s.low_latency = d.low_latency;
     s.frame_rate = d.frame_rate, s.frame_rate_hz = d.frame_rate_hz, s.interpolation_delay = d.interpolation_delay;
@@ -334,6 +337,18 @@ void preset_picture(Settings& s, bool slow) {
     s.scale = slow ? 1 : 0;  // (0: as many pixels as the window shows)
     s.anisotropy = slow ? 1 : 16, s.msaa = slow ? 1 : 4, s.smaa = false;
     s.frame_rate = slow ? FrameRate::original : FrameRate::display;
+}
+
+void balanced_picture(Settings& s) {
+    preset_picture(s, false);
+    s.scale = 2, s.anisotropy = 4, s.msaa = 2;
+}
+
+void least_delay(Settings& s) {
+    s.fsr3_frame_generation = false;
+    s.interpolation_delay = 0;  // (pictures between frames carried on past the newest, not held for the next)
+    s.vsync = false;
+    s.low_latency = true;       // (for when vsync is put back)
 }
 
 void set_original_display(Settings& s, bool original) {
@@ -353,6 +368,7 @@ void set_original_display(Settings& s, bool original) {
         s.true_color = false;
         s.lod_bias = 0;
         s.frame_rate = FrameRate::original;
+        s.brightness = s.contrast = s.gamma = s.saturation = 100;  // (the colour aid stays: who needs it can't compare without)
         s.texture_load = false;
         s.aspect_w = 4;
         s.aspect_h = 3;
@@ -374,6 +390,7 @@ void set_original_display(Settings& s, bool original) {
     s.true_color = enhanced->true_color;
     s.lod_bias = enhanced->lod_bias;
     s.frame_rate = enhanced->frame_rate;
+    s.brightness = enhanced->brightness, s.contrast = enhanced->contrast, s.gamma = enhanced->gamma, s.saturation = enhanced->saturation;
     s.texture_load = enhanced->texture_load;
     s.aspect_w = enhanced->aspect_w;
     s.aspect_h = enhanced->aspect_h;
@@ -421,6 +438,8 @@ host::Picture picture_of(const Settings& s) {
     p.mask = float(s.mask) / 100.0f;
     p.vsync = s.vsync;
     p.low_latency = s.low_latency;
+    p.brightness = uint8_t(s.brightness), p.contrast = uint8_t(s.contrast), p.gamma = uint8_t(s.gamma), p.saturation = uint8_t(s.saturation);
+    p.colour_aid = host::ColourAid(std::min(s.colour_aid, 3u)), p.colour_aid_strength = uint8_t(s.colour_aid_strength);
     p.match_refresh = s.match_refresh;
     p.at_50 = at_50();
     p.variable_refresh = s.variable_refresh;
@@ -660,6 +679,18 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
                 else return fail("look is plain or crt");
             } else if (name == "scanlines") {
                 if (!number(s.scanlines, 0, 100, "%")) return false;
+            } else if (name == "brightness") {
+                if (!number(s.brightness, 50, 150, "%")) return false;
+            } else if (name == "contrast") {
+                if (!number(s.contrast, 50, 150, "%")) return false;
+            } else if (name == "gamma") {
+                if (!number(s.gamma, 50, 200, "%")) return false;
+            } else if (name == "saturation") {
+                if (!number(s.saturation, 0, 200, "%")) return false;
+            } else if (name == "colour_aid") {
+                if (!choice(kColourAids, s.colour_aid)) return false;
+            } else if (name == "colour_aid_strength") {
+                if (!number(s.colour_aid_strength, 0, 100, "%")) return false;
             } else if (name == "mask") {
                 if (!number(s.mask, 0, 100, "%")) return false;
             } else if (name == "render_resolution") {
@@ -737,7 +768,7 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             } else {
                 return fail("[display] has no '" + name +
                             "' (fullscreen monitor window window_x window_y window_maximized pause_unfocused pause_asleep aspect hud hud_placement hud_inset_x hud_inset_y scaling smooth smaa fsr sharpness fsr3 "
-                            "fsr3_frame_generation look scanlines mask "
+                            "fsr3_frame_generation look scanlines mask brightness contrast gamma saturation colour_aid colour_aid_strength "
                             "render_resolution anisotropy msaa draw_distance texture_lod_bias true_color vsync low_latency frame_rate interpolation_delay gpu menu_language menu_size performance_overlay "
                             "match_refresh variable_refresh texture_dump texture_load)");
             }
@@ -747,6 +778,20 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             unsigned pick = 0;
             if (name == "volume") {
                 if (!number(s.volume, 0, 100, "%")) return false;
+            } else if (name == "muted") {
+                if (!boolean(s.muted)) return false;
+            } else if (name == "mono") {
+                if (!boolean(s.mono)) return false;
+            } else if (name == "night") {
+                if (!boolean(s.night)) return false;
+            } else if (name == "balance") {
+                const bool negative = !value.empty() && value.front() == '-';
+                const std::string digits = negative ? value.substr(1) : value;
+                bool good = !digits.empty() && digits.size() <= 3;
+                int x = 0;
+                for (char ch : digits) good = good && ch >= '0' && ch <= '9', x = x * 10 + (ch - '0');
+                if (!good || x > 100) return fail("balance is a whole number from -100 (left only) to 100 (right only)");
+                s.balance = negative ? -x : x;
             } else if (name == "mute_unfocused") {
                 if (!boolean(s.mute_unfocused)) return false;
             } else if (name == "output") {
@@ -759,7 +804,7 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             } else if (name == "latency") {
                 if (!number(s.sound_latency_ms, host::AudioOut::kLeastLatencyMs, host::AudioOut::kMostLatencyMs, "ms")) return false;
             } else {
-                return fail("[sound] has no '" + name + "' (volume mute_unfocused output device latency exclusive)");
+                return fail("[sound] has no '" + name + "' (volume muted mute_unfocused mono balance night output device latency exclusive)");
             }
             return true;
         }
@@ -804,6 +849,9 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             } else if (name == "reset") {
                 std::string why;
                 if (!parse_bindings(value, s.reset, why)) return fail(why);
+            } else if (name == "mute") {
+                std::string why;
+                if (!parse_bindings(value, s.mute, why)) return fail(why);
             } else if (name == "motion") {
                 if (!boolean(s.motion)) return false;
             } else if (name == "motion_strength") {
@@ -817,7 +865,7 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
                 if (!parse_bindings(value, s.motion_set_level, why)) return fail(why);
             } else {
                 return fail("[controls] has no '" + name +
-                            "' (stick_deadzone stick_threshold trigger_threshold rumble_strength reset motion motion_strength "
+                            "' (stick_deadzone stick_threshold trigger_threshold rumble_strength reset mute motion motion_strength "
                             "motion_invert_x motion_invert_y motion_set_level; a player's controls are in "
                             "[player1] to [player4])");
             }
@@ -1009,6 +1057,16 @@ std::string settings_text(const Settings& s) {
         "look = " + (s.look == host::Look::crt ? "crt" : "plain") + "\n"
         "scanlines = " + std::to_string(s.scanlines) + "\n"
         "mask = " + std::to_string(s.mask) + "\n"
+        "# The picture's colours, in percent, 100 the game's own: brightness and contrast 50 to 150, gamma 50 to 200\n"
+        "# (higher: lighter middle tones), saturation 0 to 200. colour_aid: off, or protan, deutan or tritan for\n"
+        "# eyes weak in red, green or blue, which moves what they miss into the colours they tell apart, by\n"
+        "# colour_aid_strength, 0 to 100.\n"
+        "brightness = " + std::to_string(s.brightness) + "\n"
+        "contrast = " + std::to_string(s.contrast) + "\n"
+        "gamma = " + std::to_string(s.gamma) + "\n"
+        "saturation = " + std::to_string(s.saturation) + "\n"
+        "colour_aid = " + kColourAids[std::min(s.colour_aid, 3u)] + "\n"
+        "colour_aid_strength = " + std::to_string(s.colour_aid_strength) + "\n"
         "# The resolution the game is drawn at, as a multiple of the GameCube's 640x480: 1 to 8, or auto (the\n"
         "# smallest that fills the window line for line, following the window's size; 1 on Android). Higher is sharper and\n"
         "# needs a faster GPU: the work grows with the square (8x is 64 times 1x's pixels). AVF_SCALE in the\n"
@@ -1068,6 +1126,12 @@ std::string settings_text(const Settings& s) {
         "# Playback volume, 0 to 100, and optional muting while another window has the focus.\n"
         "volume = " + std::to_string(s.volume) + "\n"
         "mute_unfocused = " + b(s.mute_unfocused) + "\n"
+        "# muted: no sound at all, the volume kept. mono: the same on both sides. balance: -100 (left only) to\n"
+        "# 100 (right only). night: loud moments quieter and quiet ones louder.\n"
+        "muted = " + b(s.muted) + "\n"
+        "mono = " + b(s.mono) + "\n"
+        "balance = " + std::to_string(s.balance) + "\n"
+        "night = " + b(s.night) + "\n"
         "# output, from the next start: stereo; surround (5.1 decoded from a Dolby Surround signal, where the\n"
         "# game's sound carries one); or device (surround where the device has six\n"
         "# speakers or more, else stereo). device: the playback device by its name (empty: the system's\n"
@@ -1099,6 +1163,8 @@ std::string settings_text(const Settings& s) {
         "# are, below; a pad's input on any controller). The game's own reset follows: back to its start. None\n"
         "# by default, as a stray press loses anything not yet saved.\n"
         "reset =" + inputs(s.reset) + "\n"
+        "# mute: inputs that turn the sound off, and on again at the next press; none by default.\n"
+        "mute =" + inputs(s.mute) + "\n"
         "# Super Monkey Ball: motion = true, and tilting the controller (one with motion sensors) or the phone tilts\n"
         "# the main stick; the stick itself still works, and wins while it is pushed. motion_strength, 50-400\n"
         "# percent: how much a tilt does (at 100 a tilt of 30 degrees is the stick all the way). motion_invert_x\n"

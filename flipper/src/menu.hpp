@@ -188,9 +188,9 @@ private:
     // Setting a control by pressing it.
     unsigned player_ = 0;        // whose controls the page shows
     int capture_ = -1;           // the Control being set (kCaptureReset: the reset button), or -1
-    static constexpr int kCaptureReset = int(kControlCount), kCaptureLevel = kCaptureReset + 1;
+    static constexpr int kCaptureReset = int(kControlCount), kCaptureLevel = kCaptureReset + 1, kCaptureMute = kCaptureLevel + 1;
     // The wheel's axes (steering, accelerator, brake), then F-Zero AX's buttons on it: only a wheel's inputs set these.
-    static constexpr int kCaptureAxis = kCaptureLevel + 1, kCaptureCabinet = kCaptureAxis + 3;
+    static constexpr int kCaptureAxis = kCaptureMute + 1, kCaptureCabinet = kCaptureAxis + 3;
     std::vector<qilin::host::JoystickAxis> capture_axes_;  // where every axis was as it began
     uint64_t capture_until_ = 0;
     uint32_t capture_held_ = 0;  // the pad's buttons held when it began (they don't count)

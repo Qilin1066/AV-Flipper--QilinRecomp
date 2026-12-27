@@ -1045,6 +1045,8 @@ int main(int argc, char** argv) {
     avf::BoundControls bound[avf::kPlayers];
     std::vector<avf::BoundInput> bound_reset;  // the console's reset button
     std::vector<avf::BoundInput> bound_level;  // motion control's Set level
+    std::vector<avf::BoundInput> bound_mute;   // the sound off and on
+    bool mute_was_held = false;
     bool level_held[avf::kPlayers] = {};
     bool stick_wins[avf::kPlayers] = {};       // apply_motion's
     uint8_t pedals_held = 0;                   // apply_wheel's
@@ -1083,6 +1085,7 @@ int main(int argc, char** argv) {
             }
         };
         look_up_shared(settings.reset, "reset", bound_reset);
+        look_up_shared(settings.mute, "mute", bound_mute);
         look_up_shared(settings.motion_set_level, "motion_set_level", bound_level);
         for (unsigned p = 0; p < avf::kPlayers; ++p) {
             bound[p] = {};
@@ -1447,7 +1450,10 @@ int main(int argc, char** argv) {
             display->set_motion(settings.motion && avf::game().motion_steers && avf::build::hand_described() && !display->in_background());
         }
         avf::g_disc_speed.store(settings.disc_speed, std::memory_order_relaxed);  // (the menu's choice, live)
-        if (audio) audio->set_volume(settings.volume, settings.mute_unfocused && display && display->sdl_window() && !display->focused());
+        if (audio) {
+            audio->set_shape({settings.mono, settings.night, settings.balance});
+            audio->set_volume(settings.volume, settings.muted || (settings.mute_unfocused && display && display->sdl_window() && !display->focused()));
+        }
         if (audio)  // a sound device unplugged: on to the default one
             if (const std::string note = audio->keep_playing(); !note.empty()) rt::log("%s", note.c_str());
         if (display && (window_closed || !display->poll())) {
@@ -1736,7 +1742,14 @@ int main(int argc, char** argv) {
                     rt::log("input script %u: a mark came or a poke was written at %.2f s", p + 1, now);
                 reset = reset || avf::script_reset(scripts[p], now);
             }
-            any = any || reset;
+            const bool mute_held = avf::reset_held(bound_mute, states, avf::kPlayers, keys);
+            if (mute_held && !mute_was_held && !let_go.waiting()) {
+                settings.muted = !settings.muted;
+                if (menu) menu->notify(settings.muted ? "Sound off" : "Sound on", 2000);
+                avf::save_settings_later(data, settings);
+            }
+            mute_was_held = mute_held;
+            any = any || reset || mute_held;
             // After the menu: nothing reaches the game until everything is let go (the press that closed it).
             // Only for so long (LetGo): a stick that rests off centre, or a key that hangs, would otherwise keep
             // every control from the game until the menu reopened. The reset button alone is never taken so.
