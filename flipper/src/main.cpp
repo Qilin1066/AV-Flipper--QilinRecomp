@@ -888,6 +888,7 @@ int main(int argc, char** argv) {
     rt::provide(avf::vi_replacements());
     rt::provide(avf::thread_replacements());
     rt::provide(avf::pad_replacements());
+    avf::g_card_off_thread = true;
     rt::provide(avf::card_replacements());
     rt::provide(avf::exi_replacements());
     rt::provide(avf::ar_replacements());

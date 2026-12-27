@@ -18,7 +18,7 @@ unsigned loads_kept = 0;
 }
 namespace avf {
 uint8_t* aram_base();  // ar.cpp's own block in this build
-bool card_present(uint32_t slot) { return slot < 2 && card[slot]; }
+bool card_in(uint32_t slot) { return slot < 2 && card[slot]; }
 void status_poll(rt::Cpu& c, uint32_t) { harness::deliver(c); }
 void ai_line_up_clocks(rt::Cpu&) {}  // dsp.cpp's
 // gpu.cpp's

@@ -420,6 +420,8 @@ if(BUILD_TESTING)
     target_include_directories(flipper_card_test PRIVATE ${avf_src} host/include)
     target_link_libraries(flipper_card_test PRIVATE qilin_dol qilin_rt qilin_warnings)
     add_test(NAME flipper_card_test COMMAND flipper_card_test)
+    add_test(NAME flipper_card_off_thread_test COMMAND flipper_card_test --off-thread)  # its files on a thread of their own, as in play
+    set_tests_properties(flipper_card_off_thread_test PROPERTIES TIMEOUT 120)
     if(WIN32)
         add_test(NAME flipper_card_deep_test COMMAND flipper_card_test --deep)  # a data folder past Windows' usual length limit
     endif()
