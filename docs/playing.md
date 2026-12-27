@@ -157,6 +157,8 @@ All on the Display page. Changes show at once, except where the menu says "from 
 
 ## When something goes wrong
 
+The launcher's own messages are in [troubleshooting](troubleshooting.md).
+
 | What you see | Try this |
 |---|---|
 | It says the disc is another game, region or revision | A program plays the disc it was built from: build it from this one. Only [these four discs](../README.md#your-disc) have been tried |

@@ -52,6 +52,8 @@ While a game runs, its settings menu lists the saves on both memory cards and ex
 
 An earlier prototype ran each game's start-up code and stopped long before a title screen ([docs/probe.md](docs/probe.md)).
 
+Something doesn't work? [Troubleshooting](docs/troubleshooting.md) goes through the launcher's messages and what helps.
+
 The packaging for every system is in `tools/player-kit/`. A version tag builds, checks and publishes the downloads ([docs/design.md](docs/design.md), "Releases").
 
 ## Building
@@ -111,7 +113,7 @@ build/qilin-dsp lift main.dol -o dsp_ucode.cpp             # the DSP microcode a
 | `data/<disc ID>/` | `plan.tsv`: which code is lifted, replaced natively or dropped |
 | `tools/player-kit/` | The downloads and their launcher, for every system |
 | `src/`, `tests/`, `tools/local_recomp/` | The earlier hardware probe, a side tool ([docs/probe.md](docs/probe.md)) |
-| `docs/` | [The player's guide](docs/playing.md), [design](docs/design.md), [sources and licences](docs/provenance.md), [names](docs/naming.md), [the Triforce board](docs/triforce.md) |
+| `docs/` | [The player's guide](docs/playing.md), [troubleshooting](docs/troubleshooting.md), [design](docs/design.md), [sources and licences](docs/provenance.md), [names](docs/naming.md), [the Triforce board](docs/triforce.md) |
 
 [AI_HANDOFF.md](AI_HANDOFF.md) says where the work stands and what comes next.
 
