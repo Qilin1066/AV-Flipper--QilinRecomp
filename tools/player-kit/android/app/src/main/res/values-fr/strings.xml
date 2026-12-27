@@ -211,4 +211,9 @@
     <string name="p_d_program">un programme seul (comme main.dol), pas un disque : choisissez l\'image du disque entier, ou le dossier qui contient sys et files</string>
     <string name="p_d_folder">un %1$s contenant un disque extrait : extrayez-le, puis choisissez le dossier qui contient sys et files</string>
     <string name="p_d_part">une partie d\'une image en plusieurs morceaux, et %1$s n\'est pas à côté : mettez toutes les parties dans un même dossier</string>
+    <string name="arrange_touch_controls">Disposer les commandes tactiles</string>
+    <string name="touch_place_prompt">Choisissez une commande, puis touchez ou faites glisser pour la placer.</string>
+    <string name="reset_touch_places">Réinitialiser les positions</string>
+    <string name="finish_touch_places">Terminé</string>
+    <string name="touch_stick_name">Stick</string>
 </resources>

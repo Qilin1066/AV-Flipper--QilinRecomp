@@ -327,7 +327,7 @@ int main() {
         // A start cut short in the middle of a restore, at each place it can be: what is done isn't
         // done again over a save played since, and what isn't is finished.
         const auto put = [](const fs::path& path, const std::string& text) { std::ofstream(path, std::ios::binary) << text; };
-        for (const char* place : {"renamed", "staged", "played on", "unprepared", "stage gone"}) {
+        for (const char* place : {"renamed", "staged", "played on", "unprepared", "stage gone", "both files missing"}) {
             const std::string where = place;
             const fs::path root = folder / ("interrupted " + where), file = root / "card-a" / "GMBE8P-save.gci";
             const fs::path applying = root / "restore-save.applying.txt";
@@ -348,6 +348,7 @@ int main() {
                 if (where != "stage gone") fs::create_directories(stage);
                 if (where == "staged" || where == "played on") put(stage / "save", "older");
                 if (where == "played on" || where == "renamed") put(file, "played since then");
+                if (where == "both files missing") fs::remove(file);
                 if (where != "stage gone") fs::last_write_time(stage, fs::file_time_type::clock::now() - std::chrono::hours(1));
             }
             const std::string now = read(file);
@@ -355,6 +356,8 @@ int main() {
             const bool restored = avf::apply_save_restore(root, error);
             check(restored == finished, ("a restore cut short is told right: " + where + " " + error).c_str());
             check(read(file) == (where == "staged" ? "older" : now), "and the save is the right one");
+            if (where == "both files missing") check(!fs::exists(file) && error.find("live save") != std::string::npos,
+                "a missing staging file and missing live save cannot be mistaken for a completed restore");
             check(!fs::exists(applying) && !fs::exists(stage), "nothing of it is left to be done again");
             put(file, "played on further");
             check(avf::apply_save_restore(root, error) && read(file) == "played on further", "the start after it leaves the save alone");

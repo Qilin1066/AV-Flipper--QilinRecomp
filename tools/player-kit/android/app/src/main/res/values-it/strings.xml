@@ -211,4 +211,9 @@
     <string name="p_d_program">solo un programma (come main.dol), non un disco: scegli l\'immagine del disco intero o la cartella che contiene sys e files</string>
     <string name="p_d_folder">un archivio %1$s con un disco estratto dentro: estrailo, poi scegli la cartella che contiene sys e files</string>
     <string name="p_d_part">una parte di un\'immagine in più pezzi, e %1$s non è accanto: metti tutte le parti in una cartella</string>
+    <string name="arrange_touch_controls">Disponi i comandi touch</string>
+    <string name="touch_place_prompt">Scegli un comando, poi tocca o trascina per posizionarlo.</string>
+    <string name="reset_touch_places">Ripristina posizioni</string>
+    <string name="finish_touch_places">Fatto</string>
+    <string name="touch_stick_name">Levetta</string>
 </resources>

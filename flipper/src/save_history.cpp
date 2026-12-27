@@ -513,7 +513,14 @@ bool apply_request(const fs::path& folder, const fs::path& request, bool resumin
         if (!fs::is_directory(fs::symlink_status(directory, ec))) return fail(error, "it was interrupted, and its copy is gone");
         stage.directory = directory;
         const auto staged = fs::symlink_status(directory / "save", ec);
-        if (staged.type() == fs::file_type::not_found || ec == std::errc::no_such_file_or_directory) return finish();
+        if (staged.type() == fs::file_type::not_found || ec == std::errc::no_such_file_or_directory) {
+            // An atomic rename consumes the staging file. If the live save is also
+            // missing, there is no completed restore to acknowledge.
+            const auto live = fs::symlink_status(target, ec);
+            if (!fs::is_regular_file(live) || ec)
+                return fail(error, "both the staged restore and the live save are unavailable", ec);
+            return finish();
+        }
         if (!fs::is_regular_file(staged)) return fail(error, "it was interrupted, and its copy can't be read", ec);
         if (prepared.before == "?" || save_state(target) != prepared.before)
             return fail(error, "it was interrupted, and the save has changed since");

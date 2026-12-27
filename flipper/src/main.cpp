@@ -57,6 +57,7 @@
 #include "held.hpp"
 #include "hud.hpp"
 #include "interp.hpp"
+#include "between_load.hpp"
 #include "input.hpp"
 #include "input_map.hpp"
 #include "latency.hpp"
@@ -413,6 +414,11 @@ static std::unique_ptr<avf::gx::Frame> present_wait_until(uint64_t target_ns) {
     return nullptr;
 }
 
+// Main-thread statistics for deciding how many optional pictures to submit.
+static avf::interp::BetweenLoad between_load;
+static double requested_picture_hz = 0.0;
+static uint64_t between_ns_before = 0, between_timed_before = 0;
+
 static void report_timing(qilin::host::Display* display, avf::Menu* menu, qilin::host::AudioOut* audio, avf::Renderer* renderer = nullptr) {
     namespace rt = qilin::rt;
     using clock = std::chrono::steady_clock;
@@ -441,6 +447,23 @@ static void report_timing(qilin::host::Display* display, avf::Menu* menu, qilin:
     const uint64_t shown_now = g_pictures_shown.load(std::memory_order_relaxed);
     const unsigned shown_fps = unsigned(shown_now - shown_last);
     shown_last = shown_now;
+    const uint64_t between_ns = renderer ? renderer->between_gpu_ns() : 0;
+    const uint64_t between_timed = renderer ? renderer->between_timed() : 0;
+    const uint64_t ns_before = std::exchange(between_ns_before, between_ns);
+    const uint64_t timed_before = std::exchange(between_timed_before, between_timed);
+    avf::interp::BetweenLoad::Second sample;
+    sample.between = renderer && requested_picture_hz > 0 && between_ns >= ns_before && between_timed >= timed_before;
+    sample.frames = logic_fps;
+    sample.tick_hz = g_retrace_hz;
+    sample.picture_hz = requested_picture_hz;
+    sample.pictures = shown_fps;
+    // The primary renderer's timestamps exclude synthesis for the pictures between frames.
+    if (sample.between && logic_fps && gpu_ms > 0) sample.gpu_ms = gpu_ms + double(between_ns - ns_before) / 1e6 / logic_fps;
+    if (sample.between && between_timed > timed_before) sample.picture_ms = double(between_ns - ns_before) / 1e6 / double(between_timed - timed_before);
+    if (between_load.second(sample)) {
+        if (between_load.off()) rt::log("GPU load: using the game's own frame rate for now");
+        else rt::log("GPU load: showing one picture in %u at the requested display rate", between_load.share());
+    }
     const bool between = renderer && avf::interp::between_frames();
     const avf::interp::Blender::Counts pairs = between ? renderer->pairing() : avf::interp::Blender::Counts{};
     double present_wait = 0.0;
@@ -1314,6 +1337,8 @@ int main(int argc, char** argv) {
         menu.reset();
         if (display) display->set_pipeline_cache(VK_NULL_HANDLE);
         renderer.reset();
+        between_load.reset();
+        between_ns_before = between_timed_before = 0;
         // The driver may be away for a while (being updated): the window waits for it, and can be closed.
         if (display && losses.size() < kLosses) {
             main_doing("waiting for a graphics card after the device was lost");
@@ -1887,12 +1912,36 @@ int main(int argc, char** argv) {
         // (60 is each frame as it comes with the console's 60, and a rate of the player's own with PAL's 50.)
         // While the phone saves its battery or is hot, no pictures between the game's beyond 60 a second: each of its own as it comes.
         const bool saving = avf::g_saves_power.load(std::memory_order_relaxed);
-        const avf::FrameRate rate_now = saving && settings.frame_rate != avf::FrameRate::sixty && (settings.frame_rate != avf::FrameRate::custom || settings.frame_rate_hz > 60)
+        const avf::FrameRate requested_rate = saving && settings.frame_rate != avf::FrameRate::sixty && (settings.frame_rate != avf::FrameRate::custom || settings.frame_rate_hz > 60)
                                            ? avf::FrameRate::original : settings.frame_rate;
+        const bool adaptive = display->sdl_window() && requested_rate != avf::FrameRate::unlimited &&
+                              requested_rate != avf::FrameRate::original && avf::enhance::frame_rate_supported();
+        double full_picture_hz = requested_rate == avf::FrameRate::custom ? double(settings.frame_rate_hz) : display_hz;
+        if (requested_rate == avf::FrameRate::sixty && avf::at_50()) full_picture_hz = 60.0;
+        else if (requested_rate == avf::FrameRate::sixty) full_picture_hz = 0.0;
+        if (display->picture().vsync && display_hz > 0) full_picture_hz = std::min(full_picture_hz, display_hz);
+        requested_picture_hz = adaptive && full_picture_hz > g_retrace_hz * 1.01 ? full_picture_hz : 0.0;
+        const auto request = std::pair{requested_rate, requested_picture_hz};
+        static auto previous_request = request;
+        if (previous_request != request) {
+            previous_request = request;
+            between_load.reset();
+            next_present_ns = 0;
+            seen_at.forget();
+        }
+        const unsigned adaptive_share = requested_picture_hz > 0 && !between_load.off() ? between_load.share() : 1;
+        static unsigned previous_share = 1;
+        if (std::exchange(previous_share, adaptive_share) != adaptive_share) {
+            next_present_ns = 0;
+            seen_at.forget();
+        }
+        const bool reduced = adaptive_share > 1;
+        const avf::FrameRate rate_now = requested_picture_hz > 0 && between_load.off() ? avf::FrameRate::original : requested_rate;
         const bool sixty = rate_now == avf::FrameRate::sixty && avf::at_50();
         const bool custom_rate = rate_now == avf::FrameRate::custom || sixty;
-        const double present_hz = sixty ? 60.0 : custom_rate ? double(settings.frame_rate_hz) : display_hz;
-        if (avf::enhance::frame_rate_supported()) avf::enhance::set_frame_rate(sixty ? avf::FrameRate::custom : rate_now, present_hz);
+        const double chosen_hz = sixty ? 60.0 : custom_rate ? double(settings.frame_rate_hz) : display_hz;
+        const double present_hz = reduced ? requested_picture_hz / adaptive_share : chosen_hz;
+        if (avf::enhance::frame_rate_supported()) avf::enhance::set_frame_rate(sixty || reduced ? avf::FrameRate::custom : rate_now, present_hz);
         avf::interp::set_delay(settings.interpolation_delay / 100.0);
         // (At the display's rate on a display no faster than the game there is nothing to put
         // between: the frames as they come, with no tick of latency added.)

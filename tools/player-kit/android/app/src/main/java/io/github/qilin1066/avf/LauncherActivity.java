@@ -220,6 +220,11 @@ public final class LauncherActivity extends Activity {
         touch.setOnCheckedChangeListener((button, checked) -> preferences.edit().putBoolean("touch", checked).apply());
         percent(view, preferences, "touchSize", R.string.touch_size, 50, 150);
         percent(view, preferences, "touchOpacity", R.string.touch_opacity, 20, 100);
+        Button arrange = new Button(this);
+        arrange.setText(R.string.arrange_touch_controls);
+        arrange.setAllCaps(false);
+        arrange.setOnClickListener(v -> startActivity(new Intent(this, ArrangeActivity.class)));
+        view.addView(arrange);
         CheckBox buzz = new CheckBox(this); buzz.setText(R.string.touch_buzz);
         buzz.setChecked(preferences.getBoolean("touchBuzz", false)); view.addView(buzz);
         buzz.setOnCheckedChangeListener((button, checked) -> preferences.edit().putBoolean("touchBuzz", checked).apply());
@@ -441,6 +446,7 @@ public final class LauncherActivity extends Activity {
                     android.content.SharedPreferences controls = current.getSharedPreferences("controls", MODE_PRIVATE);
                     current.startActivity(new Intent(current, GameActivity.class).putExtra(GameActivity.GAME, game)
                         .putExtra(GameActivity.TOUCH, controls.getBoolean("touch", touchDefault(current)))
+                        .putExtra(ArrangeActivity.PLACES, controls.getString("touch-places", null))
                         .putExtra(GameActivity.TOUCH_SIZE, controls.getInt("touchSize", 100))
                         .putExtra(GameActivity.TOUCH_OPACITY, controls.getInt("touchOpacity", 100))
                         .putExtra(GameActivity.TOUCH_BUZZ, controls.getBoolean("touchBuzz", false)));

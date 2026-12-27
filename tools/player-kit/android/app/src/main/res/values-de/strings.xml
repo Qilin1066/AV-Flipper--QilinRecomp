@@ -211,4 +211,9 @@
     <string name="p_d_program">nur ein Programm (etwa main.dol), keine Disc: das Image der ganzen Disc auswählen oder den Ordner mit sys und files</string>
     <string name="p_d_folder">ein Archiv (%1$s) mit einer entpackten Disc darin: entpacken, dann den Ordner mit sys und files auswählen</string>
     <string name="p_d_part">ein Teil eines mehrteiligen Images, und %1$s liegt nicht daneben: alle Teile in einen Ordner legen</string>
+    <string name="arrange_touch_controls">Touch-Steuerung anordnen</string>
+    <string name="touch_place_prompt">Wähle ein Element und platziere es durch Tippen oder Ziehen.</string>
+    <string name="reset_touch_places">Positionen zurücksetzen</string>
+    <string name="finish_touch_places">Fertig</string>
+    <string name="touch_stick_name">Stick</string>
 </resources>

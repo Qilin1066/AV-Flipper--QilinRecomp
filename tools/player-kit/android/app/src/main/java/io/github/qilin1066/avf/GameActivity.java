@@ -113,6 +113,7 @@ public final class GameActivity extends SDLActivity {
         lookAtPower();
         controls = new TouchControls(this, enabled, getIntent().getIntExtra(TOUCH_SIZE, 100), getIntent().getIntExtra(TOUCH_OPACITY, 100),
             getIntent().getBooleanExtra(TOUCH_BUZZ, false));
+        controls.setPlaces(getIntent().getStringExtra(ArrangeActivity.PLACES));
         if (mSurface!=null) mSurface.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override public void surfaceCreated(SurfaceHolder holder) { askPictureRate(); }  // (a new one after each time away)
             @Override public void surfaceChanged(SurfaceHolder holder,int format,int width,int height) {}
