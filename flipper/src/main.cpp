@@ -7,7 +7,8 @@
 // guest records (renderer.cpp) and shows the frame buffer VI names.
 // --headless runs without a window, GPU or sound; --offscreen draws without a
 // window (with AVF_DUMP=<folder>, every 60th frame shown is saved there as
-// PPM; AVF_DUMP_EVERY=n changes the 60, AVF_DUMP_FROM=s starts at s seconds of game time).
+// PPM; AVF_DUMP_EVERY=n changes the 60, AVF_DUMP_FROM=s starts at s seconds of game time,
+// AVF_DUMP_COUNT=n closes the game after n captures and any scripted menu).
 // <exe>.ini in the game's data folder holds the settings (settings.hpp),
 // which the settings menu (F1 or Esc, menu.hpp) changes; AVF_SCALE
 // overrides the render resolution.
@@ -1178,6 +1179,8 @@ int main(int argc, char** argv) {
     qilin::host::Later dump_writer(8);
     const uint64_t every = std::max<uint64_t>(1, rt::env_integer<uint64_t>("AVF_DUMP_EVERY").value_or(60));
     // Convert game seconds to frame indices without overflowing uint32_t.
+    const uint64_t dump_count = rt::env_integer<uint64_t>("AVF_DUMP_COUNT").value_or(0);
+    uint64_t dumped = 0;
     const double dump_seconds = rt::env_finite_real("AVF_DUMP_FROM").value_or(0.0);
     const uint32_t dump_from = static_cast<uint32_t>(std::clamp(dump_seconds * 60.0, 0.0, double(UINT32_MAX)));
     const uint32_t dump_w = 1280, dump_h = 960;  // the offscreen target's size (above)
@@ -1517,6 +1520,8 @@ int main(int argc, char** argv) {
             host_quits = asked;
             if (!quit_by) leave(g_host_quit_soon ? "the console window closed, or Windows is signing out or shutting down" : "asked to end (Ctrl+C or a signal)");
         }
+        if (!quit_by && dump_count && dumped == dump_count && (!menu || menu->script_finished()))
+            leave("AVF_DUMP_COUNT: the pictures asked for are dumped");
         if (quit_by) leave("");  // (gone once the save is)
 #if defined(QILIN_IOS) || defined(QILIN_ANDROID)
         // The app in the background (the display saw it at its poll): its sound
@@ -2253,7 +2258,9 @@ int main(int argc, char** argv) {
             }
         }
         showing.reset();
-        if (!dump.empty() && ++shown % every == 0 && avf::frame_count() >= dump_from) {
+        if (!dump.empty() && (!dump_count || dumped < dump_count) &&
+            ++shown % every == 0 && avf::frame_count() >= dump_from) {
+            ++dumped;
             main_doing("saving a test's pictures (AVF_DUMP)");
             const avf::held::Wait waits("the main thread", "a picture to be saved (AVF_DUMP)");
             const auto write = [&](const char* named, std::vector<uint8_t> px, double phase) {  // (dump_index: that thread's alone from here on)
