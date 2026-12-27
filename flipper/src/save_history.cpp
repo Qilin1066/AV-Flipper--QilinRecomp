@@ -513,7 +513,7 @@ bool apply_request(const fs::path& folder, const fs::path& request, bool resumin
         if (!fs::is_directory(fs::symlink_status(directory, ec))) return fail(error, "it was interrupted, and its copy is gone");
         stage.directory = directory;
         const auto staged = fs::symlink_status(directory / "save", ec);
-        if (staged.type() == fs::file_type::not_found) return finish();
+        if (staged.type() == fs::file_type::not_found || ec == std::errc::no_such_file_or_directory) return finish();
         if (!fs::is_regular_file(staged)) return fail(error, "it was interrupted, and its copy can't be read", ec);
         if (prepared.before == "?" || save_state(target) != prepared.before)
             return fail(error, "it was interrupted, and the save has changed since");

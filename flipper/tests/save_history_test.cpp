@@ -352,7 +352,8 @@ int main() {
             }
             const std::string now = read(file);
             const bool finished = where == "renamed" || where == "staged";
-            check(avf::apply_save_restore(root, error) == finished, ("a restore cut short is told right: " + where + " " + error).c_str());
+            const bool restored = avf::apply_save_restore(root, error);
+            check(restored == finished, ("a restore cut short is told right: " + where + " " + error).c_str());
             check(read(file) == (where == "staged" ? "older" : now), "and the save is the right one");
             check(!fs::exists(applying) && !fs::exists(stage), "nothing of it is left to be done again");
             put(file, "played on further");

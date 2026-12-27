@@ -510,8 +510,8 @@ void presented_phases() {
         // interpolation_delay below 100%: the same steps, that much further on, past the newest frame.
         interp::set_delay(0.25);
         check(is(shown(FrameRate::display, 240.0, 1.0), {0.75, 1.0, 1.25, 1.5}), "a quarter of a frame's delay at 240 Hz: from 3/4 on to 1 1/2");
-        check(interp::phase(came, came + uint64_t(tick) + 3'000'000) == 1.75 && interp::phase(came, came + 10 * uint64_t(tick)) == 1.0,
-              "a quarter's delay: carried on no further than 1 3/4, and the frame itself once the next is late");
+        check(interp::phase(came, came + uint64_t(tick) + 3'000'000) == 1.75 && interp::phase(came, came + 10 * uint64_t(tick)) == 1.75,
+              "a quarter's delay: carried on no further than 1 3/4, and held there once the next is late");
         interp::set_delay(1.0);
         check(is(shown(FrameRate::display, 240.0, 1.0), {least, 0.25, 0.5, 0.75}), "a whole frame's delay: as before");
     }
@@ -4838,15 +4838,15 @@ int pack_test() {
               back == px,
           "packs: a PNG file reads back as written, alpha too " + error);
 #if defined(_WIN32)
-    // A folder with half a UTF-16 pair in its name, which Windows allows and UTF-8 can't spell: SDL can't
-    // open what is in it. The picture is refused in words, where the name ended the program.
+    // Native file access reads a PNG even when a folder's UTF-16 name has no UTF-8 spelling.
     {
         const fs::path odd = root / fs::path(L"half-\xD83D");
         const bool made = fs::create_directories(odd, ec) && fs::copy_file(root / "round.png", odd / "round.png", ec);
         std::string opened, missing;
-        const bool refused = !host::load_png(odd / "round.png", w, h, back, opened) && !host::load_png(odd / "none.png", w, h, back, missing);
-        check(made && refused && !opened.empty() && missing.find("half-\xEF\xBF\xBD") != std::string::npos,
-              "packs: a PNG in a folder Windows names with half a character is refused, no more: " + missing);
+        const bool read = host::load_png(odd / "round.png", w, h, back, opened) && w == 3 && h == 2 && back == px;
+        const bool refused = !host::load_png(odd / "none.png", w, h, back, missing);
+        check(made && read && refused && missing.find("half-\xEF\xBF\xBD") != std::string::npos,
+              "packs: PNG loading uses the native path and reports a missing file: " + missing);
         fs::remove_all(odd, ec);
     }
 #endif
