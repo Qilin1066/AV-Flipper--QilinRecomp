@@ -187,7 +187,7 @@ int main() {
               "a start with no request clears earlier restore errors");
     }
     {
-        const fs::path test_folder = folder / "ordering";
+        const fs::path test_folder = avf::card_data_folder(folder / "ordering");
         const fs::path history = test_folder / "save-backups" / "card-a";
         const fs::path a = history / "a.history" / "00000000000000000001-000000.bak";
         const fs::path z = history / "z.history" / a.filename();
@@ -337,7 +337,7 @@ int main() {
             put(file, "older");
             check(avf::backup_save(root, file, error), "a copy to restore");
             const fs::path backup = avf::save_backups(root)[0].file;
-            const std::string line = backup.lexically_relative(root / "save-backups").generic_string();
+            const std::string line = backup.lexically_relative(avf::card_data_folder(root) / "save-backups").generic_string();
             put(file, "the present save");
             const std::string before = std::to_string(fs::file_size(file)) + "/" +
                                        std::to_string(static_cast<long long>(fs::last_write_time(file).time_since_epoch().count()));
