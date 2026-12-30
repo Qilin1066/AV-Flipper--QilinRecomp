@@ -1291,6 +1291,7 @@ int main(int argc, char** argv) {
         qilin::host::ios::background_time(true);
 #endif
         if (menu && menu->is_open()) menu->save_now();
+        (void)qilin::host::file_writes().wait(std::chrono::seconds(1));  // (the file thread's: an app ended here lost them)
         rt::flush_log();
     };
     if (display) display->set_background_step(put_away_step);
