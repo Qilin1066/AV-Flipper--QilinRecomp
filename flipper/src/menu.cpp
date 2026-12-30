@@ -44,6 +44,7 @@
 #include "qilin/host/capture.hpp"
 #include "qilin/host/file_worker.hpp"
 #include "qilin/host/image.hpp"
+#include "qilin/host/phone_motor.hpp"
 #include "qilin/host/linux_pads.hpp"
 #include "qilin/host/pacing.hpp"
 #include "qilin/host/pad.hpp"
@@ -1573,6 +1574,9 @@ void Menu::controls_page() {
         ImGui::EndDisabled();
         explain("(every connected player whose Rumble is ticked)");
     }
+#if defined(QILIN_ANDROID)
+    if (host::phone_has_motor()) ImGui::Checkbox("The phone rumbles too (playing by touch)", &s_.phone_rumble);
+#endif
     display_.set_input_thresholds(s_.stick_threshold, s_.trigger_threshold);
 
     if (game().motion_steers && build::hand_described()) motion_section();

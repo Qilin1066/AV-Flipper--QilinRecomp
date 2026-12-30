@@ -844,6 +844,8 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
                 if (!number(s.trigger_threshold, 5, 95, "%")) return false;
             } else if (name == "rumble_strength") {
                 if (!number(s.rumble_strength, 0, 100, "%")) return false;
+            } else if (name == "phone_rumble") {
+                if (!boolean(s.phone_rumble)) return false;
             } else if (name == "pause_on_disconnect") {
                 if (!boolean(s.pause_on_disconnect)) return false;
             } else if (name == "reset") {
@@ -865,7 +867,7 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
                 if (!parse_bindings(value, s.motion_set_level, why)) return fail(why);
             } else {
                 return fail("[controls] has no '" + name +
-                            "' (stick_deadzone stick_threshold trigger_threshold rumble_strength reset mute motion motion_strength "
+                            "' (stick_deadzone stick_threshold trigger_threshold rumble_strength phone_rumble reset mute motion motion_strength "
                             "motion_invert_x motion_invert_y motion_set_level; a player's controls are in "
                             "[player1] to [player4])");
             }
@@ -1157,6 +1159,8 @@ std::string settings_text(const Settings& s) {
         "stick_threshold = " + std::to_string(s.stick_threshold) + "\n"
         "trigger_threshold = " + std::to_string(s.trigger_threshold) + "\n"
         "rumble_strength = " + std::to_string(s.rumble_strength) + "\n"
+        "# phone_rumble (Android): the phone itself rumbles while you play by touch.\n"
+        "phone_rumble = " + b(s.phone_rumble) + "\n"
         "# Open the settings menu (pausing the game) when a controller that was playing is disconnected.\n"
         "pause_on_disconnect = " + b(s.pause_on_disconnect) + "\n"
         "# reset: the console's reset button, held while any of these inputs is (written as a player's controls\n"
