@@ -485,6 +485,12 @@ struct Display::Impl {
     bool shown_any = false;
     FrameTimes times;
     std::string mode_note;  // what fullscreen chose, and why (even_mode)
+    // What full screen's mode was last chosen for (fullscreen_on): the display, and its desktop mode
+    // then. A window taken to another display (the system's own shortcut, a display unplugged) or a
+    // desktop mode changed under it (another refresh rate) has it chosen again.
+    SDL_DisplayID mode_display = 0;
+    int mode_desk_w = 0, mode_desk_h = 0;
+    float mode_desk_hz = 0, mode_desk_density = 0;
     std::chrono::steady_clock::time_point last_new{};  // when the last new picture was presented
     bool counting = false;                            // last_new is set
     void count_new() {  // a new picture was presented
@@ -1313,6 +1319,7 @@ bool Display::poll() {
     bool accepts_keys = focused();
     SDL_Event e;
     const SDL_WindowID window_id = SDL_GetWindowID(d.window);
+    [[maybe_unused]] bool rechoose_mode = false;
     while (SDL_PollEvent(&e)) {
         if (!accepts_event(e, window_id)) continue;
         if ((e.type == SDL_EVENT_MOUSE_MOTION && (e.motion.xrel != 0 || e.motion.yrel != 0)) ||
@@ -1347,6 +1354,7 @@ bool Display::poll() {
         if (e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ||
             e.type == SDL_EVENT_WINDOW_RESTORED || e.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED)
             d.need_rebuild = true, d.suboptimal_rebuilds = 0;
+        if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || e.type == SDL_EVENT_DISPLAY_DESKTOP_MODE_CHANGED) rechoose_mode = true;
         if (e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN || e.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) d.fullscreen_changed = true;
         if (e.type == SDL_EVENT_JOYSTICK_ADDED && !SDL_IsGamepad(e.jdevice.which) && d.sticks.open(e.jdevice.which))
             list_controllers();  // say why it isn't used as one
@@ -1426,6 +1434,18 @@ bool Display::poll() {
         if (local_key && e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && accepts_keys)
             d.tapped_keys[e.key.scancode] = true;
     }
+#if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
+    // Full screen's mode chosen again for the display the window is on now, or for its new desktop
+    // mode: it kept the choice made for the old display or refresh rate, and the frames were uneven
+    // until full screen was switched off and on.
+    if (rechoose_mode && fullscreen()) {
+        const SDL_DisplayID now_on = SDL_GetDisplayForWindow(d.window);
+        const SDL_DisplayMode* desk = now_on ? SDL_GetDesktopDisplayMode(now_on) : nullptr;
+        if (desk && (now_on != d.mode_display || desk->w != d.mode_desk_w || desk->h != d.mode_desk_h ||
+                     desk->refresh_rate != d.mode_desk_hz || desk->pixel_density != d.mode_desk_density))
+            fullscreen_on(true, now_on);
+    }
+#endif
     d.update_idle_cursor(focused());
     int key_count = 0;
     const bool* held_keys = SDL_GetKeyboardState(&key_count);
@@ -2015,6 +2035,11 @@ void Display::fullscreen_on(bool on, uint32_t display) {
     std::string why;
     const SDL_DisplayMode* mode = on ? even_mode(display, impl_->picture, why) : nullptr;
     impl_->mode_note = why;
+    impl_->mode_display = display;
+    if (const SDL_DisplayMode* desk = SDL_GetDesktopDisplayMode(display)) {
+        impl_->mode_desk_w = desk->w, impl_->mode_desk_h = desk->h;
+        impl_->mode_desk_hz = desk->refresh_rate, impl_->mode_desk_density = desk->pixel_density;
+    }
     SDL_SetWindowFullscreenMode(impl_->window, mode);  // nullptr: borderless, at the desktop's mode
     SDL_SetWindowFullscreen(impl_->window, on);
 }
