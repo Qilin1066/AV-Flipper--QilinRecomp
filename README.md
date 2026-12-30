@@ -46,7 +46,7 @@ All four games run and play with the new runtime on Windows, in scripted runs wi
 | Recompiler: decoder, function discovery, lifter, modules, DSP microcode | written; tested against a reference; lifts all four discs whole |
 | Runtime: OS, disc, video, controllers, memory cards, sound, GX and the Vulkan renderer | from the author's GameCube recompilations, being adapted to each game's SDK |
 | F-Zero AX's arcade hardware | written from reading the game's code; the game runs on it; linked cabinets aren't there |
-| Downloads for Windows, Linux, macOS, iPad and Android | built on GitHub for every system. Windows: Super Monkey Ball and F-Zero GX are built from their discs with the download and run. Android: Super Monkey Ball builds with the app's own steps on a PC, and the app passes its self-test in an emulator. macOS: built, and its parts checked, on GitHub's Macs |
+| Downloads for Windows, Linux, macOS and iPad | built on GitHub for every system. Windows: Super Monkey Ball and F-Zero GX are built from their discs with the download and run. macOS: built, and its parts checked, on GitHub's Macs |
 
 While a game runs, its settings menu lists the saves on both memory cards and exports or imports them, and saves a picture of the game or a bug report (F12 and F9 while you play). It speaks English, German, French, Spanish and Italian, in your system's language unless you choose another on its Game page; these are machine translations, so corrections are welcome. If the graphics driver stops, the game starts drawing again and goes on. If a game says the disc can't be read, `qilin-disc verify` tells whether your image is damaged.
 
