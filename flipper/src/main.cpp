@@ -1243,6 +1243,7 @@ int main(int argc, char** argv) {
         if (still) (void)avf::card_finish_now();
         if (!still && !quit_by && avf::card_saving(kCardQuietNs)) {
             rt::log("%s while the game is saving: it finishes first", why);
+            if (menu) menu->drop_restart();  // (one waiting for the same save would start the game again at its end)
             quit_by = std::chrono::steady_clock::now() + std::chrono::seconds(soon ? 3 : 5);
             if (menu && menu->is_open()) menu->close_now();
             return;
@@ -1325,7 +1326,7 @@ int main(int argc, char** argv) {
         qilin::host::throw_lost(false);  // (no second one is caught while what is left of the first is cleared)
         avf::gx::set_rendering(false);   // the game's frames are dropped, so nothing of it waits here
         waiting_frame.reset(), first_held = false;
-        if (menu && menu->is_open()) menu->close_now();
+        if (menu && menu->is_active()) menu->close_now();  // (also one asked for and not open yet: its pause outlived it)
         const auto pass_until = [&](std::chrono::seconds most, const auto& done) {
             const auto end = std::chrono::steady_clock::now() + most;
             while (!done() && std::chrono::steady_clock::now() < end) {
@@ -1672,7 +1673,7 @@ int main(int argc, char** argv) {
         // [display] pause_unfocused: another window (Android: another app) has the focus, the game parks (its time stopped, its
         // sound paused) as for the menu, the last picture kept; back when this one has it again.
         if (display && display->sdl_window()) {
-            const bool away = settings.pause_unfocused && !display->focused() && !quit_by && g_pictures_shown.load(std::memory_order_relaxed);
+            const bool away = settings.pause_unfocused && !display->focused() && !quit_by && !(menu && menu->restart_waits()) && g_pictures_shown.load(std::memory_order_relaxed);
             if (away != focus_paused) {
                 focus_paused = away;
                 avf::request_focus_pause(away);
