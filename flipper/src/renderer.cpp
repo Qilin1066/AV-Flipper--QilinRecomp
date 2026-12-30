@@ -1218,6 +1218,11 @@ struct Renderer::Impl {
     VkPipelineLayout palette_layout = VK_NULL_HANDLE;
     std::map<uint32_t, VkPipeline> palette_pipelines;  // by the copy's format
     std::map<SamplerKey, VkSampler> samplers;
+    struct RecentSampler {
+        gx::Sampler key{};
+        VkSampler value = VK_NULL_HANDLE;
+    };
+    std::array<RecentSampler, 32> recent_samplers{};
     VkSampler unused_sampler = VK_NULL_HANDLE;  // for texture slots a draw doesn't use (one of samplers)
     // The draws' texture descriptor sets, kept from frame to frame (a stage's frame made 140 anew,
     // a tenth of its main-thread time): a set names image views and samplers, so it holds until one
@@ -1665,6 +1670,7 @@ struct Renderer::Impl {
         forget_all_texture_sets();
         for (auto& [k, v] : samplers) vkDestroySampler(gpu.device, v, nullptr);
         samplers.clear();
+        recent_samplers = {};
         anisotropy = a;
     }
     // state.glsl's FLAG_LOD_BIAS and the player's bias in quarters, 8 more: for a device whose samplers have none.
@@ -1677,6 +1683,7 @@ struct Renderer::Impl {
         forget_all_texture_sets();
         for (auto& [k, v] : samplers) vkDestroySampler(gpu.device, v, nullptr);
         samplers.clear();
+        recent_samplers = {};
         lod_bias = b;
     }
 
@@ -2855,6 +2862,8 @@ struct Renderer::Impl {
         if (cache_path.empty() || saves_off.load(std::memory_order_relaxed) || std::chrono::steady_clock::now() - last_save < std::chrono::seconds(20)) return;
         last_save = last_keys = std::chrono::steady_clock::now();
         std::lock_guard lock(spec_lock);
+        // (With the records of what was met since the last save: they waited 20 s more, or were lost with the app.)
+        take_new_keys(keys_to_write);
         save_wanted = save_cache_too = true;
         save_wake.notify_all();
     }
@@ -3086,8 +3095,19 @@ struct Renderer::Impl {
     }
 
     VkSampler sampler(const gx::Sampler& s) {
+        // The same few samplers tend to recur across different textures.
+        static_assert(sizeof(gx::Sampler) == 9 && offsetof(gx::Sampler, max_aniso) == 8);
+        uint64_t word;
+        std::memcpy(&word, &s, sizeof word);
+        const size_t bucket = ((word ^ (uint64_t(s.max_aniso) << 48)) * 0x9e3779b97f4a7c15ULL) >> 59;
+        auto& recent = recent_samplers[bucket];
+        if (recent.value && recent.key == s) return recent.value;
+
         auto& v = samplers[{s}];
-        if (v) return v;
+        if (v) {
+            recent = {s, v};
+            return v;
+        }
         static constexpr VkSamplerAddressMode kWrap[3] = {VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_REPEAT,
                                                           VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT};
         VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -3116,6 +3136,7 @@ struct Renderer::Impl {
             if (s.mip) sci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
         }
         check(vkCreateSampler(gpu.device, &sci, nullptr, &v), "vkCreateSampler");
+        recent = {s, v};
         return v;
     }
 
