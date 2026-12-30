@@ -41,7 +41,7 @@ A library routine the runtime replaces must be accounted for in every game: it h
 
 Before a build is lifted or run, `verify_build` checks the description against the code: the start-up code sets `r1`, `r2` and `r13` to the values given, `__start` calls what it should, every function place is the start of a function, and every datum is referred to by its witness. `qilin_build_test <main.dol>` runs the same checks.
 
-**Other regions and revisions: not tried by the project.** The project has only the four known discs. A disc of the same game with another `main.dol` is described when it is built (`region_match.*`, `region_disc.hpp`):
+**Other regions and revisions.** The project has only the four known discs. A disc of the same game with another `main.dol` is described when it is built (`region_match.*`, `region_disc.hpp`):
 
 - `shapes_<id>.inc` holds, for each known build, hashes of the functions around its places: one with only the links masked ("the same code") and one with every constant masked. It also holds the addresses each function calls and refers to, the references that give each datum, and the return addresses the hooks use. `qilin shapes <disc image>` makes it. There is no game code in it.
 - A match starts from code that occurs exactly once on both sides. Its calls, its data and its neighbours then settle the next ones. Two candidates, or two witnesses that disagree, give no match. The game's own places need the same code; so do return addresses.

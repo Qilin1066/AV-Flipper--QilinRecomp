@@ -176,15 +176,4 @@ The launcher's own messages are in [troubleshooting](troubleshooting.md).
 
 **Reporting a problem:** press F9, or "Save a bug report" on the Game page, when you see it. "Copy details for a report" there copies your system and changed settings as text. The report has pictures, your settings and the log. If the game closed, send `<game>.log` from its folder (`<game>.old.log` is the run before). Say which game, what you were doing, your system and your graphics card. Never send the disc image or anything from it.
 
-## What nobody has tried
-
-- Playing any of the games by hand, from start to end, or listening to them.
-- Real controllers of any make. The tests use made-up ones, for motion control and steering wheels too.
-- Force feedback on a real steering wheel.
-- Any game on Android, a phone's touch controls or its motion sensors.
-- Any game on Linux, a Mac or an iPad.
-- A graphics driver that really stops; the recovery was tried with a simulated stop.
-- F-Zero AX with linked cabinets. They aren't supported.
-- The German, French, Spanish and Italian texts: machine translations that no native speaker has read.
-
 How far each game has got in the tests is in the README's [Status](../README.md#status).
