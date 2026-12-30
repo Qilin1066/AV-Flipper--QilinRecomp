@@ -665,6 +665,7 @@
 {"{0}: main.dol (SHA-256 {1}) differs from the one used to build this executable.", {"{0}: main.dol (SHA-256 {1}) ist nicht die, aus der dieses Programm erstellt wurde.", "{0} : main.dol (SHA-256 {1}) n'est pas celui qui a servi à construire ce programme.", "{0}: main.dol (SHA-256 {1}) no es el que se usó para crear este programa.", "{0}: main.dol (SHA-256 {1}) non è quello usato per costruire questo programma."}},
 {"Rebuild with this disc.", {"Mit dieser Disc neu erstellen.", "Reconstruisez-le avec ce disque.", "Vuelve a crearlo con este disco.", "Ricostruiscilo con questo disco."}},
 {"Test the controllers", {"Controller testen", "Tester les manettes", "Probar los mandos", "Prova i controller"}},
+{"Hold B for a second to end the test.", {"B eine Sekunde halten, um den Test zu beenden.", "Maintenez B une seconde pour terminer le test.", "Mantén B un segundo para terminar la prueba.", "Tieni premuto B per un secondo per terminare la prova."}},
 {"A stick resting outside the inner ring drifts: raise the dead zone.", {"Ruht ein Stick außerhalb des inneren Rings, driftet er: Totzone erhöhen.", "Un stick au repos hors du cercle intérieur dérive : augmentez la zone morte.", "Un stick en reposo fuera del círculo interior se desvía: aumenta la zona muerta.", "Uno stick a riposo fuori dal cerchio interno deriva: aumenta la zona morta."}},
 {"Sound off and on", {"Ton aus und an", "Couper et rétablir le son", "Quitar y poner el sonido", "Audio spento e acceso"}},
 {"Sound off", {"Ton aus", "Son coupé", "Sin sonido", "Audio disattivato"}},
