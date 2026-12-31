@@ -2776,12 +2776,12 @@ static void record_copy_timed(const Registers& r, uint32_t command) {
         g_last_xfb_command = command;
         std::memcpy(g_bp_now, r.bp, sizeof g_bp_now);  // (the state the next one is foretold from starts here)
     } else {
+        c.texture = texture_from_copy(c.dest, c.dest_width, c.dest_height, c.format, f, (r.bp[0x4D] & 0x3FF) * 32);
         // A copy of one tile or less in the 32-bit layout (RGBA8, Z24X8) also
         // goes to guest memory, for the CPU (Mario Kart reads its 2x2 depth copies
         // so: texture.hpp). Larger copies stay on the GPU: no game here is known
         // to read one back, and one that may is said (cpu_cache_dropped).
         c.to_memory = c.dest_width <= 4 && c.dest_height <= 4 && (c.format & 0xFF) == 6 && in_memory(c.dest & 0x03FFFFFFu, 64);
-        c.texture = texture_from_copy(c.dest, c.dest_width, c.dest_height, c.format, f, (r.bp[0x4D] & 0x3FF) * 32, c.to_memory);
     }
     if (c.to_xfb && early_copy_made(c, f)) return;
     f.packets.push_back({Packet::kCopy, uint32_t(f.copies.size())});

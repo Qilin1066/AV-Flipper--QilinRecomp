@@ -842,8 +842,6 @@ struct CopyEntry {
     uint32_t format;  // Copy::format
     uint32_t stride;  // bytes from one row of tiles to the next in memory
     uint64_t serial;  // the order they were made in
-    uint64_t before = 0;       // the hash of what was there before its mark (leave_mark)...
-    uint64_t before_sent = 0;  // ... which the transfers told until then (g_sent_serial) may have taken
 };
 std::map<uint32_t, CopyEntry> g_copies;
 uint64_t g_copy_serial = 0;
@@ -924,44 +922,6 @@ uint64_t ram_hash(uint32_t address, const CopyEntry& c) {
         h = std::rotl(h * 0x9E3779B97F4A7C15ull, 23) ^ (src ? hash_texture(address + r * c.stride, src, row) : 0);
     }
     return h;
-}
-
-// The mark a copy leaves in guest memory, which never gets its texels: zeros, but for the last byte of each
-// 32 (there it is all but black in every format). The console's copy writes there, so whatever the game puts
-// there next is the texture, also the very bytes that were there before (a texture cleared again, or loaded
-// again from the disc): those left the hash as it was, and the copy was drawn for the game's texture. The
-// same at every address, so copies that overlap don't change each other's.
-void put_mark(uint8_t* to, uint32_t bytes) {
-    std::memset(to, 0, bytes);
-    for (uint32_t b = 31; b < bytes; b += 32) to[b] = 1;
-}
-uint64_t mark_hash(uint32_t bytes) {  // hash_bytes of a mark
-    static std::unordered_map<uint32_t, uint64_t> known;
-    if (const auto it = known.find(bytes); it != known.end()) return it->second;
-    std::vector<uint8_t> mark(bytes);
-    put_mark(mark.data(), bytes);
-    return known[bytes] = hash_bytes(mark.data(), bytes);
-}
-// Marks `bytes` of memory (whole tiles) unless the mark of a copy before is still there: a copy made every
-// frame writes nothing and, watched, hashes nothing.
-void leave_mark(uint32_t address, uint32_t bytes) {
-    if (!bytes || !in_memory(address & 0x03FFFFFFu, bytes)) return;
-    uint8_t* const at = rt::guest_ptr(0x80000000u | (address & 0x03FFFFFFu));
-    // (Not watching, a hash may be of what was there before a write of this frame.)
-    if (!watching()) g_hashed.erase(uint64_t(address) << 32 | bytes);
-    if (hash_texture(address, at, bytes) == mark_hash(bytes)) return;
-    put_mark(at, bytes);
-    if (watching()) return;  // (its pages were written: every hash of them is made again)
-    std::erase_if(g_hashed, [&](const auto& e) {
-        const uint32_t from = uint32_t(e.first >> 32) & 0x03FFFFFFu, to = from + uint32_t(e.first), a = address & 0x03FFFFFFu;
-        return from < a + bytes && a < to;
-    });
-}
-// ... all of a copy's: with a stride of its own, only its rows.
-void leave_mark(uint32_t address, const CopyEntry& c) {
-    const uint32_t row = bits_bytes(c.bits, c.width, 1), rows = tile_rows(c);
-    if (c.stride == row || rows <= 1) return leave_mark(address, bits_bytes(c.bits, c.width, c.height));
-    for (uint32_t r = 0; r < rows; ++r) leave_mark(address + r * c.stride, row);
 }
 
 }  // namespace
@@ -1958,26 +1918,13 @@ static int32_t texture_from_memory(unsigned map, Frame& frame, uint32_t address,
     return g_cache[key].id;
 }
 
-// The transfers to the audio RAM told so far.
-static uint64_t sent_so_far();
-
-int32_t texture_from_copy(uint32_t address, uint32_t w, uint32_t h, uint32_t format, Frame& frame, uint32_t stride, bool to_memory) {
+int32_t texture_from_copy(uint32_t address, uint32_t w, uint32_t h, uint32_t format, Frame& frame, uint32_t stride) {
     forget_memo();
     auto& e = g_copies[address & 0x03FFFFFFu];
     if (e.id) frame.released.push_back(e.id);
-    const CopyEntry was = e;
     e = {g_next_id++, w, h, copy_bits(format), 0, g_frame, format, stride, ++g_copy_serial};
     if (stride == kOwnStride) e.stride = bits_bytes(e.bits, w, 1);
-    // (One for the CPU gets its texels in memory itself, from the renderer.)
-    if (!to_memory) {
-        const uint64_t before = ram_hash(address, e);
-        leave_mark(address, e);
-        e.ram = ram_hash(address, e);
-        if (e.ram != before) e.before = before, e.before_sent = sent_so_far();
-        else e.before = was.before, e.before_sent = was.before_sent;  // (marked already)
-    } else {
-        e.ram = ram_hash(address, e);
-    }
+    e.ram = ram_hash(address, e);
     note_gpu_copy(address & 0x03FFFFFFu, copy_span(e), e);
     return e.id;
 }
@@ -2111,7 +2058,7 @@ void cpu_cache_dropped(uint32_t address, uint32_t bytes) {
                 if (n < std::size(waited)) waited[n++] = it->first;
             } else if (!c.said) {
                 c.said = true, ++g_copies_missed;
-                rt::log("textures: the game drops the CPU's cache over the EFB copy at %08X (%ux%u, copy format %X, %u bytes), which stays on the GPU: if the CPU reads it, it doesn't find the picture",
+                rt::log("textures: the game drops the CPU's cache over the EFB copy at %08X (%ux%u, copy format %X, %u bytes), which stays on the GPU: if the CPU reads it, it finds what the memory held before",
                         it->first, c.width, c.height, c.format, c.bytes);
             }
         }
@@ -2153,9 +2100,7 @@ void look_for_sent(Frame& frame) {
         if (it == g_copies.end()) return true;
         const CopyEntry& c = it->second;
         const uint32_t bytes = bits_bytes(c.bits, c.width, c.height);
-        if (!c.bits || !c.width || !c.height || c.stride != bits_bytes(c.bits, c.width, 1) || bytes > s.bytes) return true;
-        // (Taken after the copy's mark was left, or before it.)
-        if (const uint64_t took = hash_bytes(s.kept, bytes); took != c.ram && (took != c.before || s.serial > c.before_sent)) return true;
+        if (!c.bits || !c.width || !c.height || c.stride != bits_bytes(c.bits, c.width, 1) || bytes > s.bytes || hash_bytes(s.kept, bytes) != c.ram) return true;
         s.format = c.format, s.width = c.width, s.height = c.height, s.bytes = bytes;
         frame.fetches.push_back({s.serial, c.id, c.width, c.height});
         static bool said = false;
@@ -2167,10 +2112,6 @@ void look_for_sent(Frame& frame) {
 bool overlaps(const Sent& s, const uint8_t* kept, uint32_t bytes) { return s.kept < kept + bytes && kept < s.kept + s.bytes; }
 }  // namespace
 
-static uint64_t sent_so_far() {
-    std::lock_guard l(g_sent_lock);
-    return g_sent_serial;
-}
 void copy_sent(uint32_t address, uint32_t bytes, uint8_t* kept, bool (*ready)(uint64_t), uint64_t given) {
     if (!g_any_gpu_copies.load(std::memory_order_acquire) || !bytes) return;
     std::lock_guard l(g_sent_lock);

@@ -1078,8 +1078,8 @@ void depth_copy(Target& t, Gx& g) {
     }
 }
 
-// An EFB copy is drawn from while the memory under it holds the mark it left there (its texels
-// aren't written): the CPU writing past its first 4 KB, the texture is drawn from memory.
+// An EFB copy is drawn from while the memory under it holds what it did then (the copy itself
+// isn't written there): the CPU writing past its first 4 KB, the texture is drawn from memory.
 void copy_memory_rewritten(Target& t, Gx& g) {
     uint8_t* const m = rt::guest_ptr(0x80000000u | kCopyTex);
     std::memset(m, 0x20, 128 * 128);
@@ -1101,7 +1101,7 @@ void copy_memory_rewritten(Target& t, Gx& g) {
     const auto copied = drawn();
     std::memset(m + 8192, 0xFF, 8192);                    // the copy's lower half, by the CPU
     const auto rewritten = drawn();
-    check(near(at(copied, 320, 400), 0x4C, 0x4C, 0x4C) && near(at(rewritten, 320, 100), 0, 0, 0) &&  // (its mark)
+    check(near(at(copied, 320, 400), 0x4C, 0x4C, 0x4C) && near(at(rewritten, 320, 100), 0x20, 0x20, 0x20) &&
               near(at(rewritten, 320, 400), 255, 255, 255),
           "a copy's memory rewritten past its first 4 KB is drawn as written: " + rgb(at(copied, 320, 400)) + " then " +
               rgb(at(rewritten, 320, 100)) + " | " + rgb(at(rewritten, 320, 400)));
@@ -1659,9 +1659,9 @@ void empty_cpu_copy(Target& t, Stream& st) {
 }
 
 // EFB copies sent on to the audio RAM (texture.hpp's copy_sent): the picture's bytes come over what
-// the transfer took from memory, before the decoder came to the copy or after, at the console's
-// resolution whatever the scale and widening; not where the game wrote its own over the copy, be it
-// the very bytes that were there before, nor where something was sent after it. Each copy is 16x8, its left half one colour, its right half another.
+// the transfer took from memory, at the console's resolution whatever the scale and widening; not
+// where that wasn't what the copy found there (the game wrote its own over it), nor where something
+// was sent after it. Each copy is 16x8, its left half one colour, its right half another.
 void copies_sent(Target& t, Stream& st) {
     constexpr uint32_t kAt = 0x009A0000u;
     static const auto ready = [](uint64_t) { return true; };
@@ -1672,23 +1672,18 @@ void copies_sent(Target& t, Stream& st) {
         {4u << 4, 256, {0xFC, 0x08}, {0x22, 0x0C}, "RGB565"},
     };
     uint8_t kept[256];
-    enum When { kBeforeDecoded, kAfter, kWrittenOver };
-    const auto draw = [&](const Case& k, uint8_t memory, When when, uint8_t over = 0) {
+    const auto draw = [&](const Case& k, uint8_t memory, uint8_t before_sending) {
         std::memset(guest(kAt), memory, 256);
-        const auto send = [&] {
-            std::memcpy(kept, guest(kAt), k.bytes);
-            gx::copy_sent(kAt, k.bytes, kept, ready, 0);
-        };
         stream_begin(st);
         stream_quad(st, 0, 0, 640, 528, -0.3f, 0x204060FFu);
         stream_quad(st, 0, 0, 108, 528, -0.2f, 0xFF8040FFu);
         st.bp(0x49, 100u | (200u << 10)), st.bp(0x4A, 15u | (7u << 10)), st.bp(0x4B, kAt >> 5), st.bp(0x4D, k.bytes / 64);
         st.bp(0x52, k.command);
         st.end_frame();
-        if (when == kBeforeDecoded) send();
         st.send();
-        if (when == kWrittenOver) std::memset(guest(kAt), over, 256);
-        if (when != kBeforeDecoded) send();
+        std::memset(guest(kAt), before_sending, 256);
+        std::memcpy(kept, guest(kAt), k.bytes);
+        gx::copy_sent(kAt, k.bytes, kept, ready, 0);
     };
     const auto next = [&] {  // a frame without a copy: the transfer is looked at as it ends
         t.shown();
@@ -1701,7 +1696,7 @@ void copies_sent(Target& t, Stream& st) {
     for (const unsigned scale : {1u, 2u}) {
         t.renderer.request_scale(scale), t.renderer.request_widening(scale == 1 ? 1.0f : 1.5f);
         for (const Case& k : kCases) {
-            draw(k, 0, scale == 1 ? kAfter : kBeforeDecoded), next();
+            draw(k, 0, 0), next();
             const bool on_its_way = gx::copy_on_its_way(kept, k.bytes);
             t.shown(), t.renderer.finish_copies();
             // The tiles are 8x4 (I8) and 4x4 (RGB565): the first is of the left half, the row's last of the right.
@@ -1715,11 +1710,9 @@ void copies_sent(Target& t, Stream& st) {
         }
     }
     t.renderer.request_scale(1), t.renderer.request_widening(1.0f);
-    draw(kCases[0], 0, kWrittenOver, 0x5A), next(), t.shown(), t.renderer.finish_copies();
+    draw(kCases[0], 0, 0x5A), next(), t.shown(), t.renderer.finish_copies();
     check(all(128, 0x5A), "what the game wrote over the copy's memory is what it sent");
-    draw(kCases[0], 0x33, kWrittenOver, 0x33), next(), t.shown(), t.renderer.finish_copies();
-    check(all(128, 0x33), "... also the very bytes that were there before the copy");
-    draw(kCases[0], 0, kAfter), next();
+    draw(kCases[0], 0, 0), next();
     gx::sent_over(kept + 64, 32);
     std::memset(kept, 0x77, sizeof kept);
     t.shown(), t.renderer.finish_copies();
@@ -2567,7 +2560,7 @@ void copy_strides(Target& t, Stream& st) {
     st.end_frame();
     st.send();
     px = t.shown();
-    check(near(at(px, 65, 333), 255, 255, 255) && near(at(px, 100, 340), 0, 0, 0),  // (what is left of the copy's mark)
+    check(near(at(px, 65, 333), 255, 255, 255) && near(at(px, 100, 340), 0, 0, 255),
           "memory the CPU wrote under a part is drawn as memory: " + rgb(at(px, 65, 333)) + " | " + rgb(at(px, 100, 340)));
     // A copy too large to go to memory, and the CPU about to read there: said once.
     const unsigned before = gx::copies_missed_by_cpu();
@@ -6361,6 +6354,27 @@ int gp_fifo() {
     check(waited && again && old_list == 0x7171 && token() == 0x7272,
           std::string("fifo: a list made again right after its call was sent: the call has the old one, the next call the new") + (late ? "" : " (at once here)"));
     check(written_after, std::string("fifo: memory a frame reads can be written over once the GPU has read what it was given") + (behind ? "" : " (at once here)"));
+    // A linked FIFO, decoded as it is written, where the CP always reads as idle: the GPU thread, held up by frames nobody
+    // draws yet, comes to a copy of the picture into a texture (16x16 RGB565) after the game has put its memory to another use.
+    const char* const one = std::getenv("AVF_GPU_THREAD");
+    const bool threaded = !(one && *one == '0');
+    while (auto f = gx::next_frame(0)) gx::recycle_frame(std::move(f));
+    a = fifo(0x00700000u, 0x00700000u);
+    gp_fifo_is(a, true), cpu_fifo(a, true);
+    if (threaded) frame(0, 1), frame(0, 2), frame(0, 3);  // (it waits at the third)
+    constexpr uint32_t kCopied = 0x00740000u, kCopiedBytes = 16 * 16 * 2;
+    put(bp(0x49, 0)), put(bp(0x4A, (15u << 10) | 15u)), put(bp(0x4B, kCopied >> 5)), put(bp(0x4D, 4)), put(bp(0x52, 4u << 4));
+    for (unsigned n = 25; n % 32; ++n) rt::g_pipe_write(c, 0, 1);
+    const bool read_idle = (status() & 0xC) == 0xC;
+    uint8_t* const copied = rt::guest_ptr(0x80000000u | kCopied);
+    std::memset(copied, 0x5A, kCopiedBytes);
+    const uint64_t copies = avf::gpu_stats().texture_copies;
+    for (int i = 0; threaded && i < 3; ++i)
+        if (auto f = gx::next_frame(5000)) gx::recycle_frame(std::move(f));
+    avf::sync_decoder();
+    check(read_idle && (!threaded || copies == 0) && avf::gpu_stats().texture_copies == 1 &&
+              std::all_of(copied, copied + kCopiedBytes, [](uint8_t v) { return v == 0x5A; }),
+          "fifo: a copy of the picture decoded late leaves what the game has put in its memory since");
     std::puts(g_failures ? "FAILED" : "all passed");
     rt::flush_log();
     std::fflush(nullptr);
@@ -6547,93 +6561,6 @@ unsigned count_argument(int argc, char** argv, int at, unsigned fallback) {
     return *n;
 }
 
-// flipper_render_test --copy-marks-test: the mark an EFB copy leaves in memory (texture.cpp, leave_mark), without a GPU:
-// which texture is found, copy or memory's. Run with the page watch, and with every texture hashed.
-int copy_marks() {
-    constexpr uint32_t kAt = 0x00B00000u, kRow = 64 / 4 * 32, kBytes = 16 * kRow;  // 64x64 RGB565
-    gx::Frame frame;
-    uint32_t bp[256] = {};
-    const auto look = [&](uint32_t address, uint32_t w, uint32_t h) {
-        bp[0x88] = (w - 1) | (h - 1) << 10 | 4u << 20, bp[0x94] = address >> 5;
-        return gx::texture_for(bp, 0, frame, w, h);
-    };
-    const auto copy = [&](uint32_t address, uint32_t w, uint32_t h, uint32_t stride) { return gx::texture_from_copy(address, w, h, 4, frame, stride); };
-    uint8_t* const m = rt::guest_ptr(0x80000000u | kAt);
-    const auto& hashed = gx::recorder_stats().hashed_bytes;
-    // The very bytes put there again.
-    std::memset(m, 0, kBytes);
-    int32_t id = copy(kAt, 64, 64, kRow);
-    check(look(kAt, 64, 64) == id, "a copy is found where it was made");
-    std::memset(m, 0, kBytes);
-    gx::textures_invalidated();
-    check(look(kAt, 64, 64) != id, "a texture cleared over a copy, as its memory was before it, is the game's");
-    // A texture drawn there earlier in the frame, whose hash is known.
-    std::memset(m, 0x35, kBytes);
-    gx::textures_invalidated();
-    look(kAt, 64, 64), look(kAt, 64, 32), look(kAt + kBytes / 2, 64, 32);
-    id = copy(kAt, 64, 64, kRow);
-    const bool at_once = look(kAt, 64, 64) == id;
-    gx::textures_invalidated();
-    const bool later = look(kAt, 64, 64) == id;
-    gx::textures_end_frame(frame);
-    check(at_once && later && look(kAt, 64, 64) == id, "a copy made where a texture was drawn before in the frame stays found");
-    // Made every frame: nothing is written, and where memory is watched nothing hashed.
-    const uint64_t faults = gx::texture_watch_faults(), bytes = hashed.load();
-    bool found = true;
-    for (int i = 0; i < 10; ++i) {
-        id = copy(kAt, 64, 64, kRow), found = found && look(kAt, 64, 64) == id;
-        gx::textures_invalidated(), gx::textures_end_frame(frame);
-    }
-    check(found && gx::texture_watch_faults() == faults && (!gx::texture_watch_on() || hashed.load() == bytes), "a copy made every frame leaves its mark once");
-    // One over another's lower half.
-    const int32_t half = copy(kAt + kBytes / 2, 64, 32, kRow);
-    gx::textures_invalidated();
-    check(look(kAt + kBytes / 2, 64, 32) == half && look(kAt, 64, 64) != -1 && !frame.composes.empty() && frame.composes.back().parts.size() == 2, "copies that overlap leave each other's mark");
-    // Into a part of a 128x64 texture, 32x32 at (64, 16): nothing beside its rows is touched.
-    constexpr uint32_t kWide = 0x00B10000u, kStride = 128 / 4 * 32, kPart = 4 * kStride + 16 * 32;
-    uint8_t* const wide = rt::guest_ptr(0x80000000u | kWide);
-    std::memset(wide, 0xA5, 16 * kStride);
-    copy(kWide + kPart, 32, 32, kStride);
-    bool beside = true, under = true;
-    for (uint32_t i = 0; i < 16 * kStride; ++i) {
-        const uint32_t row = i / kStride, x = i % kStride;
-        const bool in = row >= 4 && row < 12 && x >= 512 && x < 512 + 256;
-        (in ? under : beside) = (in ? under : beside) && wide[i] == 0xA5;
-    }
-    const auto made = [&] {
-        frame.composes.clear();
-        gx::textures_invalidated(), gx::textures_end_frame(frame);
-        look(kWide, 128, 64);
-        return !frame.composes.empty();
-    };
-    check(beside && !under, "a copy into a part of a wider texture marks its rows, and nothing beside them");
-    const bool in_it = made();
-    for (uint32_t row = 4; row < 12; ++row) std::memset(wide + row * kStride + 512, 0xA5, 256);
-    copy(kAt, 64, 64, kRow);  // (elsewhere)
-    check(in_it && !made() && look(kWide, 128, 64) != -1, "... and is in that texture until the game puts its own there again, the same bytes");
-    // One for the CPU: its texels come to memory from the renderer.
-    std::memset(wide, 0x5A, 64);
-    gx::texture_from_copy(kWide, 4, 4, 6, frame, 64, true);
-    check(std::all_of(wide, wide + 64, [](uint8_t b) { return b == 0x5A; }), "a copy for the CPU leaves no mark");
-    // A destination the console has no memory at, and one that runs past its end.
-    copy(0x01FFFF00u, 64, 64, kRow), copy(0x017FFFE0u, 64, 64, kRow);
-    check(rt::guest_ptr(0x817FFFE0u)[31] == 0, "a copy that runs past memory's end leaves no mark");
-    // What it costs: a 640x456 RGBA8 copy where memory holds something else, and the same again.
-    constexpr uint32_t kBig = 0x00C00000u, kBigRow = 640 / 4 * 64;
-    std::memset(rt::guest_ptr(0x80000000u | kBig), 0x77, 456 / 4 * kBigRow);
-    uint64_t took[2] = {};
-    for (int i = 0; i < 101; ++i) {
-        const uint64_t from = gx::now_ns();
-        gx::texture_from_copy(kBig, 640, 456, 6, frame, kBigRow);
-        took[i > 0] += gx::now_ns() - from;
-        gx::textures_end_frame(frame);
-    }
-    std::printf("copy marks: a 640x456 RGBA8 copy takes %.0f us the first time, then %.1f us (watch %s)\n", double(took[0]) / 1e3, double(took[1]) / 1e5,
-                gx::texture_watch_on() ? "on" : "off");
-    std::printf("%s\n", g_failures ? "FAILED" : "all passed");
-    return g_failures ? 1 : 0;
-}
-
 int main(int argc, char** argv) {
     qilin::set_running_build(qilin::pinned_build());  // (the places of GEZE8P, the build these tests are written for: builds.cpp)
     if (argc >= 2 && std::strcmp(argv[1], "--watch-test") == 0) return watch_test();  // (no GPU needed)
@@ -6643,7 +6570,6 @@ int main(int argc, char** argv) {
     if (argc >= 2 && std::strcmp(argv[1], "--pe") == 0) return pe_interrupts();
     if (argc >= 2 && std::strcmp(argv[1], "--fifo") == 0) return gp_fifo();
     if (argc >= 2 && std::strcmp(argv[1], "--pack-test") == 0) return pack_test();
-    if (argc >= 2 && std::strcmp(argv[1], "--copy-marks-test") == 0) return copy_marks();
     if (argc >= 2 && std::strcmp(argv[1], "--mtxtag") == 0) return mtxtag_bytes();
     if (argc >= 2 && std::strcmp(argv[1], "--mtxtag-check") == 0) return mtxtag_check();
     if (argc >= 2 && std::strcmp(argv[1], "--bench-draws") == 0) return bench_draws(count_argument(argc, argv, 2, 1080), count_argument(argc, argv, 3, 300));
