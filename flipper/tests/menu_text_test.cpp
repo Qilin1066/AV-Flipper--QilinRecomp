@@ -376,6 +376,49 @@ void test_button_names() {
     say::g_language = before;
 }
 
+// A question's first answer takes the first press of a key or of a controller's button, though a mouse opened it.
+void test_first_press() {
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+    io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+    int kept = 0, gone = 0;
+    const auto frames = [&](int count, bool ask = false) {
+        for (; count; --count) {
+            io.DeltaTime = 1.0f / 60;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::Begin("Asking", nullptr, ImGuiWindowFlags_NoDecoration);
+            ImGui::Button("Beside");
+            if (ask) avf::widgets::OpenPopup("Quit the game?");
+            if (avf::widgets::BeginPopupModal("Quit the game?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+                if (ImGui::Button("Keep")) ++kept, ImGui::CloseCurrentPopup();
+                ImGui::SetItemDefaultFocus();
+                ImGui::SameLine();
+                if (ImGui::Button("Go")) ++gone, ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
+            ImGui::End();
+            ImGui::Render();
+            for (ImTextureData* t : ImGui::GetPlatformIO().Textures)
+                if (t->Status != ImTextureStatus_OK && t->Status != ImTextureStatus_Destroyed)
+                    t->SetTexID(t->Status == ImTextureStatus_WantDestroy ? ImTextureID_Invalid : ImTextureID(1)), t->SetStatus(t->Status == ImTextureStatus_WantDestroy ? ImTextureStatus_Destroyed : ImTextureStatus_OK);
+        }
+    };
+    for (const ImGuiKey press : {ImGuiKey_Enter, ImGuiKey_GamepadFaceDown})
+        for (const bool beside : {false, true}) {
+            const auto click = [&](float x, float y) {
+                io.AddMousePosEvent(x, y), frames(2);
+                io.AddMouseButtonEvent(0, true), frames(2), io.AddMouseButtonEvent(0, false), frames(2);
+            };
+            click(12, 12);  // (a mouse at work: no highlight)
+            kept = gone = 0;
+            frames(1, true), frames(3);
+            if (beside) click(3, 350);
+            io.AddKeyEvent(press, true), frames(2), io.AddKeyEvent(press, false), frames(2);
+            check(kept == 1 && gone == 0, "a question's first answer takes the first press");
+        }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -403,6 +446,8 @@ int main(int argc, char** argv) {
     test_button_names();
     test_widths(folder);
     ImGui::EndFrame();
+    test_first_press();
+    for (ImTextureData* t : ImGui::GetPlatformIO().Textures) t->SetTexID(ImTextureID_Invalid), t->SetStatus(ImTextureStatus_Destroyed);
     ImGui::DestroyContext();
     std::printf("%s: %zu phrases\n", g_failures ? "FAILED" : "ok", std::size(kPhrases));
     return g_failures ? 1 : 0;

@@ -135,7 +135,11 @@ inline bool TreeNode(const char* name, const char* format, ...) {
     return ::ImGui::TreeNode(name, "%s", words.c_str());
 }
 inline void OpenPopup(const char* name) { ::ImGui::OpenPopup(named(name).c_str()); }
-inline bool BeginPopupModal(const char* name, bool* open, ImGuiWindowFlags flags) { return ::ImGui::BeginPopupModal(named(name).c_str(), open, flags); }
+inline bool BeginPopupModal(const char* name, bool* open, ImGuiWindowFlags flags) {
+    if (!::ImGui::BeginPopupModal(named(name).c_str(), open, flags)) return false;
+    ::ImGui::SetNavCursorVisible(true);  // (the first answer is highlighted whatever opened it: a hidden highlight takes no key and no button)
+    return true;
+}
 inline void TableSetupColumn(const char* label, ImGuiTableColumnFlags flags = 0, float width = 0.0f) {
     ::ImGui::TableSetupColumn(text::say(label).c_str(), flags, width);
 }

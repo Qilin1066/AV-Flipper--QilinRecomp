@@ -43,6 +43,7 @@
 #include "video.hpp"
 #include "qilin/host/capture.hpp"
 #include "qilin/host/file_worker.hpp"
+#include "qilin/host/game_mode.hpp"
 #include "qilin/host/image.hpp"
 #include "qilin/host/phone_motor.hpp"
 #include "qilin/host/linux_pads.hpp"
@@ -565,7 +566,7 @@ void Menu::pause_note(const std::string& why, bool on) {
 // Written on the file thread unless `wait`: this one reads input and presents the picture, and the
 // write's sync (10-150 ms on a hard disk, more on a busy one) stopped the game each time.
 bool Menu::save(bool wait) {
-    s_.fullscreen = display_.fullscreen();
+    if (!qilin::host::steam_game_mode()) s_.fullscreen = display_.fullscreen();
     remember_window(display_, s_);
     log_settings(s_);
     if (!wait) {
@@ -679,7 +680,10 @@ bool Menu::handle(const void* event) {
     }
     // ImGui's SDL side opens the controllers it reads at a controller's coming or going only: one
     // plugged in (or in again) while the menu was closed couldn't work it.
-    if (open_ || e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED) ImGui_ImplSDL3_ProcessEvent(&e);
+    // (A key held since before the menu or a question came up only repeats: ImGui would take that for a new press, and
+    // answer. It makes its own repeats of the keys it has seen pressed.)
+    const bool repeated = e.type == SDL_EVENT_KEY_DOWN && e.key.repeat;
+    if (!repeated && (open_ || e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED)) ImGui_ImplSDL3_ProcessEvent(&e);
     if (!shown) return false;
     switch (e.type) {  // the game doesn't see input while the menu is up
         case SDL_EVENT_KEY_DOWN:
@@ -1248,7 +1252,10 @@ void Menu::draw_menu() {
     ImGui::SetNextWindowBgAlpha(0.88f);
     // (Closing takes the focus from it, and nothing gave it back: from the second opening on a controller
     // or the arrow keys did nothing until the mouse had clicked in it.)
-    if (std::exchange(focus_next_, false)) ImGui::SetNextWindowFocus();
+    if (std::exchange(focus_next_, false)) {
+        ImGui::SetNextWindowFocus();
+        ImGui::SetNavCursorVisible(true);  // (the first press of a controller's A or Enter counts: a hidden highlight takes none)
+    }
     ImGui::Begin("Settings", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
     // Every line of text wraps at the window's edge: the explanations ran on past it in a window
     // narrower than they are (640 pixels cut most of them), out of sight with no way to scroll.
@@ -1768,9 +1775,9 @@ void Menu::display_page() {
         default_picture(s_);
 #if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)  // iPadOS and Android: the whole screen, always
     ImGui::SeparatorText("Window");
-    bool full = display_.fullscreen();
+    bool full = qilin::host::steam_game_mode() ? s_.fullscreen : display_.fullscreen();
     if (ImGui::Checkbox("Full screen (F11 or Alt+Enter)", &full)) {
-        display_.set_fullscreen(full);
+        if (!qilin::host::steam_game_mode()) display_.set_fullscreen(full);  // (there for the desktop only: a window would be blurred)
         s_.fullscreen = full;
     }
     {
