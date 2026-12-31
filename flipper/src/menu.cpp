@@ -554,8 +554,12 @@ bool Menu::take_reload_textures() {
 
 void Menu::notify(const std::string& text, uint64_t ms) {
     built_ms_ = 0;  // (shown at once)
-    banner_ = text;
-    banner_until_ = SDL_GetTicks() + ms;
+    banner_.say(text, SDL_GetTicks(), ms);
+}
+
+void Menu::pause_note(const std::string& why, bool on) {
+    banner_.pause(on ? why : std::string());
+    built_ms_ = 0;
 }
 
 // Written on the file thread unless `wait`: this one reads input and presents the picture, and the
@@ -862,7 +866,7 @@ void Menu::tick() {
         }
         return;
     }
-    const bool hint = SDL_GetTicks() < hint_until_ || SDL_GetTicks() < banner_until_;
+    const bool hint = SDL_GetTicks() < hint_until_ || banner_.any(SDL_GetTicks());
     if ((hint || starting_ || s_.performance_overlay) && sdl_backend_) {  // (a scripted menu draws only itself)
         if (!overlay_due(hint)) return;  // (the last drawing is shown again)
         new_frame();
@@ -1057,7 +1061,7 @@ void Menu::say_pictures() {
             continue;
         }
 #endif
-        banner_ = picture_note_, banner_until_ = SDL_GetTicks() + kBannerMs;
+        banner_.say(picture_note_, SDL_GetTicks(), kBannerMs);
     }
 #if defined(QILIN_ANDROID)
     share_next_picture();
@@ -1201,7 +1205,10 @@ void Menu::draw_hint() {
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
                      ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings);
     ImGui::PushTextWrapPos(size.x - 4 * pad);  // (a long path ran off a narrow screen)
-    ImGui::TextUnformatted(SDL_GetTicks() < banner_until_ ? banner_.c_str() : kHint);
+    const char* const note = banner_.note(SDL_GetTicks());
+    if (*note) ImGui::TextUnformatted(note);
+    if (*banner_.paused()) ImGui::TextUnformatted(banner_.paused());
+    else if (!*note) ImGui::TextUnformatted(kHint);
     ImGui::PopTextWrapPos();
     ImGui::End();
 }
@@ -1300,7 +1307,7 @@ void Menu::draw_menu() {
         ImGui::SetScrollY(scroll_ * ImGui::GetScrollMaxY());
         scroll_ = -1.0f;
     }
-    if (!banner_.empty() && SDL_GetTicks() < banner_until_) ImGui::TextWrapped("%s", banner_.c_str());
+    if (const char* const note = banner_.note(SDL_GetTicks()); *note) ImGui::TextWrapped("%s", note);
     ImGui::PopTextWrapPos();
     ImGui::End();
 }

@@ -16,6 +16,7 @@
 
 #include <imgui.h>
 
+#include "banner.hpp"
 #include "menu_text.hpp"
 #include "menu_widgets.hpp"
 #if __has_include("../../tools/player-kit/launcher/launcher_text.hpp")
@@ -227,13 +228,22 @@ void test_code(const std::filesystem::path& folder) {
             fail("no phrase in menu_phrases.inc for menu.cpp line " + std::to_string(each.line) + ": " + with_places(text));
     }
     check(shown > 250, "menu.cpp's texts are found");
-    std::size_t notices = 0;
+    std::size_t notices = 0, pauses = 0;
     for (const Literal& each : literals(source(folder / "main.cpp"))) {
-        if (!each.before.ends_with("notify(") && !each.before.ends_with("say(")) continue;
-        ++notices;
+        if (!each.before.ends_with("notify(") && !each.before.ends_with("pause_note(") && !each.before.ends_with("say(")) continue;
+        ++notices, pauses += each.before.ends_with("pause_note(");
         if (!covered(with_places(each.text))) fail("no phrase in menu_phrases.inc for main.cpp line " + std::to_string(each.line) + ": " + each.text);
     }
-    check(notices >= 2, "main.cpp's notices are found");
+    check(notices >= 2 && pauses == 2, "main.cpp's notices are found, and what a pause says");
+    {
+        avf::Banner b;
+        check(!b.any(0), "nothing said, nothing shown");
+        b.say("the save wasn't written", 1000, 20'000), b.pause("paused");
+        check(std::string(b.note(5000)) == "the save wasn't written" && std::string(b.paused()) == "paused", "a pause beside another word, which stays");
+        b.pause("");
+        check(std::string(b.note(5000)) == "the save wasn't written" && !*b.paused() && b.any(5000), "the game goes on: the word is still there");
+        check(!b.any(21'000), "... for its time");
+    }
     // Why a save couldn't be kept or restored: every reason, with the system's after it where it can follow.
     std::size_t reasons = 0;
     for (const Literal& each : literals(source(folder / "save_history.cpp"))) {

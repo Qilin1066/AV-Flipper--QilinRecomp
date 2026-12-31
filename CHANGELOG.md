@@ -28,7 +28,7 @@
 - A little less work for the graphics card where the game copies its picture; the picture is the same.
 - Texture packs take less work to load, and screenshots and dumped textures are smaller files.
 - A troubleshooting page (docs/troubleshooting.md): what the launcher's and the game's messages mean and what helps.
-- Android: with another app's window or a floating panel in front, a touch or a button press on the game makes it go on. It stood still or took no control for as long as the other window was there. A game paused like that now says so on the picture.
+- Android: with another app's window or a floating panel in front, a touch on the game makes it go on. It stood still or took no control for as long as the other window was there. A game paused like that now says so on the picture.
 - Android: the phone's status and navigation bars no longer lie over the game.
 - Android and iPad: memory only kept for later is given back when the system runs short of memory.
 - When the graphics driver stops, the log says the reason the driver gives, where it gives one.
