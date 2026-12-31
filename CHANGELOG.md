@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- This update builds the whole game once more, as at the first start; your saves and settings stay as they are.
 - On an iPad, settings changed just before you leave the app are kept.
 - If the settings file is found empty or cut short, your last good settings come back.
 - Memory cards on a network folder or a slow drive no longer hold the game up.
@@ -38,6 +39,17 @@
 - The launcher also takes a disc in parts named .part1 or .z01, as the README says.
 - Sound: when the system changes to another playback device (a Bluetooth headset connecting), the game no longer stands still until that one is open.
 - Steam Deck: in game mode F11 leaves the game over the whole screen, and the screen's refresh rate is left to game mode.
+- Setting the game up in Recomp Launcher, or with `--setup`, says at once, not minutes later, that Vulkan 1.3 or room on the drive is missing. A folder with too long a path is named as the reason when a build fails.
+- Linux: started by a program that is an AppImage, the launcher no longer takes that program's libraries for a missing graphics driver.
+- Linux: the game is compiled for one C library version (2.35) instead of your system's own. It keeps starting after Bazzite, Silverblue or SteamOS go back to an earlier image, and inside a Flatpak's or Steam's container.
+- Linux on ARM64: the game is compiled for every ARM64 processor, not for the one yours is known as. Where the system doesn't offer all that processor's instructions (some Snapdragons), such a game ends with "illegal instruction".
+- Linux and Steam Deck: the downloads read Nintendo's Switch 2 controllers by USB cable (they need the system's libusb).
+- The launcher says where the compiled files go as you choose your disc, and lets you pick another folder there.
+- Reports leave out your account name in Windows' short form (`ALICES~1`), where the home folder is reached by a link, and where the name has accents, too.
+- When the game froze and Windows closed it, the launcher says so.
+- "This download is incomplete" is said only when a file is gone. A file that an antivirus holds for a moment is waited for.
+- The launcher starts faster from FAT and exFAT drives (many USB sticks and cards): the game's files are no longer read whole each time.
+- Files that Finder or Explorer leave in the download's folder no longer have the game built again.
 
 ## [0.2.0] - 2026-12-27
 
