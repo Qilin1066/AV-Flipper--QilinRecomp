@@ -36,6 +36,7 @@
 - A model, matrix, texture, palette or picture the game looks for outside the console's memory is left out and noted in the log. It ended the game. The same for writes to the picture's own pixels.
 - Another version of the disc: where the recompiler can't read a `switch` in the game's code, the game is built with every place it may go to, and build.log names it. Such a place could end the game.
 - The launcher also takes a disc in parts named .part1 or .z01, as the README says.
+- A disc image in parts whose next part isn't beside it: the message names the missing file. It said the image was cut short or damaged.
 - Sound: when the system changes to another playback device (a Bluetooth headset connecting), the game no longer stands still until that one is open.
 - Steam Deck: in game mode F11 leaves the game over the whole screen, and the screen's refresh rate is left to game mode.
 - Setting the game up in Recomp Launcher, or with `--setup`, says at once, not minutes later, that Vulkan 1.3 or room on the drive is missing. A folder with too long a path is named as the reason when a build fails.
