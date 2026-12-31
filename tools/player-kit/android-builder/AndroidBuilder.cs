@@ -211,7 +211,7 @@ internal sealed class Builder : Form
     void BrowseDisc(object sender, EventArgs args)
     {
         if (busy) return;
-        using (var picker = new OpenFileDialog { Title = "Choose your disc image", Filter = "Disc image|*.iso;*.gcm;*.ciso;*.gcz;*.rvz;*.wia;*.zip;*.7z;*.tgc;*.gz;*.xz;*.zst;*.bz2;*.001|All files|*.*", CheckFileExists = true })
+        using (var picker = new OpenFileDialog { Title = "Choose your disc image", Filter = "Disc image|*.iso;*.gcm;*.ciso;*.gcz;*.rvz;*.wia;*.zip;*.7z;*.tgc;*.gz;*.xz;*.zst;*.bz2;*.001;*.part1;*.z01|All files|*.*", CheckFileExists = true })
             if (picker.ShowDialog(this) == DialogResult.OK) { disc.Text = picker.FileName; Buttons(); }
     }
     void BrowseWork(object sender, EventArgs args)

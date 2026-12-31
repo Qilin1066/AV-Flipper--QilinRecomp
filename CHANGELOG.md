@@ -33,6 +33,7 @@
 - Android and iPad: memory only kept for later is given back when the system runs short of memory.
 - When the graphics driver stops, the log says the reason the driver gives, where it gives one.
 - A model, matrix, texture, palette or picture the game looks for outside the console's memory is left out and noted in the log. It ended the game. The same for writes to the picture's own pixels.
+- The launcher also takes a disc in parts named .part1 or .z01, as the README says.
 
 ## [0.2.0] - 2026-12-27
 

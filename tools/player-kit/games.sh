@@ -16,7 +16,7 @@ DISPLAY_TITLE="AV-Flipper (Super Monkey Ball 1 and 2, F-Zero GX and AX)"
 PACKAGE="AV-Flipper--QilinRecomp"
 GAMES="supermonkeyball supermonkeyball2 fzerogx fzeroax"
 BOOT="main.dol"
-DISC_EXTENSIONS="iso;gcm;ciso;gcz;rvz;wia;zip;7z;tgc;gz;xz;zst;bz2;001"
+DISC_EXTENSIONS="iso;gcm;ciso;gcz;rvz;wia;zip;7z;tgc;gz;xz;zst;bz2;001;part1;z01"
 
 # One game's details: game_details <game> sets
 #   GAME_TITLE   the game's own title

@@ -229,7 +229,7 @@ function Select-Disc([string]$name) {
     Add-Type -AssemblyName System.Windows.Forms
     $dialog = New-Object System.Windows.Forms.OpenFileDialog
     $dialog.Title = "Choose your $($games[$name].Title) disc image ($($games[$name].Id): .iso, .gcm, .ciso, .gcz, .rvz, .wia)"
-    $dialog.Filter = "Disc images (*.iso;*.gcm;*.ciso;*.gcz;*.rvz;*.wia;*.zip;*.7z)|*.iso;*.gcm;*.ciso;*.gcz;*.rvz;*.wia;*.zip;*.7z;*.tgc;*.gz;*.xz;*.zst;*.bz2;*.001|All files (*.*)|*.*"
+    $dialog.Filter = "Disc images (*.iso;*.gcm;*.ciso;*.gcz;*.rvz;*.wia;*.zip;*.7z)|*.iso;*.gcm;*.ciso;*.gcz;*.rvz;*.wia;*.zip;*.7z;*.tgc;*.gz;*.xz;*.zst;*.bz2;*.001;*.part1;*.z01|All files (*.*)|*.*"
     if ($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { return "" }
     return $dialog.FileName
 }

@@ -52,7 +52,7 @@ class PlayerKit(unittest.TestCase):
         base = values(self.tmp / "game.txt")
         self.assertEqual(base["games"], "; ".join(GAMES))
         self.assertEqual(base["input"], "either")
-        self.assertEqual(base["input_extensions"], "iso;gcm;ciso;gcz;rvz;wia;zip;7z;tgc;gz;xz;zst;bz2;001")
+        self.assertEqual(base["input_extensions"], "iso;gcm;ciso;gcz;rvz;wia;zip;7z;tgc;gz;xz;zst;bz2;001;part1;z01")
         for game, (title, build, disc, _) in GAMES.items():
             v = values(self.tmp / "games" / (game + ".txt"))
             self.assertEqual((v["game"], v["exe"], v["build"], v["product"]), (game, game + ".exe", build, disc))
@@ -60,6 +60,16 @@ class PlayerKit(unittest.TestCase):
             self.assertEqual(v["step.1"], "{tool:qilin-disc} dol {input} main.dol")
             self.assertRegex(v["step.2"], r"^\{qilin\} lift main\.dol --out \{gen\} --plans \{kit\}/plans --files \d+ --rel-disc \{input\}$")
             self.assertEqual(v["step.3"], "{tool:qilin-dsp} lift main.dol --out {gen}/dsp_ucode.cpp")
+
+    def test_the_file_types_the_readme_names_are_offered(self):
+        line = next(l for l in (ROOT / "README.md").read_text(encoding="utf-8").splitlines() if l.startswith("- **File types:**"))
+        promised = set(re.findall(r"`\.([a-z0-9]+)`", line))
+        self.assertLessEqual({"iso", "7z", "part1", "z01"}, promised)
+        self.assertEqual(promised - set(values(self.tmp / "game.txt")["input_extensions"].split(";")), set())
+        for given in json.loads((ROOT / "recomplauncher.json").read_text(encoding="utf-8"))["inputs"]:
+            offered = {e for f in given["formats"] for e in f.get("extensions", [])}
+            if given["id"] in GAMES:
+                self.assertEqual(promised - offered, set(), given["id"])
 
     def test_cmake_builds_the_same_games(self):
         cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
