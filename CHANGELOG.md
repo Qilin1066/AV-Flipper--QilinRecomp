@@ -34,7 +34,6 @@
 - Android and iPad: memory only kept for later is given back when the system runs short of memory.
 - When the graphics driver stops, the log says the reason the driver gives, where it gives one.
 - A model, matrix, texture, palette or picture the game looks for outside the console's memory is left out and noted in the log. It ended the game. The same for writes to the picture's own pixels.
-- A texture the game puts where it had copied the picture is shown, also when it is the same one as before the copy. The copied picture stayed there.
 - Another version of the disc: where the recompiler can't read a `switch` in the game's code, the game is built with every place it may go to, and build.log names it. Such a place could end the game.
 - The launcher also takes a disc in parts named .part1 or .z01, as the README says.
 - Sound: when the system changes to another playback device (a Bluetooth headset connecting), the game no longer stands still until that one is open.
