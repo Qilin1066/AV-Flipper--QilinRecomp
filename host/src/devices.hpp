@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -133,9 +134,19 @@ private:
 // A wheel's motor through SDL's haptics: one constant force along the steering axis.
 class SdlForce final : public ForceDevice {
 public:
+    // Whether a push on a wheel of this maker ends by itself if this program doesn't live to end it (wheel_force.hpp).
+    static constexpr bool ends_with_program(Uint16 vendor, bool mac) { return !mac || vendor != 0x046D; }
+    static bool may_push(SDL_Joystick* joystick) {
+#if defined(__APPLE__)
+        constexpr bool mac = true;
+#else
+        constexpr bool mac = false;
+#endif
+        return ends_with_program(SDL_GetJoystickVendor(joystick), mac);
+    }
     // None if the wheel takes no such force.
     static std::unique_ptr<ForceDevice> open(SDL_Joystick* joystick) {
-        if (!SDL_IsJoystickHaptic(joystick) || !SDL_InitSubSystem(SDL_INIT_HAPTIC)) return nullptr;
+        if (!may_push(joystick) || !SDL_IsJoystickHaptic(joystick) || !SDL_InitSubSystem(SDL_INIT_HAPTIC)) return nullptr;
         SDL_Haptic* const haptic = SDL_OpenHapticFromJoystick(joystick);
         if (haptic && (SDL_GetHapticFeatures(haptic) & SDL_HAPTIC_CONSTANT)) return std::unique_ptr<ForceDevice>(new SdlForce(haptic));
         if (haptic) SDL_CloseHaptic(haptic);
@@ -148,7 +159,8 @@ public:
         SDL_QuitSubSystem(SDL_INIT_HAPTIC);
     }
     bool push(float level, bool renew) override {
-        SDL_HapticEffect effect{};
+        SDL_HapticEffect effect;
+        std::memset(&effect, 0, sizeof effect);  // (all of the union: {} may set its first member alone)
         effect.constant.type = SDL_HAPTIC_CONSTANT;
         effect.constant.direction.type = SDL_HAPTIC_STEERING_AXIS;
         effect.constant.length = kForceMs;
@@ -173,7 +185,13 @@ public:
     using MakeKey = std::string (*)(const std::string& family, const char* path, const std::vector<std::string>& open,
                                     const std::map<std::string, std::string>& last_paths);
     using OpenForce = std::unique_ptr<ForceDevice> (*)(SDL_Joystick*);
-    explicit Joysticks(MakeKey make_key, OpenForce open_force = &SdlForce::open) : make_key_(make_key), open_force_(open_force) {}
+    explicit Joysticks(MakeKey make_key, OpenForce open_force = &SdlForce::open) : make_key_(make_key), open_force_(open_force) {
+#if !defined(__APPLE__)
+        // Logitech's wheels by the system's driver, not by SDL's own (wheel_force.hpp). Before SDL looks for joysticks: the
+        // display has this object before it starts them. (Windows' build of SDL has it off by itself.)
+        SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_LG4FF, "0");
+#endif
+    }
     ~Joysticks() { close_all(); }
     Joysticks(const Joysticks&) = delete;
     Joysticks& operator=(const Joysticks&) = delete;
@@ -307,7 +325,7 @@ public:
     }
     bool takes_force(const std::string& key) const {
         const Device* d = find(key);
-        return d && SDL_IsJoystickHaptic(d->joystick);
+        return d && SdlForce::may_push(d->joystick) && SDL_IsJoystickHaptic(d->joystick);
     }
 
     // An input as one number, from `base` on, whether the device is connected or not.

@@ -5,7 +5,9 @@
 // A wheel can hurt a hand, so nothing the game says reaches it unlooked at: the force is held within
 // kForceMost of what the wheel has, changes by at most kForceChange a second, and starts from none.
 // The wheel is told to push for kForceMs only, asked again while the game goes on, so that a program
-// that hangs or dies lets go of the wheel without doing anything.
+// that hangs or dies lets go of the wheel without doing anything: the system's or the wheel's own driver
+// ends the push. (SDL's own driver for Logitech's wheels ends it on a thread of this program's, which dies
+// with it: devices.hpp has it off, and where it is all there is, on a Mac, those wheels are given no force.)
 #pragma once
 
 #include <algorithm>
@@ -74,6 +76,25 @@ private:
     bool on_ = false;
     float level_ = 0, sent_ = 0;
     uint64_t last_ = 0, renewed_ = 0, told_ = 0, refused_until_ = 0;
+};
+
+// Whether what a game asks of its motor counts now: while it talks to the motor and shows new pictures. One that hangs,
+// loads or stands still has the last force it asked for still set, which would push on for as long as this program runs.
+class ForceGate {
+public:
+    static constexpr uint64_t kSilent = 200, kStill = 500;  // ms
+    // exchanges, pictures: counts of the game's talks with the motor and of the pictures it has made.
+    std::optional<float> look(bool motor, float force, uint64_t exchanges, uint64_t pictures, uint64_t now) {
+        if (!begun_ || exchanges != exchanges_) exchanges_ = exchanges, talked_ = now;
+        if (!begun_ || pictures != pictures_) pictures_ = pictures, moved_ = now;
+        begun_ = true;
+        if (!motor || now - talked_ >= kSilent || now - moved_ >= kStill) return std::nullopt;
+        return force;
+    }
+
+private:
+    bool begun_ = false;
+    uint64_t exchanges_ = 0, talked_ = 0, pictures_ = 0, moved_ = 0;
 };
 
 // The program's end. The wheel is the main thread's to speak to, and the game's end, a restart, an

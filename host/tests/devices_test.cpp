@@ -80,6 +80,20 @@ void test_force() {
     const int stops = g_told.stops;
     force.update(now, nullptr, 1.0f, 100, false);
     check(!force.on() && g_told.stops == stops, "with the wheel gone nothing is sent");
+
+    host::ForceGate gate;
+    uint64_t talks = 0, pictures = 0;
+    const auto play = [&](unsigned ms, bool talking, bool drawing, bool motor = true) {
+        std::optional<float> last;
+        for (unsigned i = 0; i < ms; i += 10, now += 10) last = gate.look(motor, 0.25f, talks += talking, pictures += drawing, now);
+        return last;
+    };
+    check(play(1000, true, true) == 0.25f, "a game that plays: the force it asks for");
+    check(play(400, true, false) == 0.25f && !play(200, true, false), "no new picture for half a second (it loads, or hangs): none");
+    check(play(10, true, true) == 0.25f && !play(300, false, true), "nothing more said to the motor: none");
+    check(play(10, true, true) == 0.25f && !play(10, true, true, false), "the motor off: none");
+    check(host::SdlForce::ends_with_program(0x046D, false) && host::SdlForce::ends_with_program(0x0EB7, true) && !host::SdlForce::ends_with_program(0x046D, true),
+          "on a Mac a Logitech wheel, which would push on after a crash, is given no force");
 }
 }  // namespace
 
@@ -153,6 +167,9 @@ int main() {
     const SDL_JoystickID wheel_id = SDL_AttachVirtualJoystick(&desc);
     check(wheel_id && !SDL_IsGamepad(wheel_id), "SDL has no layout for the wheel");
     host::Joysticks sticks(host::controller_key);
+#if !defined(__APPLE__)
+    check(!SDL_GetHintBoolean(SDL_HINT_JOYSTICK_HIDAPI_LG4FF, true), "SDL's own driver for Logitech's wheels, whose forces outlive a crash, is off");
+#endif
     sticks.open_all();
     std::vector<host::Joystick> list;  // (what is plugged into this computer is none of the test's)
     for (const host::Joystick& s : sticks.list())

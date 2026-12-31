@@ -1091,8 +1091,7 @@ int main(int argc, char** argv) {
     bool level_held[avf::kPlayers] = {};
     bool stick_wins[avf::kPlayers] = {};       // apply_motion's
     uint8_t pedals_held = 0;                   // apply_wheel's
-    uint32_t force_packets = 0;                // the arcade board's exchanges when last looked at, and when they last went on
-    uint64_t force_at = 0;
+    qilin::host::ForceGate force_gate;         // the arcade board's wheel motor: none from a game that stands still
     // An arcade game's: its cabinet's controls instead (cabinet_pad.hpp), of the first player's
     // keyboard and controller, with where its keys' steering has got to and when that was.
     const bool arcade = avf::build::current().triforce();
@@ -1868,8 +1867,8 @@ int main(int argc, char** argv) {
                 if (settings.wheel.force_feedback && !let_go.waiting()) {
                     const avf::triforce::Outputs out = avf::triforce::outputs();
                     const uint64_t at = SDL_GetTicks();
-                    if (out.packets != force_packets) force_packets = out.packets, force_at = at;
-                    if (out.wheel_motor && at - force_at < 200) force = out.wheel_force;  // (none from a game that stands still)
+                    force = force_gate.look(out.wheel_motor, out.wheel_force, out.packets, avf::gx::recorder_stats().frames.load(std::memory_order_relaxed), at);
+                    if (quit_by) force.reset();  // (closing: it only finishes its save)
                 }
                 display->wheel_force(settings.wheel.force_feedback ? settings.wheel.steering.device : std::string(), force, settings.wheel.force_strength,
                                      settings.wheel.force_reverse);
