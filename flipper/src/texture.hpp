@@ -30,9 +30,12 @@ uint64_t textures_epoch();
 // becomes. `stride`: the bytes from one row of tiles to the next in memory (BP 0x4D; by default the
 // row's own length). Later reads of a texture of the same depth (bits a texel) whose memory the copy
 // is in get it, until the game writes that memory: the copy itself where it is the whole texture,
-// else a texture put together from the copies there and memory (Compose).
+// else a texture put together from the copies there and memory (Compose). The copy leaves a mark in
+// memory, so that a write of the bytes that were there before is seen too; not where its texels go
+// there (`to_memory`: Copy::to_memory).
 inline constexpr uint32_t kOwnStride = ~0u;
-int32_t texture_from_copy(uint32_t address, uint32_t width, uint32_t height, uint32_t format, Frame& frame, uint32_t stride = kOwnStride);
+int32_t texture_from_copy(uint32_t address, uint32_t width, uint32_t height, uint32_t format, Frame& frame, uint32_t stride = kOwnStride,
+                          bool to_memory = false);
 
 // Once per frame: forget what hasn't been used for a while (ten seconds; an EFB copy only once its
 // memory has changed as well, as it can't be made again), and past kCacheEntries
@@ -88,7 +91,7 @@ bool await_cpu_copy(uint32_t dest);
 // The game's thread: the game drops the CPU's cache over this memory (DCInvalidateRange), as it must
 // before it reads what the GPU wrote there. A small copy still on its way is waited for
 // (await_cpu_copy). A larger one stays on the GPU: said once for each address, with its size, as
-// the CPU then reads what the memory held before the copy.
+// the CPU then doesn't read the picture.
 void cpu_cache_dropped(uint32_t address, uint32_t bytes);
 // The larger copies said so far (the tests).
 unsigned copies_missed_by_cpu();
@@ -98,10 +101,10 @@ void cpu_copy_waits(uint64_t& waits, uint64_t& ns);
 // ---- EFB copies the game sends on to the audio RAM
 //
 // A larger copy stays on the GPU, so what a transfer into the audio RAM takes from under it is
-// what the memory held before (F-Zero GX keeps a picture of each race of a cup there, for the
-// staff roll: black). Such a transfer is told here; if what it took is still what the copy found
-// under it, the copy is read back with the next frame and its bytes go over the ones taken, a few
-// frames later. Nothing waits for it.
+// the copy's mark, or what the memory held before (F-Zero GX keeps a picture of each race of a cup
+// there, for the staff roll: black). Such a transfer is told here; if it took either, the copy is
+// read back with the next frame and its bytes go over the ones taken, a few frames later. Nothing
+// waits for it.
 //
 // The game's thread: `bytes` from `address` (physical, MEM1) are now at `kept`, which lasts as long
 // as the program. The copies made before it are known once `ready(given)`.

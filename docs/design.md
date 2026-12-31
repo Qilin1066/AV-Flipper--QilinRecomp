@@ -120,6 +120,8 @@ These games fill one graphics FIFO while the GPU reads the other, and link them 
 
 What the GPU is pointed at outside MEM1 (a stale array, matrix, texture, palette or copy address) is left out, or read as zeros for a vertex array, and said in the log once for each kind. Writes to the EFB by the CPU are let go the same way.
 
+A copy of the picture into a texture stays on the GPU. In memory it leaves a mark in its rows (zeros, but for the last byte of each 32; `texture.cpp`, `leave_mark`), and counts while that is there: a texture the game puts there again is seen, also with the very bytes that were there before the copy.
+
 Known to be missing in the renderer, each with a log line where it can be seen: zfreeze, palettes over copies of the frame buffer, and copies used at another size than they were made. Copies with a stride of their own, and writing copies back to the game's memory, are missing too. Whether a game needs any of them is not known yet.
 
 ## Sound
