@@ -5281,6 +5281,91 @@ void filler(Stream& st, Random& r) {
 // A primitive too short to draw anything (a triangle list of two vertices) after a change of state:
 // the new state is recorded for it, and the primitive after it must not join the draw before the
 // change, which has the old state.
+// Things a game's state can hold for a moment while a scene changes, or a bug of its own leaves there: the
+// GPU reads whatever is at such an address and goes on, so nothing of it may stop the game. Each is sent
+// before a good quad, which must be recorded all the same, and is said in the log once.
+void bad_state_survived() {
+    constexpr uint32_t kOutside = 0x01C00000u;  // past MEM1, inside the GPU's 26 bits of address
+    constexpr uint32_t kList = 0x00A40000u;
+    struct Case {
+        const char* what;
+        void (*send)(Stream&);
+        bool draws;  // it draws something itself
+        bool texture;
+    };
+    static constexpr auto indexed_quad = [](Stream& st) {
+        st.cp(0x50, (3u << 9) | (1u << 13)), st.cp(0x60, 0), st.cp(0x70, 1u | (4u << 1) | (5u << 14));
+        st.u8(0x80), st.u16(4);
+        for (uint16_t i = 0; i < 4; ++i) st.u16(i), st.u32(0xFFFFFFFFu);
+    };
+    static constexpr auto textured = [](Stream& st, uint32_t address, unsigned format) {
+        st.bp(0x28, 1u << 6), st.bp(0x88, 7u | (7u << 10) | (format << 20)), st.bp(0x94, address >> 5);
+        stream_quad(st, 0, 0, 8, 8, -0.5f, 0xFFFFFFFFu, true);
+    };
+    static constexpr Case kCases[] = {
+        {"a matrix loaded by index from outside MEM1", [](Stream& st) { st.cp(0xAC, kOutside), st.cp(0xBC, 48), st.u8(0x20), st.u16(1), st.u16(0xB000u | 12u); }, false, false},
+        {"a vertex array outside MEM1", [](Stream& st) { st.cp(0xA0, kOutside), st.cp(0xB0, 12), indexed_quad(st); }, true, false},
+        {"a vertex array that ends at MEM1's end", [](Stream& st) { st.cp(0xA0, gx::kMem1Size - 12), st.cp(0xB0, 12), indexed_quad(st); }, true, false},
+        {"vertices without a position", [](Stream& st) {
+             st.cp(0x50, 1u << 13), st.cp(0x60, 0), st.cp(0x70, 1u | (4u << 1) | (5u << 14));
+             st.u8(0x80), st.u16(4);
+             for (int i = 0; i < 4; ++i) st.u32(0xFFFFFFFFu);
+         }, false, false},
+        {"a texture outside MEM1", [](Stream& st) { textured(st, kOutside, 1); }, true, true},
+        {"a texture format GX hasn't", [](Stream& st) { textured(st, 0x00A00000u, 7); }, true, true},
+        {"a palette outside MEM1", [](Stream& st) { st.bp(0x64, kOutside >> 5), st.bp(0x65, (1u << 10) | 0x200u); }, false, false},
+        {"an EFB copy outside MEM1", [](Stream& st) {
+             st.bp(0x49, 0), st.bp(0x4A, (15u << 10) | 15u), st.bp(0x4B, kOutside >> 5), st.bp(0x4D, 2), st.bp(0x52, 6u << 4);
+         }, false, false},
+    };
+    for (const Case& k : kCases)
+        for (int again = 0; again < 2; ++again) {
+            Stream st;
+            stream_begin(st);
+            k.send(st);
+            st.bp(0x28, 0);
+            stream_quad(st, 100, 100, 120, 120, -0.5f, 0xFFFFFFFFu);
+            st.end_frame();
+            st.send();
+            auto f = gx::next_frame(0);
+            uint32_t indices = 0;
+            if (f)
+                for (const gx::Draw& d : f->draws) indices += d.direct == 2 ? d.index_count : d.direct ? (d.index_count - 2) * 3 : d.index_count;
+            check(f && indices == (k.draws ? 12u : 6u) && (!k.texture || f->textures.empty()),
+                  std::string("decode: ") + k.what + ": the game goes on, and the next quad is drawn (" + std::to_string(indices) + " indices)");
+            if (f) gx::recycle_frame(std::move(f));
+        }
+    // The same array from a display list called every frame, which the recorder would keep decoded.
+    Stream list;
+    list.u8(0x90), list.u16(300);
+    for (uint16_t i = 0; i < 300; ++i) list.u16(i);
+    while (list.b.size() % 32) list.u8(0);
+    std::copy(list.b.begin(), list.b.end(), guest(kList));
+    unsigned whole = 0;
+    for (unsigned frame = 0; frame < 6; ++frame) {
+        Stream st;
+        stream_begin(st);
+        st.cp(0x50, 3u << 9), st.cp(0x60, 0), st.cp(0x70, 1u | (4u << 1));
+        st.cp(0xA0, gx::kMem1Size - 100 * 12), st.cp(0xB0, 12);
+        st.u8(0x40), st.u32(kList), st.u32(uint32_t(list.b.size()));
+        st.end_frame();
+        st.send();
+        auto f = gx::next_frame(0);
+        whole += f && f->draws.size() == 1;
+        if (f) gx::recycle_frame(std::move(f));
+    }
+    check(whole == 6, "decode: a display list whose array runs past MEM1's end is drawn every frame (" + std::to_string(whole) + " of 6)");
+}
+
+// The CPU's writes to the EFB (GXPokeZ, GXPokeARGB) go to the renderer's picture nowhere, and stop nothing.
+void efb_pokes() {
+    rt::Cpu c = rt::new_cpu();
+    unsigned poked = 0;
+    for (const avf::MmioRange& r : avf::g_mapped)
+        if (r.begin == 0xC8000000u || r.begin == 0xC8400000u) r.write(c, r.begin + 0x250u, 0x12345678u, 4), r.read(c, r.begin + 0x250u, 4), ++poked;
+    check(poked == 2, "the CPU's writes to the EFB's colour and depth are let go, and its reads answered");
+}
+
 void degenerate_after_change() {
     Stream st;
     stream_begin(st);
@@ -5342,6 +5427,8 @@ int decode_test() {
     avf::init_gpu();
     gx::set_rendering(true);
     repeated_writes();
+    bad_state_survived();
+    efb_pokes();
     Random r{2026};
     float last[3][3] = {{0, 0, 1}};  // the last normal, tangent and binormal sent (before any: +z, the recorder's)
     unsigned index = 0, layouts_seen[gx::kLayouts] = {};

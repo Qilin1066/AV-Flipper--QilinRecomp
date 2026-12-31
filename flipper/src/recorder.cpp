@@ -151,7 +151,19 @@ const uint8_t* array_data(const Registers& r, unsigned array, uint32_t index, ui
     if (g_dff_use) [[unlikely]] note_array(array, index * stride, bytes);
     const uint32_t a = (base + index * stride) & 0x03FFFFFFu;
     if (in_memory(a, bytes)) return rt::guest_ptr(0x80000000u | a);
-    rt::fatal(nullptr, "vertex array %u: element %u (%u bytes at %08X) is outside MEM1", array, index, bytes, base + index * stride);
+    // An index past a stale or too-short array (the GPU reads whatever is there): zeros, said once.
+    // (The longest element is 36 bytes; the decoders may load a few past what they use.)
+    alignas(16) static const uint8_t zeros[64] = {};
+    if (static bool said = false; !said)
+        said = true, rt::log("gx: vertex array %u: element %u (%u bytes at %08X) is outside MEM1: read as zeros (said once)", array, index, bytes, base + index * stride);
+    return zeros;
+}
+
+// Whether vertices of the format have a position. (Without one there is nothing to draw: said once.)
+bool has_position(const Registers& r) {
+    if ((r.cp[0x50] >> 9) & 3) [[likely]] return true;
+    if (static bool said = false; !said) said = true, rt::log("gx: vertices without a position (VCD %08X): not drawn (said once)", r.cp[0x50]);
+    return false;
 }
 
 void read_color(const uint8_t* p, unsigned fmt, uint8_t* out) {
@@ -1680,7 +1692,6 @@ void mark_captured_frame() { g_capture_next = true; }
 static uint32_t g_primitive_serial = 0;
 void set_primitive_serial(uint32_t n) { g_primitive_serial = n; }
 const char* (*g_bp_source)(uint32_t, char*, size_t) = nullptr;
-void* g_decoding_cpu = nullptr;
 bool g_dff_use = false;
 void (*g_dff_use_hook)(uint32_t, uint32_t) = nullptr;
 static void record_copy_timed(const Registers& r, uint32_t command);
@@ -1823,7 +1834,7 @@ QILIN_RECORDER_INLINE static bool zero_bytes(const float* v) {
 
 // (Kept out of line: forced into record_primitive, recording the captured stage measured slower.)
 QILIN_RECORDER_OUT_OF_LINE static void record_primitive_timed(const Registers& r, uint8_t opcode, const uint8_t* data, uint32_t count) {
-    if (count == 0) return;
+    if (count == 0 || !has_position(r)) return;
     Frame& f = *g_frame;
     const unsigned type = (opcode >> 3) & 7;
     use_format(r, opcode & 7);
@@ -2082,6 +2093,14 @@ bool keep_run(const Registers& r, KeptRun& k, const uint8_t* p, size_t left) {
     for (const Primitive& x : primitives) read.resize(x.count), decode_columns(r, fmt, plan, p + x.at, x.count, read.data());
     g_dff_use = false;
     std::memcpy(g_last_normal, before, 12);
+    for (unsigned a = 0; a < 12; ++a) {
+        // An element outside MEM1 (array_data's zeros) can't be copied or watched: decoded each time.
+        if (g_use_lo[a] >= g_use_hi[a] || (fmt.arrays[a].any && in_memory((r.cp[0xA0 + a] & 0x03FFFFFFu) + g_use_lo[a], g_use_hi[a] - g_use_lo[a]))) continue;
+        kept.release(row, first_vertex, vertices, 0);
+        kept.release(KeptGeometry::kIndices, first_index, uint32_t(triangles), 0);
+        k.never = true;
+        return false;
+    }
     k.commands.assign(p, p + used);
     k.elements.clear(), k.span_count = 0;
     for (unsigned a = 0; a < 12; ++a) {
@@ -2140,7 +2159,7 @@ QILIN_RECORDER_OUT_OF_LINE void check_run(const Registers& r, const KeptRun& k, 
 bool record_kept_run(const Registers& r, const uint8_t* p, size_t left, uint32_t address, uint32_t serial, RunDrawn& drawn) {
     // (Nor what an orthographic projection draws: hud.cpp places a flat draw by its primitives, joined as they
     // were. The same below for what else it may take for flat, and for sprites, whose corners interp.cpp reads.)
-    if (!g_keep_runs || g_dff_use || ((p[0] >> 3) & 7) > 4 || r.xf[0x1026] != 0) return false;
+    if (!g_keep_runs || g_dff_use || ((p[0] >> 3) & 7) > 4 || r.xf[0x1026] != 0 || !has_position(r)) return false;
     const unsigned vat = p[0] & 7;
     use_format(r, vat);
     const Format& fmt = g_kept.fmt;

@@ -807,14 +807,20 @@ uint64_t hash_texture(uint32_t address, const uint8_t* src, uint32_t bytes) {
 }
 
 // `map`: the texture map it is for (0-7), for the report; 8: a palette load's source; 9: an EFB copy's destination.
+// Null where that isn't all in MEM1 (a stale pointer in the game's state; the GPU reads whatever is there
+// and goes on): said once for each kind, and the caller does without.
 const uint8_t* guest(uint32_t phys, uint32_t size, unsigned map) {
     const uint32_t a = phys & 0x03FFFFFFu;
     if (in_memory(a, size)) [[likely]] return rt::guest_ptr(0x80000000u | a);
+    static std::atomic<uint32_t> said{0};
+    const uint32_t kind = 1u << (map < 8 ? 0 : map - 7);
+    if (said.fetch_or(kind, std::memory_order_relaxed) & kind) return nullptr;
     const uint32_t reg = map < 8 ? (map < 4 ? 0x94u : 0xB4u) + map % 4 : map == 8 ? 0x64u : 0x4Bu;
     char from[96] = "unknown";
     if (g_bp_source) g_bp_source(reg, from, sizeof from);
-    rt::fatal(static_cast<rt::Cpu*>(g_decoding_cpu), "%s %u: %u bytes at %08X are outside MEM1 (BP %02X, written from %s)",
-              map < 8 ? "texture map" : map == 8 ? "the palette load" : "the memory under an EFB copy", map < 8 ? map : 0u, size, phys, reg, from);
+    rt::log("textures: %s %u: %u bytes at %08X are outside MEM1 (BP %02X, written from %s): left out (said once)",
+            map < 8 ? "texture map" : map == 8 ? "the palette load" : "the memory under an EFB copy", map < 8 ? map : 0u, size, phys, reg, from);
+    return nullptr;
 }
 
 using Key = std::tuple<uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint64_t>;  // address, format, w, h, levels, palette
@@ -907,10 +913,14 @@ uint64_t ram_hash(uint32_t address, const CopyEntry& c) {
     const uint32_t row = bits_bytes(c.bits, c.width, 1), rows = tile_rows(c);
     if (c.stride == row || rows <= 1) {
         const uint32_t n = bits_bytes(c.bits, c.width, c.height);
-        return hash_texture(address, guest(address, n, 9), n);
+        const uint8_t* const src = guest(address, n, 9);  // (null: nothing can write there either)
+        return src ? hash_texture(address, src, n) : 0;
     }
     uint64_t h = rows;
-    for (uint32_t r = 0; r < rows; ++r) h = std::rotl(h * 0x9E3779B97F4A7C15ull, 23) ^ hash_texture(address + r * c.stride, guest(address + r * c.stride, row, 9), row);
+    for (uint32_t r = 0; r < rows; ++r) {
+        const uint8_t* const src = guest(address + r * c.stride, row, 9);
+        h = std::rotl(h * 0x9E3779B97F4A7C15ull, 23) ^ (src ? hash_texture(address + r * c.stride, src, row) : 0);
+    }
     return h;
 }
 
@@ -1674,7 +1684,9 @@ static int32_t texture_lookup(unsigned map, Frame& frame, uint32_t& w, uint32_t&
 
 void load_tlut(uint32_t source, uint32_t tmem_address, uint32_t bytes) {
     if (tmem_address + bytes > sizeof g_tmem) rt::fatal(nullptr, "a palette load runs past TMEM (%u bytes at %X)", bytes, tmem_address);
-    std::memcpy(g_tmem + tmem_address, guest(source, bytes, 8), bytes);
+    const uint8_t* const from = guest(source, bytes, 8);
+    if (!from) return;  // (the palette there before stays)
+    std::memcpy(g_tmem + tmem_address, from, bytes);
     forget_memo();
     if (g_dff_use) [[unlikely]] dff_use_memory(source, bytes);
 }
@@ -1840,6 +1852,10 @@ static int32_t texture_lookup(unsigned map, Frame& frame, uint32_t& w, uint32_t&
     h = ((image0 >> 10) & 0x3FF) + 1;
     const unsigned format = (image0 >> 20) & 15;
     if (address == 0) return -1;
+    if (format == 7 || (format > 10 && format != 14)) {  // (no GX texture format: drawn without a texture)
+        if (static bool said = false; !said) said = true, rt::log("textures: texture map %u has format %u, not a GX texture format: left out (said once)", map, format);
+        return -1;
+    }
     const Palette p = palette_of(format, tlut);
     if (!g_copies.empty())
         if (std::vector<Compose::Part> parts = copies_in(address, w, h, texture_bits(format)); !parts.empty()) {
@@ -1863,6 +1879,7 @@ static int32_t texture_from_memory(unsigned map, Frame& frame, uint32_t address,
     for (uint32_t l = 0, lw = w, lh = h; l < levels; ++l, lw = std::max(1u, lw / 2), lh = std::max(1u, lh / 2))
         bytes += texture_bytes(format, lw, lh);
     const uint8_t* src = guest(address, bytes, map);
+    if (!src) return -1;  // (drawn without a texture, as with no address)
     if (g_dff_use) [[unlikely]] dff_use_memory(address, bytes);
     RecorderStats& st = recorder_stats();
     st.texture_lookups.fetch_add(1, std::memory_order_relaxed);

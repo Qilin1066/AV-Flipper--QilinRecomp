@@ -845,7 +845,13 @@ void decode(Cpu& c, const uint8_t* data, size_t size, size_t& used, bool in_disp
             const uint32_t v = be32(p + 1), index = v >> 16, words = ((v >> 12) & 15) + 1, addr = v & 0xFFF;
             const unsigned array = 12 + (op - 0x20) / 8;
             const uint32_t src = (g_cpmem[0xA0 + array] + index * g_cpmem[0xB0 + array]) & 0x03FFFFFFu;
-            if (!gx::in_memory(src, 4 * words)) rt::fatal(reported(c), "GX indexed load from %08X is outside MEM1", src);
+            if (!gx::in_memory(src, 4 * words)) [[unlikely]] {
+                // A stale array base (a scene changing over): the GPU reads whatever is there and goes on.
+                // Here the load is skipped, said once.
+                if (static bool said = false; !said) said = true, rt::log("gpu: an indexed load from %08X, outside MEM1: skipped (said once)", src);
+                n = 5;
+                break;
+            }
             if (g_dff_recording) gx::dff_use_memory(src, 4 * words);
             const bool changed = write_xf(addr, rt::guest_ptr(0x80000000u | src), words);
             if (addr + words > g_xf.size()) [[unlikely]] xf_past_end(addr, words);
@@ -1303,7 +1309,7 @@ void forward_fifo(Cpu& c, uint32_t from, uint32_t bytes) {
 void consume(Cpu& c, const uint8_t* bytes, size_t n) {
     g_fifo.insert(g_fifo.end(), bytes, bytes + n);
     g_stats.fifo_bytes += n;
-    gx::g_bp_source = bp_source, gx::g_decoding_cpu = reported(c);
+    gx::g_bp_source = bp_source;
     {  // (timed here, a batch at a time, less any wait for the main thread inside)
         auto& st = gx::recorder_stats();
         const uint64_t t0 = gx::now_ns(), w0 = st.wait_ns.load(std::memory_order_relaxed);
@@ -1379,7 +1385,7 @@ constexpr bool cp_counter(unsigned i) { return i >= 0x40 / 2 && i <= 0x4E / 2; }
 // and the rest: 0xCC001000 the depth test, 02 the blending and what is written, 04 the constant alpha,
 // 06 the alpha test, 08 the alpha read mode): plain registers that keep what is written, 0 before
 // that. GXInit changes the one at 02 bit by bit, reading it first. No draw looks at them, and a poke
-// itself stops the runtime by name (the EFB ranges, below).
+// itself is let go, said once (the EFB ranges, below).
 constexpr bool pe_poke_setting(unsigned i) { return i <= 0x08 / 2; }
 
 // Another CP or PE register the game reads without having written it: it reads 0 here, which
@@ -1484,7 +1490,10 @@ uint32_t peek_z_read(Cpu& c, uint32_t a, unsigned size) {
     return 0x00FFFFFFu;
 }
 void peek_z_write(Cpu& c, uint32_t a, uint32_t v, unsigned size) {
-    rt::fatal(&c, "a %u-byte write (%08X) to the EFB's depth at %08X: pokes aren't modelled", size, v, a);
+    // (GXPokeZ: the EFB is the renderer's, not the CPU's to write, so a poke is let go, said once.)
+    if (size != 4) rt::fatal(&c, "a %u-byte write (%08X) to the EFB's depth at %08X", size, v, a);
+    if (static bool said = false; !said)
+        said = true, rt::log("gpu: the game writes the EFB's depth (GXPokeZ, first at %u,%u): not modelled, let go", (a >> 2) & 0x3FFu, (a >> 12) & 0x3FFu);
 }
 // CPU reads of the EFB's colour (GXPeekARGB: 0xC8000000 | y << 12 | x << 2): F-Zero AX reads the
 // alpha at a point this way, beside its depth. Answered as the depth is, from a frame the
@@ -1502,7 +1511,9 @@ uint32_t peek_color_read(Cpu& c, uint32_t a, unsigned size) {
     return mode == 0 ? argb & 0x00FFFFFFu : mode == 1 ? argb | 0xFF000000u : argb;
 }
 void peek_color_write(Cpu& c, uint32_t a, uint32_t v, unsigned size) {
-    rt::fatal(&c, "a %u-byte write (%08X) to the EFB's colour at %08X: pokes aren't modelled", size, v, a);
+    if (size != 4) rt::fatal(&c, "a %u-byte write (%08X) to the EFB's colour at %08X", size, v, a);  // (GXPokeARGB, as peek_z_write)
+    if (static bool said = false; !said)
+        said = true, rt::log("gpu: the game writes the EFB's colour (GXPokeARGB, first at %u,%u): not modelled, let go", (a >> 2) & 0x3FFu, (a >> 12) & 0x3FFu);
 }
 }  // namespace
 

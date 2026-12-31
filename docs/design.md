@@ -118,6 +118,8 @@ F-Zero GX and AX build a page table at start-up. With a console's 24 MB it maps 
 
 These games fill one graphics FIFO while the GPU reads the other, and link them only by swapping. `gpu.cpp` therefore keeps the graphics processor's FIFO apart from the CPU's: when reading is switched on it decodes from the read pointer over the recorded distance, round the FIFO's end. A FIFO breakpoint stops the program by name; none was found in the four games' GX code.
 
+What the GPU is pointed at outside MEM1 (a stale array, matrix, texture, palette or copy address) is left out, or read as zeros for a vertex array, and said in the log once for each kind. Writes to the EFB by the CPU are let go the same way.
+
 Known to be missing in the renderer, each with a log line where it can be seen: zfreeze, palettes over copies of the frame buffer, and copies used at another size than they were made. Copies with a stride of their own, and writing copies back to the game's memory, are missing too. Whether a game needs any of them is not known yet.
 
 ## Sound

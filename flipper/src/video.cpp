@@ -65,17 +65,24 @@ bool take_frame(uint64_t* sequence, unsigned timeout_ms, std::vector<uint8_t>& r
         width = g_width;
         height = g_height;
     }
-    if (xfb == 0 || width == 0 || height == 0 || width % 2) {  // black
-        width = width ? width : 640;
-        height = height ? height : 480;
+    const auto black = [&] {
         rgba.assign(size_t{width} * height * 4, 0);
         for (size_t i = 3; i < rgba.size(); i += 4) rgba[i] = 255;
         return true;
+    };
+    if (xfb == 0 || width == 0 || height == 0 || width % 2) {  // black
+        width = width ? width : 640;
+        height = height ? height : 480;
+        return black();
     }
     const uint32_t va = (xfb & 0x3FFFFFFFu) | 0x80000000u;  // physical or uncached: the cached view
     // (The size is the game's render mode's, up to 65535 each way: read only inside MEM1.)
-    if (uint64_t{va} + uint64_t{width} * height * 2 > 0x81800000u)
-        rt::fatal(nullptr, "VI shows a %ux%u frame buffer at %08X: it runs past the end of MEM1", width, height, xfb);
+    if (uint64_t{va} + uint64_t{width} * height * 2 > 0x81800000u) {
+        if (static bool said = false; !said)
+            said = true, rt::log("VI shows a %ux%u frame buffer at %08X, which runs past the end of MEM1: black (said once)", width, height, xfb);
+        width = std::min(width, 1024u), height = std::min(height, 1024u);  // (a size that can't be meant takes no memory)
+        return black();
+    }
     rgba.resize(size_t{width} * height * 4);
     const uint8_t* src = rt::guest_ptr(va);
     uint8_t* out = rgba.data();

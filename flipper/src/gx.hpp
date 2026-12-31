@@ -656,12 +656,10 @@ struct Frame {
         textures_age = 0;
     }
 };
-// For a fatal error met while decoding (a texture, array or list outside memory): where the
+// For the log, when something met while decoding is left out (a texture, array or list outside memory): where the
 // BP register that led there was written (gpu.cpp: "the FIFO", or the display list's address
-// and the offset in it), and the guest whose commands are being decoded, for its call stack
-// (exact with AVF_GPU_THREAD=0; else where the game's thread has got to since).
+// and the offset in it).
 extern const char* (*g_bp_source)(uint32_t reg, char* text, size_t room);
-extern void* g_decoding_cpu;  // a qilin::rt::Cpu, or null
 // AVF_DFF: the frame the next XFB copy ends is the captured one.
 void mark_captured_frame();
 // The decoder's serial number of the primitive about to be recorded (tags the Draw).
