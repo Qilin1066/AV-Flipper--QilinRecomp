@@ -133,6 +133,10 @@ The two Monkey Ball games share one DSP microcode, and the two F-Zero games anot
 
 All four games' maths library branches into the shared tails of neighbouring functions, and tests the class of the last floating-point result through `mcrfs`. The lifter gives each function its own copy of the blocks it shares, and computes the class from the operation that made it. The locked cache is ordinary memory to lifted code, and its DMA is done at once.
 
+## Switches the lifter can't read
+
+A `bctr` that jumps to an address loaded by index, and whose table isn't found, is lifted as a `switch` over every place in the function that a word of data points to, and as a call for any other address (`cfg.cpp`, `catch_unread_switches`); it is named in build.log. Where all those places are functions of their own that don't come back to the jump, it stays a call through a table of functions. The four discs have none that isn't read.
+
 ## F-Zero AX's arcade board
 
 The Triforce's media board, JVS cabinet board, wheel motor, card reader and backup memory are stood in for by `flipper/src/triforce/`, below the game's own arcade library, which stays lifted. [triforce.md](triforce.md) has the packets, the controls and what isn't known. The media board answers as "none", so no program is sent to it and the network code, which only linked cabinets use, isn't started.

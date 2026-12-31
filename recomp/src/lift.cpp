@@ -314,6 +314,7 @@ SingleInfo analyse_single(const LiftInput& f) {
     SingleInfo info;
     const size_t n = f.insns.size();
     if (n == 0 || f.insns[0].first != f.start) return info;
+    if (std::ranges::any_of(f.jtabs, &JumpTable::guessed)) return info;  // (rare: doubles do)
     // (FPSCR's rounding direction and result class are double mode's.)
     for (const auto& [a, in] : f.insns)
         if (in.op == Op::mcrfs || in.op == Op::mtfsb0 || in.op == Op::mtfsb1) return info;
@@ -2153,6 +2154,10 @@ private:
                 std::string s = f_.relocatable ? std::format("switch ({} - ::qilin::rt::g_rel_delta[{}]) {{", CTR(), 2 * f_.module)
                                                : std::format("switch ({}) {{", CTR());
                 for (uint32_t t : it->second->targets) s += std::format(" case {}: goto L_{:08X};", hex(t), t);
+                if (it->second->guessed) {  // (Cfg::catch_unread_switches: any other address is called, as below)
+                    line(s + std::format(" default: break; }} {{ {} c.hooks->call(c, {} & ~3u); return; }}", sync_out(), CTR()));
+                    return true;
+                }
                 s += std::format(" default: {} }}", trap(pc, "switch to an address outside its table"));
                 line(s);
                 return true;

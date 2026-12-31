@@ -1066,6 +1066,9 @@ struct SwitchCase {
     std::vector<std::pair<uint32_t, uint32_t>> extra_data = {};
 };
 
+// Whether the search found no table in `f`. (The net under it, catch_unread_switches, may still have guessed one.)
+bool none_found(const Function& f) { return std::ranges::all_of(f.jtabs, &JumpTable::guessed); }
+
 std::optional<Function> run_switch(const SwitchCase& c, std::vector<uint32_t>* starts = nullptr) {
     Program p;
     for (const auto& [a, w] : c.code) p.word(a, w);
@@ -1846,6 +1849,175 @@ void test_cfg_loop_callback() {
     CHECK(callback != functions.end() && callback->second.origin == Origin::ImmPtr);
 }
 
+// The net under the search for tables (Cfg::catch_unread_switches).
+void test_cfg_unread_switches() {
+    using P = Program;
+    const uint32_t blr = 0x4E800020, mtctr_r0 = 0x7C0903A6, bctr = 0x4E800420;
+    // A switch whose table can't be found (its base comes out of memory): the words of data that point into the
+    // function are lifted as its cases, reached or not, and any other address is called as before. (RhythmHeavenFever's
+    // issue 15: the first case taken ended the game.) Where no case comes back to the jump, each is a function
+    // here, with the block they end in shared, and the call finds it.
+    for (const bool loops : {true, false}) {
+        Program p;
+        for (const auto& [a, w] : std::initializer_list<std::pair<uint32_t, uint32_t>>{
+                 {0x80003260, 0x28030001},                            // cmplwi r3,1
+                 {0x80003264, P::bc(0x80003264, 12, 1, 0x80003290)},  // bgt default
+                 {0x80003268, 0x80850000},                            // lwz r4,0(r5): the table's address
+                 {0x8000326C, 0x5460103A},                            // slwi r0,r3,2
+                 {0x80003270, 0x7C04002E},                            // lwzx r0,r4,r0
+                 {0x80003274, mtctr_r0},
+                 {0x80003278, bctr},
+                 {0x8000327C, P::li(3, 7)},
+                 {0x80003280, P::b(0x80003280, loops ? 0x80003268 : 0x80003290)},
+                 {0x80003284, P::li(3, 8)},
+                 {0x80003288, P::b(0x80003288, 0x80003290)},
+                 {0x8000328C, 0x60000000},
+                 {0x80003290, blr},
+                 {0x80005040, 0x8000327C}, {0x80005044, 0x80003284}, {0x80005048, 0x80003260}})
+            p.word(a, w);
+        const auto dol = Dol::parse(p.bytes);
+        CHECK(dol.has_value());
+        if (dol && !loops) {
+            Cfg cfg(*dol);
+            cfg.run();
+            CHECK(cfg.unread_switches().empty() && cfg.table_calls() == (std::vector<uint32_t>{0x80003278}));
+            for (const uint32_t at : {0x8000327Cu, 0x80003284u}) {
+                CHECK(cfg.functions().contains(at));
+                if (!cfg.functions().contains(at)) continue;
+                const Lifted l = lift(lift_input(cfg, cfg.functions().at(at)));
+                CHECK(l.ok && l.code.contains("L_80003290:\n"));
+            }
+        } else if (dol) {
+            Cfg cfg(*dol);
+            cfg.run();
+            CHECK(cfg.unread_switches().size() == 1 && cfg.unread_switches()[0].start == 0x80003260 && cfg.unread_switches()[0].why.contains("80003278"));
+            const Function& f = cfg.functions().at(0x80003260);
+            CHECK(f.jtabs.size() == 1 && f.jtabs[0].guessed && !f.jtabs[0].proven && f.jtabs[0].targets == (std::vector<uint32_t>{0x8000327C, 0x80003284}));
+            const Lifted l = lift(lift_input(cfg, f));
+            CHECK(l.ok && l.code.contains("case 0x8000327Cu: goto L_8000327C; case 0x80003284u: goto L_80003284; default: break; }"));
+            CHECK(l.code.contains("L_80003284:\n") && l.code.contains("c.hooks->call(c, ") && !l.code.contains("outside its table"));
+        }
+    }
+    // A tail call through a table of functions is no such switch: a leaf and one with a frame, which stay calls (native
+    // code may stand in for them), and nothing of theirs is lifted into the caller. With the second word at a place
+    // that can't run on its own (its branch goes into the caller), it is one, and only the function with the frame stays out.
+    for (const bool cases : {false, true}) {
+        Program p;
+        for (const auto& [a, w] : std::initializer_list<std::pair<uint32_t, uint32_t>>{
+                 {0x80003260, 0x80850000},                       // lwz r4,0(r5): the table's address
+                 {0x80003264, cases ? P::bc(0x80003264, 12, 2, 0x80003268) : 0x60000000u},
+                 {0x80003268, 0x5460103A},                       // slwi r0,r3,2
+                 {0x8000326C, 0x7C04002E},                       // lwzx r0,r4,r0
+                 {0x80003270, mtctr_r0},
+                 {0x80003274, bctr},
+                 {0x80003278, P::li(3, 7)},
+                 {0x8000327C, cases ? P::b(0x8000327C, 0x80003268) : blr},
+                 {0x80003280, P::li(3, 8)},
+                 {0x80003284, blr},
+                 {0x80003288, 0x7C0802A6},                       // mflr r0
+                 {0x8000328C, 0x90010004},                       // stw r0,4(r1)
+                 {0x80003290, 0x9421FFF0},                       // stwu r1,-16(r1)
+                 {0x80003294, 0x38210010},                       // addi r1,r1,16
+                 {0x80003298, blr},
+                 {0x80005040, 0x80003278}, {0x80005044, 0x80003280}, {0x80005048, 0x80003288}})
+            p.word(a, w);
+        const auto dol = Dol::parse(p.bytes);
+        CHECK(dol.has_value());
+        if (!dol) continue;
+        Cfg cfg(*dol);
+        cfg.run();
+        const Function& f = cfg.functions().at(0x80003260);
+        CHECK(cfg.functions().contains(0x80003288));
+        if (cases) {
+            CHECK(cfg.unread_switches().size() == 1 && f.jtabs.size() == 1 && f.jtabs[0].targets == (std::vector<uint32_t>{0x80003278, 0x80003280}));
+        } else {
+            CHECK(cfg.unread_switches().empty() && f.jtabs.empty() && f.end == 0x80003278);
+            CHECK(cfg.table_calls() == (std::vector<uint32_t>{0x80003274}));
+        }
+    }
+    // A switch that can't be read in a case of another: both are caught, and the inner one's cases lifted; also where the
+    // function branches into the middle of another, which is no fault of the cases.
+    for (const bool fault : {false, true}) {
+        Program p;
+        for (const auto& [a, w] : std::initializer_list<std::pair<uint32_t, uint32_t>>{
+                 {0x80003260, fault ? P::bc(0x80003260, 12, 2, 0x80003104) : 0x80850000u},  // lwz r4,0(r5)
+                 {0x80003264, 0x7C04182E},                            // lwzx r0,r4,r3
+                 {0x80003268, mtctr_r0},
+                 {0x8000326C, bctr},
+                 {0x80003270, P::li(3, 7)},
+                 {0x80003274, P::li(6, 1)},                           // (the second case, which the first runs into)
+                 {0x80003278, 0x80850004},                            // lwz r4,4(r5)
+                 {0x8000327C, 0x7CC43214},                            // add r6,r4,r6
+                 {0x80003280, 0x80060000},                            // lwz r0,0(r6)
+                 {0x80003284, mtctr_r0},
+                 {0x80003288, bctr},
+                 {0x8000328C, P::li(3, 8)},
+                 {0x80003290, P::li(3, 9)},
+                 {0x80003294, blr},
+                 {0x80005040, 0x80003270}, {0x80005044, 0x80003274}, {0x80005050, 0x8000328C}, {0x80005054, 0x80003290}})
+            p.word(a, w);
+        const auto dol = Dol::parse(p.bytes);
+        CHECK(dol.has_value());
+        if (dol) {
+            Cfg cfg(*dol);
+            cfg.run();
+            const Function& f = cfg.functions().at(0x80003260);
+            // (Three named: the first case is taken for a function too, with the inner switch in it.)
+            const std::vector<uint32_t> all{0x80003270, 0x80003274, 0x8000328C, 0x80003290};
+            CHECK(cfg.unread_switches().size() == 3 && f.jtabs.size() == 2 && f.jtabs[1].at == 0x80003288 && f.jtabs[1].guessed && f.jtabs[1].targets == all);
+            const Lifted l = lift(lift_input(cfg, f));
+            CHECK(l.ok && l.code.contains("L_80003290:\n"));  // (the block branched into is shared)
+        }
+    }
+    // Where a case branches into another function's middle, that block is shared, as everywhere (share_blocks).
+    // In a module the cases are told by their place in it, and the call takes the address as it is.
+    {
+        Program p;
+        for (const auto& [a, w] : std::initializer_list<std::pair<uint32_t, uint32_t>>{
+                 {0x80003260, P::li(3, 1)},
+                 {0x80003264, 0x38630001},                       // addi r3,r3,1
+                 {0x80003268, blr},
+                 {0x8000326C, 0x80850000},                       // lwz r4,0(r5): the table's address
+                 {0x80003270, 0x7C04182E},                       // lwzx r0,r4,r3
+                 {0x80003274, mtctr_r0},
+                 {0x80003278, bctr},
+                 {0x8000327C, P::li(3, 7)},
+                 {0x80003280, P::b(0x80003280, 0x80003264)},
+                 {0x80003284, P::li(3, 8)},
+                 {0x80003288, P::b(0x80003288, 0x80003264)},
+                 {0x80005040, 0x8000327C}, {0x80005044, 0x80003284}, {0x80005048, 0x80003260}, {0x8000504C, 0x8000326C}})
+            p.word(a, w);
+        // The first word's function, and the switch's, are called: so neither is taken for the other's block.
+        p.word(0x80003100, P::b(0x80003100, 0x80003260, true));
+        p.word(0x80003104, P::b(0x80003104, 0x8000326C, true));
+        const auto dol = Dol::parse(p.bytes);
+        CHECK(dol.has_value());
+        if (dol) {
+            Cfg cfg(*dol);
+            cfg.run();
+            const Function& f = cfg.functions().at(0x8000326C);
+            // (The two cases, functions as well, can run on their own with the shared block: a table of functions.)
+            CHECK(cfg.table_calls() == (std::vector<uint32_t>{0x80003278}) && cfg.unread_switches().empty() && f.jtabs.empty());
+        }
+        p.word(0x80003288, P::b(0x80003288, 0x80003270));  // the second goes back into the switch's own function: cases
+        const auto cases = Dol::parse(p.bytes);
+        CHECK(cases.has_value());
+        if (cases) {
+            Cfg cfg(*cases);
+            cfg.run();
+            const Function& f = cfg.functions().at(0x8000326C);
+            CHECK(f.jtabs.size() == 1 && f.jtabs[0].guessed && f.jtabs[0].targets == (std::vector<uint32_t>{0x8000327C, 0x80003284}));
+            CHECK(f.escapes.empty() && std::ranges::contains(f.insns, 0x80003264u));
+            LiftInput input = lift_input(cfg, f);
+            input.relocatable = true;
+            const Lifted l = lift(input);
+            CHECK(l.ok && l.code.contains(" - ::qilin::rt::g_rel_delta[") && l.code.contains("default: break; }") && l.code.contains("L_80003264:\n"));
+            const size_t call = l.code.find("c.hooks->call(c, ");
+            CHECK(call != std::string::npos && !l.code.substr(call, l.code.find(';', call) - call).contains("g_rel_delta"));
+        }
+    }
+}
+
 // The bound check's proof (cfg.cpp, resolve_table): the exit must leave the straight line, and
 // the CR field it tests must still hold the bound's compare.
 void test_cfg_switch_bounds() {
@@ -2095,7 +2267,7 @@ void test_cfg_switches() {
         SwitchCase c{loop_scaled, {0x80003284, 0x8000328C}};
         c.code.push_back({0x80003294, 0x3A730008});  // r19 steps by 8: not 4 * r24
         const auto f = run_switch(c);
-        CHECK(f && f->jtabs.empty());
+        CHECK(f && none_found(*f));
     }
     // F-Zero AX's: the same, counting down from the last case.
     for (const int16_t start : {int16_t{4}, int16_t{8}}) {
@@ -2108,7 +2280,7 @@ void test_cfg_switches() {
         c.code.push_back({0x8000329C, P::bc(0x8000329C, 4, 0, 0x80003268)});  // bge loop top
         const auto f = run_switch(c);
         if (start == 4) CHECK(proven_two(f, 0x80003284, 0x8000328C));
-        else CHECK(f && f->jtabs.empty());  // r19 starts at 8: not 4 * r24
+        else CHECK(f && none_found(*f));  // r19 starts at 8: not 4 * r24
     }
     {
         // The scaled index made from the other before the loop (slwi r19,r24,2), both counting down.
@@ -2121,11 +2293,11 @@ void test_cfg_switches() {
         SwitchCase apart = down;
         apart.code.push_back({0x80003290, 0x3B180001});  // one up, the other down
         const auto f = run_switch(apart);
-        CHECK(f && f->jtabs.empty());
+        CHECK(f && none_found(*f));
         SwitchCase other = down;
         other.code.push_back({0x80003264, 0x56F3103A});  // slwi r19,r23,2: four times another register
         const auto g = run_switch(other);
-        CHECK(g && g->jtabs.empty());
+        CHECK(g && none_found(*g));
     }
     // The same (F-Zero AX has one), counting down from the last case.
     for (const int16_t start : {int16_t{4}, int16_t{8}}) {
@@ -2138,7 +2310,7 @@ void test_cfg_switches() {
         c.code.push_back({0x8000329C, P::bc(0x8000329C, 4, 0, 0x80003268)});  // bge loop top
         const auto f = run_switch(c);
         if (start == 4) CHECK(proven_two(f, 0x80003284, 0x8000328C));
-        else CHECK(f && f->jtabs.empty());  // r19 starts at 8: not 4 * r24
+        else CHECK(f && none_found(*f));  // r19 starts at 8: not 4 * r24
     }
     // The table's upper half set once above several paths, one of which uses the register for another address and
     // leaves: found, unless a path that skips the lis comes to the switch too, or that other path goes on into it.
@@ -2167,7 +2339,7 @@ void test_cfg_switches() {
                      {0x80003298, 0x800032A0}};
         const auto f = run_switch(c);
         if (way == 0) CHECK(proven_two(f, 0x80003298, 0x800032A0));
-        else CHECK(f && f->jtabs.empty());
+        else CHECK(f && none_found(*f));
     }
     // The table's upper half set once above several paths, one of which uses the register for another address and
     // leaves: found, unless a path that skips the lis comes to the switch too, or that other path goes on into it.
@@ -2196,7 +2368,7 @@ void test_cfg_switches() {
                      {0x80003298, 0x800032A0}};
         const auto f = run_switch(c);
         if (way == 0) CHECK(proven_two(f, 0x80003298, 0x800032A0));
-        else CHECK(f && f->jtabs.empty());
+        else CHECK(f && none_found(*f));
     }
     // The GameCube SDK's shape (GXSetVtxDescv): the table's whole address in a
     // register set before a loop that is entered by a jump to its condition
@@ -2224,13 +2396,13 @@ void test_cfg_switches() {
         SwitchCase c{loop_foot, {0x80003288, 0x8000329C}};
         c.code.push_back({0x8000329C, P::li(4, 0)});  // case 1 rewrites r4 inside the loop
         const auto f = run_switch(c);
-        CHECK(f && f->jtabs.empty());
+        CHECK(f && none_found(*f));
     }
     {
         SwitchCase c{loop_foot, {0x80003288, 0x8000329C}};
         c.code.push_back({0x8000329C, P::b(0x8000329C, 0x800031C0, true)});  // a call in the loop: r4 is volatile
         const auto f = run_switch(c);
-        CHECK(f && f->jtabs.empty());
+        CHECK(f && none_found(*f));
     }
     {
         // ... which a callee-saved register survives; its low half added to
@@ -2243,7 +2415,7 @@ void test_cfg_switches() {
         CHECK(proven_two(run_switch(c), 0x80003288, 0x8000329C));
         c.code.push_back({0x80003268, P::li(31, 0)});  // no jump to the foot: falls into the loop with r31 rewritten
         const auto f = run_switch(c);
-        CHECK(f && f->jtabs.empty());
+        CHECK(f && none_found(*f));
     }
 }
 
@@ -2528,6 +2700,7 @@ int main() {
     test_cfg_loop_callback();
     test_cfg_switches();
     test_cfg_switch_bounds();
+    test_cfg_unread_switches();
     test_cfg_data();
     test_lift();
     test_lift_system_state();
