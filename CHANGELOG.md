@@ -36,6 +36,8 @@
 - A texture the game puts where it had copied the picture is shown, also when it is the same one as before the copy. The copied picture stayed there.
 - Another version of the disc: where the recompiler can't read a `switch` in the game's code, the game is built with every place it may go to, and build.log names it. Such a place could end the game.
 - The launcher also takes a disc in parts named .part1 or .z01, as the README says.
+- Sound: when the system changes to another playback device (a Bluetooth headset connecting), the game no longer stands still until that one is open.
+- Steam Deck: in game mode F11 leaves the game over the whole screen, and the screen's refresh rate is left to game mode.
 
 ## [0.2.0] - 2026-12-27
 

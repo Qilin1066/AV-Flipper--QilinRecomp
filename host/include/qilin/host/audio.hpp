@@ -37,6 +37,7 @@
 #include <vector>
 
 #include "qilin/host/audio_band_limit.hpp"
+#include "qilin/host/playing_device.hpp"
 #include "qilin/host/audio_cushion.hpp"
 #include "qilin/host/wasapi.hpp"
 
@@ -631,6 +632,7 @@ private:
     // on taking the sound and dropping it (SDL's zombie device), so its callback never stops: SDL says so only by an
     // event (audio.cpp's removal_watch).
     std::atomic<uint32_t> stream_device_{0};
+    PlayingDevice device_;  // its format, as its callbacks last had it (feed)
     uint64_t feeds_seen_ = 0, checked_ns_ = 0, retry_ns_ = 0;  // keep_playing's own
     // The system's default plays while the settings name a device (not connected at open, or
     // unplugged since): keep_playing looks for it every few seconds and goes back to it.
