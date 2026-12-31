@@ -41,6 +41,7 @@ public final class GameActivity extends SDLActivity {
     static native void nativeSettings();
     private TouchControls controls;
     private Button settings;
+    private boolean resumed;
     private final Handler handler = new Handler(Looper.getMainLooper());
     // The game's word (main.cpp): the pictures a second it shows, 0 for as many as the screen does. The screen's own rate
     // then follows where it can do so unseen: 60 pictures a second on a screen at 90 come unevenly, and one at 120 only
@@ -140,12 +141,14 @@ public final class GameActivity extends SDLActivity {
     @Override protected void onResume() {
         super.onResume();
         if (controls != null) {
+            resumed = true;
             nativeResumed(true);
             handler.post(refresh);
             getSystemService(DisplayManager.class).registerDisplayListener(screens, handler);
         }
     }
     @Override protected void onPause() {
+        resumed = false;
         handler.removeCallbacks(refresh);
         getSystemService(DisplayManager.class).unregisterDisplayListener(screens);
         if (controls != null) { controls.release(); nativeResumed(false); }
@@ -177,6 +180,7 @@ public final class GameActivity extends SDLActivity {
     // release. A controller's Back stays the game's button, and a mouse's (a right click on some
     // devices) SDL's. With the game not started (SDL failed), Back closes as before.
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN) playedHere();
         if (controls != null && event.getAction() == KeyEvent.ACTION_DOWN && fromController(event.getSource())) controls.controllerUsed();
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && controls != null && !isFinishing() && navigationBack(event)) {
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) openSettings();
@@ -190,8 +194,22 @@ public final class GameActivity extends SDLActivity {
     @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
         if (controls != null && event.getActionMasked() == MotionEvent.ACTION_MOVE && fromController(event.getSource()))
             for (int axis : CONTROLLER_AXES)
-                if (Math.abs(event.getAxisValue(axis)) > 0.5f) { controls.controllerUsed(); break; }
+                if (Math.abs(event.getAxisValue(axis)) > 0.5f) { playedHere(); controls.controllerUsed(); break; }
         return super.dispatchGenericMotionEvent(event);
+    }
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) playedHere();
+        return super.dispatchTouchEvent(event);
+    }
+    private final PhoneRules.Focus focus = new PhoneRules.Focus();
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        focus.system(hasFocus);
+    }
+    // (The game's log says that it goes on.)
+    private void playedHere() {
+        if (controls != null && resumed && focus.input()) nativeFocusChanged(true);
     }
     // A gamepad or a joystick (not a keyboard: a phone's own volume keys are one).
     private static boolean fromController(int source) {

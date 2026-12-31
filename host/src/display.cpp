@@ -291,6 +291,7 @@ struct Display::Impl {
     bool app_watched = false;
     std::function<void()> on_background;
     static bool SDLCALL app_event_watch(void* user, SDL_Event* event);
+    std::atomic<bool> low_memory{false};  // (take_low_memory)
     void finish_submitted();
     // Rebuilds for a suboptimal swapchain since the window last changed size:
     // a few, then it is used as it is (a surface that stays suboptimal would
@@ -1124,7 +1125,7 @@ std::string controller_key(const std::string& family, const char* path, const st
 
 // Steam's game mode (gamescope) shows every window over the whole screen: a smaller one was drawn
 // small and enlarged, blurred. The game starts full screen there.
-static bool steam_game_mode() {
+[[maybe_unused]] static bool steam_game_mode() {
 #if defined(__linux__) && !defined(__ANDROID__)
     const char* const desktop = SDL_getenv("XDG_CURRENT_DESKTOP");
     const char* const gamescope = SDL_getenv("GAMESCOPE_WAYLAND_DISPLAY");
@@ -1135,7 +1136,13 @@ static bool steam_game_mode() {
 }
 
 Display::Display(const Options& options) : impl_(std::make_unique<Impl>()) {
+#if defined(QILIN_ANDROID)
+    // The whole screen, always. Without SDL's full screen the phone's status and navigation bars lay over the game (a
+    // player of Ridge Racer 7), and the menu has no switch for it there.
+    const bool full_screen = true;
+#else
     [[maybe_unused]] const bool full_screen = options.fullscreen || steam_game_mode();
+#endif
     Impl& d = *impl_;
     d.options = options;
     d.picture = options.picture, d.colours = colours_of(d.picture);
@@ -1563,6 +1570,7 @@ bool Display::focused() const { return impl_->window && !impl_->background; }
 bool Display::focused() const { return impl_->window && !impl_->background && (SDL_GetWindowFlags(impl_->window) & SDL_WINDOW_INPUT_FOCUS); }
 #endif
 bool Display::in_background() const { return impl_->background; }
+bool Display::take_low_memory() { return impl_->low_memory.exchange(false, std::memory_order_relaxed); }
 void Display::rest(unsigned ms) {
     Impl& d = *impl_;
     // With a controller open SDL's own wait looks at it (and at every window message) a thousand times a second.
@@ -2117,8 +2125,8 @@ bool Display::Impl::app_event_watch(void* user, SDL_Event* event) {
             say("the app is in front again: the game goes on");
         }
         break;
-    case SDL_EVENT_WILL_ENTER_FOREGROUND:
-    case SDL_EVENT_LOW_MEMORY: break;
+    case SDL_EVENT_LOW_MEMORY: d.low_memory.store(true, std::memory_order_relaxed); break;  // (on the system's own thread)
+    case SDL_EVENT_WILL_ENTER_FOREGROUND: break;
     default: return true;
     }
     // Into the queue, for poll and the menu, in its place among the others. (Not SDL_PushEvent, which would come back here.)

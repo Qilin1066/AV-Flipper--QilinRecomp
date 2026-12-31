@@ -1961,7 +1961,7 @@ struct Renderer::Impl {
         const held::Wait wait("the main thread", "the driver to take a frame (vkQueueSubmit2)");
         const latency::Timed mark(latency::Part::kSubmit);
         host::queue_submit(gpu, si, fence, [this] { give_back_spares(); });
-        if (lose_device) [[unlikely]] lose_device = false, check(VK_ERROR_DEVICE_LOST, "vkQueueSubmit2");  // (Renderer::lose_device)
+        if (lose_device) [[unlikely]] lose_device = false, host::lost_for_test("vkQueueSubmit2");  // (Renderer::lose_device)
     }
 
     VkPipeline make_pipeline(VkShaderModule vs, VkShaderModule fs, VkPipelineLayout layout, bool vertices, VkPrimitiveTopology topology,
@@ -2827,14 +2827,14 @@ struct Renderer::Impl {
     // off in the menu) go: tens of megabytes at the higher render resolutions. Waits for the GPU, once.
     static constexpr uint64_t kUnusedFrames = 600;
     uint64_t between_used = 0, fsr3_used = 0, no_room_since = 0;  // the frame each last was
-    void give_back_unused() {
+    void give_back_unused(uint64_t after = kUnusedFrames) {
         if (fsr3_ratio > 0.0f) fsr3_used = frames;
         if (keep_replay || held) between_used = frames;
         // (Another program may have let go of the memory meanwhile.)
         if (!no_room_between) no_room_since = frames;
         else if (frames - no_room_since > 3 * kUnusedFrames) no_room_between = 0;
-        const bool fsr3 = scene_depth.image && frames - fsr3_used > kUnusedFrames;
-        const bool pictures = efb_between.image && frames - between_used > kUnusedFrames;
+        const bool fsr3 = scene_depth.image && frames - fsr3_used > after;
+        const bool pictures = efb_between.image && frames - between_used > after;
         if (!fsr3 && !pictures) return;
         vkDeviceWaitIdle(gpu.device);
         const auto drop = [&](Image& im) {
@@ -5360,6 +5360,12 @@ unsigned Renderer::msaa() const { return impl_->wanted_samples; }
 unsigned Renderer::max_msaa() const { return impl_->max_samples; }
 VkPipelineCache Renderer::pipeline_cache() const { return impl_->own_cache; }
 void Renderer::save_soon() { impl_->save_soon(); }
+void Renderer::give_back_memory() {
+    const size_t had = impl_->spares.size();
+    impl_->give_back_spares();
+    rt::log("render: the system is short of memory: %zu spare images given back", had - impl_->spares.size());
+    impl_->give_back_unused(0);
+}
 void Renderer::save_now() {
     if (impl_->saves_off.load(std::memory_order_relaxed)) return;
     // Also the keys the saver hasn't been handed yet, of the last 20 s: they were lost with the

@@ -180,6 +180,8 @@ public:
     void save_now();
     // The same by the saver's own thread, not waited for (the menu opened, the app gone to the background).
     void save_soon();
+    // The system is short of memory: the images nothing uses just now go, rather than being kept for the next use.
+    void give_back_memory();
     // The cache kept on the disk, for the window's own pipelines (Display::set_pipeline_cache).
     VkPipelineCache pipeline_cache() const;
     // Whether draws may use pipelines specialised to their shape (on unless

@@ -18,6 +18,8 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run([a.javac,*release,'-encoding','UTF-8','-d',tmp,
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/TouchLayout.java'),
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/DiscCheck.java'),
+                    str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/PhoneRules.java'),
+                    str(root/'tools/tests/android/PhoneRulesTest.java'),
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/GameList.java'),
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/ImportCopy.java'),
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/avf/LostSource.java'),
@@ -37,6 +39,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     str(root/'tools/tests/android/VulkanSupportTest.java'),
                     str(root/'tools/tests/android/DiscCheckTest.java')],check=True)
     subprocess.run([a.java,'-cp',tmp,'io.github.qilin1066.avf.TouchLayoutTest'],check=True)
+    subprocess.run([a.java,'-cp',tmp,'io.github.qilin1066.avf.PhoneRulesTest'],check=True)
     # (And the other launcher logic with no Android classes: the games' descriptions, the disc check's message.)
     subprocess.run([a.java,'-cp',tmp,'io.github.qilin1066.avf.GameListTest'],check=True)
     subprocess.run([a.java,'-cp',tmp,'io.github.qilin1066.avf.DiscCheckTest'],check=True)

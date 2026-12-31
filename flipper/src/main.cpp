@@ -18,6 +18,9 @@
 // for a fifth of a second, or for the seconds after a +, from that many
 // seconds of game time (the game's frames over 60, so a slow GPU doesn't
 // shift them); input_map.hpp has the whole of it.
+#if defined(__ANDROID__)
+#include <malloc.h>
+#endif
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -1526,6 +1529,13 @@ int main(int argc, char** argv) {
             leave("AVF_DUMP_COUNT: the pictures asked for are dumped");
         if (quit_by) leave("");  // (gone once the save is)
 #if defined(QILIN_IOS) || defined(QILIN_ANDROID)
+        // (Android asks at each way into the background too, where the apps that keep the most are ended first.)
+        if (display && display->take_low_memory()) {
+            if (renderer) renderer->give_back_memory();
+#if defined(QILIN_ANDROID)
+            (void)mallopt(M_PURGE, 0);  // (what the game's own allocations left free)
+#endif
+        }
         // The app in the background (the display saw it at its poll): its sound
         // pauses, nothing is drawn (the system allows no GPU work there), and the
         // game parks at its next retrace with its time stopped (os.hpp), once a
@@ -1679,6 +1689,11 @@ int main(int argc, char** argv) {
                 avf::request_focus_pause(away);
                 if (audio) audio->set_paused(away);
                 let_go.ask();
+#if defined(QILIN_ANDROID)
+                if (menu) menu->notify(away ? "Paused: another app is in front. Touch the picture to go on." : "", away ? uint64_t{1} << 40 : 0);
+#else
+                if (menu) menu->notify(away ? "Paused: another window is in front." : "", away ? uint64_t{1} << 40 : 0);
+#endif
                 rt::log(away ? "the window lost the focus: the game is paused (pause_unfocused)" : "the window has the focus: the game goes on");
             }
             if (focus_paused && avf::game_parked()) {
