@@ -66,6 +66,7 @@ constexpr VkFormat kFrameFormat = VK_FORMAT_R8G8B8A8_UNORM;
 // Android takes the window's native surface away while the app isn't in front, and gives another
 // when it is again (SDL keeps this property on its UI thread): without one there is nothing to make
 // a Vulkan surface for yet, which is no failure.
+std::atomic<bool> g_surface_replaced{false};  // (Display::surface_replaced)
 bool native_surface(void* window) {
     return SDL_GetPointerProperty(SDL_GetWindowProperties(static_cast<SDL_Window*>(window)), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
 }
@@ -76,6 +77,7 @@ VkSurfaceKHR make_sdl_surface(VkInstance instance, void* window) {
     // The app sent to the background as it starts (or as it starts drawing again): made once it is
     // in front, ten seconds of tries with a native surface there.
     for (int tries = 0; tries < 200; tries += native_surface(window)) {
+        g_surface_replaced.store(false);  // (what is made next is made on the newest)
         if (native_surface(window) && SDL_Vulkan_CreateSurface(static_cast<SDL_Window*>(window), instance, nullptr, &s)) return s;
         SDL_Delay(50);
     }
@@ -694,6 +696,7 @@ struct Display::Impl {
             return;
         }
         surface_stale = false;
+        g_surface_replaced.store(false);  // (what is made next is made on the newest)
 #endif
 #if defined(QILIN_IOS)
         surface = make_metal_surface(gpu.instance, window);
@@ -1570,6 +1573,9 @@ bool Display::focused() const { return impl_->window && !impl_->background; }
 bool Display::focused() const { return impl_->window && !impl_->background && (SDL_GetWindowFlags(impl_->window) & SDL_WINDOW_INPUT_FOCUS); }
 #endif
 bool Display::in_background() const { return impl_->background; }
+#if defined(QILIN_ANDROID)
+void Display::surface_replaced() { g_surface_replaced.store(true); }
+#endif
 bool Display::take_low_memory() { return impl_->low_memory.exchange(false, std::memory_order_relaxed); }
 void Display::rest(unsigned ms) {
     Impl& d = *impl_;
@@ -1724,6 +1730,9 @@ bool Display::Impl::show(VkImage src, VkImageView view, uint32_t sw, uint32_t sh
             d.wait_hidden();
             return false;
         }
+#endif
+#if defined(QILIN_ANDROID)
+        if (g_surface_replaced.exchange(false)) d.need_rebuild = d.surface_stale = true, d.suboptimal_rebuilds = 0, d.surfaces_lost = 0;
 #endif
         if (d.need_rebuild || d.vsync_built != d.picture.vsync || (!d.picture.vsync && d.vrr_built != d.picture.variable_refresh) ||
             !d.swapchain)

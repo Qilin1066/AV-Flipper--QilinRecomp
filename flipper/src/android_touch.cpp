@@ -8,6 +8,7 @@
 #include <cstdint>
 #if defined(QILIN_ANDROID)
 #include <jni.h>
+#include "qilin/host/display.hpp"
 #endif
 
 namespace avf::android_touch {
@@ -89,6 +90,9 @@ JNIEXPORT void JNICALL Java_io_github_qilin1066_avf_GameActivity_nativeResumed(J
 }
 JNIEXPORT jint JNICALL Java_io_github_qilin1066_avf_GameActivity_nativeUiState(JNIEnv*, jclass) {
     return avf::android_touch::settings_open() ? 1 : 0;
+}
+JNIEXPORT void JNICALL Java_io_github_qilin1066_avf_GameActivity_nativeSurface(JNIEnv*, jclass) {
+    qilin::host::Display::surface_replaced();
 }
 JNIEXPORT void JNICALL Java_io_github_qilin1066_avf_GameActivity_nativeSettings(JNIEnv*, jclass) {
     avf::android_touch::request_menu();
